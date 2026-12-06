@@ -1,5 +1,5 @@
 import {
-  PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_REMOVE, W_TTL,
+  PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_TTL,
   T_SET, SIZE_COUNT
 } from '../DataTypes';
 import { RespValue } from '../../protocol/resp/RespValue';
@@ -70,6 +70,13 @@ export class SetHandler extends ValueHandler {
   writePlan(op: WriteOp): string[][] {
     if (op.kind === W_ADD) {
       return [['SADD', op.key, op.value]];
+    }
+    if (op.kind === W_UPDATE) {
+      // set 没有改成员命令：先删旧成员再 add 新成员，两条命令缺一不可。
+      if (op.field.length === 0 || op.value.length === 0 || op.field === op.value) {
+        return [];
+      }
+      return [['SREM', op.key, op.field], ['SADD', op.key, op.value]];
     }
     if (op.kind === W_REMOVE) {
       return [['SREM', op.key, op.value]];

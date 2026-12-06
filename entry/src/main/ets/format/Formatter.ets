@@ -28,6 +28,7 @@ import { parseJson, flattenJson, JsonParseResult, JsonNode, J_OBJECT, J_ARRAY, u
 import { base64Encode } from './Base64';
 import { inspectJwt, JwtParts } from './Magic';
 import { jsonRichLines } from './RichText';
+import { yamlTextToJson } from './YamlBridge';
 
 /** 已知的视图格式，用于校验手动/记忆的格式是否可渲染。 */
 const KNOWN_FORMATS: string[] = [
@@ -387,7 +388,20 @@ export class FormatController {
       // 值可能是被 JSON.stringify 两遍的字符串字面量：`"{\"a\":1}"`。
       // 直接按对象解析会失败，先试一次解包，解不开再退回原文。
       const unwrapped: JsonParseResult | null = unwrapJsonString(text);
-      const parsed: JsonParseResult = unwrapped !== null ? unwrapped : parseJson(text);
+      let parsed: JsonParseResult = unwrapped !== null ? unwrapped : parseJson(text);
+      let fromYaml: boolean = false;
+      if (!parsed.ok || (parsed.top !== J_OBJECT && parsed.top !== J_ARRAY)) {
+        // 源值是 YAML 时先转成标准 JSON，再复用同一套树渲染，不显示报错。
+        const asJson: string = yamlTextToJson(text);
+        if (asJson.length > 0) {
+          const fromYamlParsed: JsonParseResult = parseJson(asJson);
+          if (fromYamlParsed.ok &&
+            (fromYamlParsed.top === J_OBJECT || fromYamlParsed.top === J_ARRAY)) {
+            parsed = fromYamlParsed;
+            fromYaml = true;
+          }
+        }
+      }
       if (parsed.ok && (parsed.top === J_OBJECT || parsed.top === J_ARRAY)) {
         // 与 hash 单元格的 JSON 视图同源：jsonRichLines 生成带行号、缩进、
         // 折叠点与语义分色的富文本树，界面直接用 cellRichContent 同款渲染。
@@ -395,6 +409,7 @@ export class FormatController {
         state.lines = jsonRichLines(parsed.node, 2000);
         state.note = appendNote(state.note,
           (unwrapped !== null ? 'JSON 字符串解包，' : '') +
+          (fromYaml ? 'YAML 已转换为 JSON，' : '') +
           'JSON 树共 ' + parsed.node.size().toString() + ' 个顶层成员');
       } else {
         state.text = text;

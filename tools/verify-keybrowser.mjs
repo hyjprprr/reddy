@@ -51,6 +51,9 @@ const filter = await load('entry/src/main/ets/shell/KeyFilter.ets');
 const time = await load('entry/src/main/ets/format/TimeDisplay.ets');
 const model = await load('entry/src/main/ets/shell/KeyListModel.ets');
 const hex = await load('entry/src/main/ets/format/Hex.ets');
+// ValueActions 依赖 DataTypes 的类型常量，先 load 让它落到同一输出目录。
+await load('entry/src/main/ets/data/DataTypes.ets');
+const actions = await load('entry/src/main/ets/data/ValueActions.ets');
 
 const failures = [];
 let checks = 0;
@@ -125,13 +128,93 @@ eq('十六进制兜底仍可用', hex.hexPreview(bytes, 2), '68 69');
   ok('目录不再用整行渐变亮面', !pane.includes('linearGradient'));
   ok('目录图标不传辉光开关', /FolderIcon\(\{ expanded: isExpanded\(this\.expandedPaths, row\.path\) \}\)/.test(pane));
   ok('目录计数退回纯文字固定槽位',
-    /Text\(row\.count\.toString\(\)\)[\s\S]{0,400}\.width\(44\)/.test(pane));
+    /Text\(row\.count\.toString\(\)\)[\s\S]{0,400}\.width\(COUNT_SLOT_W\)/.test(pane));
   ok('目录计数容得下五位数不换行',
     /Text\(row\.count\.toString\(\)\)[\s\S]{0,400}\.maxLines\(1\)/.test(pane));
   ok('目录箭头用绘制折线而非字符', /Chevron\(\{[\s\S]{0,120}open: isExpanded/.test(pane)
     && !/Text\('▸'\)/.test(pane));
   ok('目录计数不再挂实底胶囊', !/\.borderRadius\(8\)[\s\S]{0,80}bg_surface/.test(pane));
 }
+
+// ---- P3 列表行高与树模式手势仲裁（9O.7）----
+{
+  const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/KeyPane.ets'), 'utf8');
+  const metrics = await readFile(join(ROOT, 'entry/src/main/ets/view/UiMetrics.ets'), 'utf8');
+  eq('计数槽常量为 44vp', 44, Number(metrics.match(/COUNT_SLOT_W: number = (\d+)/)?.[1]));
+  ok('键行/分组/footer/swipe 全部引用 ROW_H',
+    (pane.match(/\.height\(ROW_H\)/g) || []).length >= 4);
+  ok('键行圆角引用 RADIUS_CONTROL', /\.borderRadius\(RADIUS_CONTROL\)/.test(pane));
+  ok('图标列固定 16vp 槽位', /\.width\(ICON_SLOT_W\)/.test(pane));
+  ok('键鼠标有 hover 与 focus 双态',
+    /\.onHover\(\(isHover: boolean\)/.test(pane) &&
+    /\.focusable\(true\)/.test(pane) && /\.onFocus\(\(\)/.test(pane) && /\.onBlur\(\(\)/.test(pane));
+  ok('9O.7：树模式键行不挂 swipeAction',
+    (pane.match(/\.swipeAction\(\{ end: /g) || []).length === 1 &&
+    pane.includes('树模式挂 swipeAction 会吞掉单击'));
+  ok('树模式删除走长按菜单，平铺保留左滑',
+    /\.bindContextMenu\(\(\) => \{\s*this\.keyMenu\(row\.row!\);/.test(pane) &&
+    /\.swipeAction\(\{ end: this\.deleteSwipe\(row\.key\) \}\)/.test(pane));
+  ok('树模式单击直接进值详情', /\.onClick\(\(\) => this\.onSelect\(row\.fullKey\)\)/.test(pane));
+  ok('目录行也有长按菜单', /\.bindContextMenu\(\(\) => \{\s*this\.groupMenu\(row\);/.test(pane));
+}
+
+// ---- PC 右键菜单：键行与目录行在鼠标下都要能操作，删除必须从菜单可到达 ----
+{
+  const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/KeyPane.ets'), 'utf8');
+  ok('键行有右键菜单 builder', /@Builder\s+keyMenu\(row: KeyRow\)/.test(pane));
+  ok('键菜单含打开与复制键名',
+    /keyMenu\(row: KeyRow\)[\s\S]{0,400}打开[\s\S]{0,200}复制键名/.test(pane));
+  ok('键菜单含删除键', /keyMenu\(row: KeyRow\)[\s\S]{0,600}删除键/.test(pane));
+  const keyMenuBody = pane.slice(pane.indexOf('keyMenu(row: KeyRow)'),
+    pane.indexOf('keyMenu(row: KeyRow)') + 700);
+  ok('只读连接不显示删除键', keyMenuBody.includes('if (!this.readOnly)')
+    && keyMenuBody.includes("'删除键'"));
+  ok('目录行有右键菜单 builder', /@Builder\s+groupMenu\(row: TreeRow\)/.test(pane));
+  const groupMenuBody = pane.slice(pane.indexOf('groupMenu(row: TreeRow)'),
+    pane.indexOf('groupMenu(row: TreeRow)') + 800);
+  ok('目录菜单含展开折叠与复制前缀与过滤',
+    (groupMenuBody.includes("'折叠目录'") || groupMenuBody.includes("'展开目录'"))
+    && groupMenuBody.includes("'复制目录前缀'")
+    && groupMenuBody.includes("'只看此目录'"));
+  // PC 右键（实机验证）：行内受控菜单不随 @State 重求值，手势版 RightClick 在
+  // PC 模拟器不触发。方案：onMouse 捕获 → 顶层目标 → build 顶层受控 bindMenu。
+  ok('三种行右键统一走 onRowMouse', (pane.match(/onMouse\(\(event: MouseEvent\) => this\.onRowMouse/g) || []).length >= 3);
+  ok('onRowMouse 兼容模拟器与真机右键', /event\.button === MouseButton\.Right \|\| event\.button === 2/.test(pane)
+    && /event\.action === MouseAction\.Press \|\| event\.action === MouseAction\.Release/.test(pane));
+  ok('顶层受控菜单挂 build 外框', /\.bindMenu\(this\.ctxMenuShow, this\.topMenu/.test(pane));
+  ok('顶层菜单含键行操作', /@Builder\s+topMenu\(\)/.test(pane) && pane.includes("'复制键名'")
+    && pane.includes("'删除键'") && pane.includes("'打开'"));
+  ok('顶层菜单含目录操作', /@Builder\s+topMenu\(\)/.test(pane)
+    && (pane.includes("'折叠目录'") || pane.includes("'展开目录'"))
+    && pane.includes("'复制目录前缀'") && pane.includes("'只看此目录'"));
+  ok('菜单消失后清理目标', /onDisappear: \(\) => this\.closeCtxMenu\(\)/.test(pane));
+  ok('左滑删除仍保留', /\.swipeAction\(\{ end: this\.deleteSwipe/.test(pane));
+  // 实机反馈：菜单弹在窗口底部且字号过大。修法：鼠标坐标锚定 + Menu.font 统一字号。
+  ok('右键菜单锚定到鼠标位置', /anchorPosition:\s*\{\s*x:\s*this\.ctxAnchorX,\s*y:\s*this\.ctxAnchorY\s*\}/.test(pane)
+    && /updateAnchor\(event\)/.test(pane)
+    && /event\.windowX - px2vp\(rect\.windowOffset\.x\)/.test(pane));
+  ok('右键菜单字号跟随全局倍率', /\.font\(\{ size: scaledFont\(11, this\.fontScale\) \}\)/.test(pane));
+}
+
+// ---- 类型可切换矩阵：TYPE 是强证据，集合键不能切到不兼容的基础类型 ----
+eq('hash 只允许自身', actions.allowedViewTypes('hash').join(','), 'hash');
+eq('list 只允许自身', actions.allowedViewTypes('list').join(','), 'list');
+eq('set 只允许自身', actions.allowedViewTypes('set').join(','), 'set');
+eq('stream 只允许自身', actions.allowedViewTypes('stream').join(','), 'stream');
+eq('zset 允许 geo 同族', actions.allowedViewTypes('zset').join(','), 'zset,geo');
+eq('string 允许 bitmap/hll 同族', actions.allowedViewTypes('string').join(','), 'string,bitmap,hll');
+eq('RedisJSON 只允许 json', actions.allowedViewTypes('rejson-rl').join(','), 'json');
+eq('模块类型兜底开放全部', actions.allowedViewTypes('search').length, actions.VIEW_TYPES.length);
+ok('hash 不能切 string', !actions.canSwitchView('hash', 'string'));
+ok('hash 不能切 bitmap', !actions.canSwitchView('hash', 'bitmap'));
+ok('list 不能切 string', !actions.canSwitchView('list', 'string'));
+ok('string 不能切 hash', !actions.canSwitchView('string', 'hash'));
+ok('string 可以切 bitmap', actions.canSwitchView('string', 'bitmap'));
+ok('zset 可以切 geo', actions.canSwitchView('zset', 'geo'));
+ok('zset 不能切 hash', !actions.canSwitchView('zset', 'hash'));
+ok('hash 可以切自身', actions.canSwitchView('hash', 'hash'));
+ok('十种视图顺序完整', actions.VIEW_TYPES.join(','),
+  'string,json,hash,list,set,zset,stream,bitmap,hll,geo');
 
 console.log(`键浏览逻辑单测：${failures.length === 0 ? '全部通过' : '失败 ' + failures.length + ' 项'}（${checks} 项断言）`);
 for (const f of failures) console.log('  - ' + f);

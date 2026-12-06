@@ -306,8 +306,117 @@ export function yamlScalarRole(value: string): string {
   return R_STRING;
 }
 
+/** 流式集合里的一个片段：可能是 `key: value`，也可能是裸标量。 */
+function pushYamlPair(text: string, parts: RichSegment[]): void {
+  const colon: number = text.indexOf(':');
+  if (colon > 0) {
+    parts.push(seg(text.substring(0, colon + 1), R_KEY));
+    pushYamlValue(text.substring(colon + 1), parts);
+  } else {
+    pushYamlValue(text, parts);
+  }
+}
+
+/** 流式集合里的标量片段：`{a: 1}` / `[1, 2]` 也要逐项着色，别整段糊成字符串色。 */
+function flowScalarSegments(value: string): RichSegment[] {
+  const parts: RichSegment[] = [];
+  let start: number = 0;
+  for (let i: number = 0; i < value.length; i++) {
+    const ch: string = value.charAt(i);
+    if (ch !== ',' && ch !== '{' && ch !== '}' && ch !== '[' && ch !== ']') {
+      continue;
+    }
+    if (i > start) {
+      pushYamlPair(value.substring(start, i), parts);
+    }
+    parts.push(seg(ch, R_PUNCT));
+    start = i + 1;
+  }
+  if (start < value.length) {
+    pushYamlPair(value.substring(start), parts);
+  }
+  return parts;
+}
+
 /**
- * YAML 文本按缩进上色：键、列表项、标量分开。
+ * 把值部分的原始前导空白拼回第一个着色片段。
+ *
+ * `pushYamlValueParts` 内部用 trim() 判定标量类型，但 `key: value` 的冒号后
+ * 必须保留那个空格——「name: reddy」被渲染成「name:reddy」会破坏 YAML 语法。
+ * 空白和可见 token 同段，ArkUI 才不会因为纯空格 Span 把它吃掉。
+ */
+function pushYamlValue(value: string, parts: RichSegment[]): void {
+  const lead: string = value.substring(0, value.length - value.trimStart().length);
+  const before: number = parts.length;
+  pushYamlValueParts(value, parts);
+  if (lead.length > 0 && parts.length > before) {
+    const first: RichSegment = parts[before];
+    parts[before] = seg(lead + first.text, first.role);
+  }
+}
+
+/**
+ * 把 `key: value` 的值部分拆成若干着色片段。
+ *
+ * 处理四类 YAML 常见写法：行尾注释、块标量标记（`|` / `>`）、
+ * 流式集合（`{a: 1}` / `[1, 2]`）、以及带引号的普通标量。
+ * 引号内的 `#` 和 `:` 不参与切分，避免把 `"hello: world"` 截成两段。
+ */
+function pushYamlValueParts(value: string, parts: RichSegment[]): void {
+  const trimmed: string = value.trim();
+  if (trimmed.length === 0) {
+    return;
+  }
+  // 行尾注释：只在引号外、前面有空白的 `#` 处切分。
+  let quote: string = '';
+  let commentAt: number = -1;
+  for (let i: number = 0; i < trimmed.length; i++) {
+    const ch: string = trimmed.charAt(i);
+    if (quote.length > 0) {
+      if (ch === quote) {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === '\'') {
+      quote = ch;
+    } else if (ch === '#' && i > 0 && trimmed.charAt(i - 1) === ' ') {
+      commentAt = i;
+      break;
+    }
+  }
+  const body: string = commentAt > 0 ? trimmed.substring(0, commentAt).trimEnd() : trimmed;
+  const comment: string = commentAt > 0 ? trimmed.substring(commentAt) : '';
+
+  if (body.length > 0) {
+    if (body === '|' || body === '>' || body === '|-' || body === '>-' ||
+      body === '|+' || body === '>+') {
+      parts.push(seg(body, R_PUNCT));
+    } else if (body.startsWith('{') && body.endsWith('}')) {
+      parts.push(seg('{', R_BRACE));
+      const inner: RichSegment[] = flowScalarSegments(body.substring(1, body.length - 1));
+      for (let i: number = 0; i < inner.length; i++) {
+        parts.push(inner[i]);
+      }
+      parts.push(seg('}', R_BRACE));
+    } else if (body.startsWith('[') && body.endsWith(']')) {
+      parts.push(seg('[', R_BRACE));
+      const inner: RichSegment[] = flowScalarSegments(body.substring(1, body.length - 1));
+      for (let i: number = 0; i < inner.length; i++) {
+        parts.push(inner[i]);
+      }
+      parts.push(seg(']', R_BRACE));
+    } else {
+      parts.push(seg(body, yamlScalarRole(body)));
+    }
+  }
+  if (comment.length > 0) {
+    parts.push(seg(' ' + comment, R_COMMENT));
+  }
+}
+
+/**
+ * YAML 文本按语法上色：键、列表项、标量、注释、文档标记分开。
  *
  * 缩进空格必须和第一个可见 token 拼进同一个 Span——ArkUI 对「纯空格 Span」
  * 的排版不稳定，拆成独立片段时视觉上会吃掉缩进，看起来就像库没生成缩进。
@@ -327,19 +436,28 @@ export function yamlRichLines(yaml: string, maxLines: number): RichLine[] {
     const indent: string = line.substring(0, line.length - line.trimStart().length);
     const trimmed: string = line.trimStart();
     const parts: RichSegment[] = [];
-    if (trimmed.startsWith('- ')) {
+    if (trimmed.startsWith('---') || trimmed.startsWith('...')) {
+      // 文档开始/结束标记，不是键值对。
+      parts.push(seg(line, R_PUNCT));
+    } else if (trimmed.startsWith('#')) {
+      parts.push(seg(line, R_COMMENT));
+    } else if (trimmed.startsWith('- ')) {
       parts.push(seg(indent + '-', R_INDEX));
-      const item: string = trimmed.substring(1);
-      parts.push(seg(item, yamlScalarRole(item)));
+      const item: string = trimmed.substring(2);
+      const colon: number = item.indexOf(':');
+      if (colon > 0) {
+        // `- key: value`：列表项的键与值分开着色。
+        parts.push(seg(' ' + item.substring(0, colon + 1), R_KEY));
+        pushYamlValue(item.substring(colon + 1), parts);
+      } else {
+        pushYamlValue(item, parts);
+      }
     } else {
       const colon: number = trimmed.indexOf(':');
       if (colon > 0) {
         // 键行（含 `key:` 这种无值的空容器行）：缩进与键同段，值单独着色。
         parts.push(seg(indent + trimmed.substring(0, colon + 1), R_KEY));
-        const value: string = trimmed.substring(colon + 1);
-        if (value.length > 0) {
-          parts.push(seg(value, yamlScalarRole(value)));
-        }
+        pushYamlValue(trimmed.substring(colon + 1), parts);
       } else {
         parts.push(seg(line, R_TEXT));
       }

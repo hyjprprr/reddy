@@ -29,6 +29,7 @@ import { LogCenter, LogEntry } from '../common/logger/LogCenter';
 import { buildDiagnostics, DiagnosticInput, stampOf } from '../format/Diagnostics';
 import { IssueItem, IssueFeedResult, ISSUES_URL, formatIssueTime } from '../data/IssueFeed';
 import { fetchIssues } from '../service/feedback/IssueService';
+import { CONTROL_H, RADIUS_CONTROL, RADIUS_CARD } from './UiMetrics';
 
 /** 反馈入口：GitHub Issues 页面。 */
 const ISSUE_URL: string = ISSUES_URL;
@@ -627,9 +628,9 @@ export struct SettingsPane {
       .fontColor($r('app.color.accent'))
       .backgroundColor(Color.Transparent)
       .width(24)
-      .height(28)
+      .height(CONTROL_H)
       .padding(0)
-      .borderRadius(6)
+      .borderRadius(RADIUS_CONTROL)
       .onClick(() => this.stepLimit(key, dir))
   }
 
@@ -646,7 +647,7 @@ export struct SettingsPane {
                 .layoutWeight(1)
                 .height(32)
                 .textAlign(TextAlign.Center)
-                .borderRadius(7)
+                .borderRadius(RADIUS_CONTROL)
                 .fontColor(this.themeMode === mode
                   ? $r('app.color.accent') : $r('app.color.text_secondary'))
                 .backgroundColor(this.themeMode === mode
@@ -693,7 +694,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -752,7 +753,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -812,7 +813,7 @@ export struct SettingsPane {
                 .fontSize(scaledFont(11, this.fontScale))
                 .placeholderFont({ size: 10, weight: FontWeight.Normal })
                 .placeholderColor($r('app.color.text_tertiary'))
-                .height(28)
+                .height(CONTROL_H)
                 .layoutWeight(1)
                 .onChange((v: string) => {
                   this.refreshCustomText = v;
@@ -854,7 +855,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -905,7 +906,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -939,7 +940,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -952,14 +953,14 @@ export struct SettingsPane {
             .width('100%')
           Row({ space: 8 }) {
             Button('导出配置')
-              .height(30)
+              .height(CONTROL_H)
               .fontSize(scaledFont(11, this.fontScale))
               .layoutWeight(1)
               .backgroundColor($r('app.color.bg_surface_tertiary'))
               .fontColor($r('app.color.text_primary'))
               .onClick(() => this.onExportConfig())
             Button(this.importOpen ? '收起导入' : '粘贴导入')
-              .height(30)
+              .height(CONTROL_H)
               .fontSize(scaledFont(11, this.fontScale))
               .layoutWeight(1)
               .backgroundColor($r('app.color.bg_surface_tertiary'))
@@ -981,11 +982,11 @@ export struct SettingsPane {
               .placeholderFont({ size: 10.5 })
               .placeholderColor($r('app.color.text_secondary'))
               .backgroundColor($r('app.color.bg_code'))
-              .borderRadius(7)
+              .borderRadius(RADIUS_CONTROL)
               .onChange((value: string) => this.importText = value)
             Row({ space: 8 }) {
               Button('取消')
-                .height(30)
+                .height(CONTROL_H)
                 .fontSize(scaledFont(11, this.fontScale))
                 .layoutWeight(1)
                 .backgroundColor($r('app.color.bg_surface_tertiary'))
@@ -995,7 +996,7 @@ export struct SettingsPane {
                   this.importText = '';
                 })
               Button('确认导入')
-                .height(30)
+                .height(CONTROL_H)
                 .fontSize(scaledFont(11, this.fontScale))
                 .layoutWeight(1)
                 .enabled(this.importText.trim().length > 0)
@@ -1017,7 +1018,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -1044,7 +1045,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 6 }) {
@@ -1068,7 +1069,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
       }
       .width('100%')
@@ -1140,7 +1141,7 @@ export struct SettingsPane {
     }
     .width('100%')
     .padding({ left: 10, right: 10, top: 9, bottom: 9 })
-    .borderRadius(7)
+    .borderRadius(RADIUS_CONTROL)
     .backgroundColor($r('app.color.bg_surface_tertiary'))
     .onClick(() => this.openExternal(item.url))
   }
@@ -1189,7 +1190,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         // 提交入口在后：失败/加载中也都保留这张卡片，不空白不报错
@@ -1206,7 +1207,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
       }
       .width('100%')
@@ -1260,7 +1261,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 6 }) {
@@ -1275,7 +1276,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 6 }) {
@@ -1295,7 +1296,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 6 }) {
@@ -1304,7 +1305,7 @@ export struct SettingsPane {
           this.infoRow('系统版本', deviceInfo.displayVersion.length > 0 ? deviceInfo.displayVersion : '未知版本')
           this.infoRow('SDK API', deviceInfo.sdkApiVersion.toString())
           Button('复制诊断信息')
-            .height(30)
+            .height(CONTROL_H)
             .fontSize(scaledFont(11, this.fontScale))
             .width('100%')
             .margin({ top: 4 })
@@ -1320,7 +1321,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 6 }) {
@@ -1336,7 +1337,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 6 }) {
@@ -1355,7 +1356,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
 
         Column({ space: 8 }) {
@@ -1365,7 +1366,7 @@ export struct SettingsPane {
         .width('100%')
         .padding(12)
         .backgroundColor($r('app.color.bg_surface'))
-        .borderRadius(10)
+        .borderRadius(RADIUS_CARD)
         .border({ width: 1, color: $r('app.color.border_default') })
       }
       .width('100%')
@@ -1415,7 +1416,7 @@ export struct SettingsPane {
         Column({ space: 10 }) {
           Image($r('app.media.reddy_mark'))
             .width(28)
-            .height(28)
+            .height(CONTROL_H)
             .fillColor($r('app.color.text_tertiary'))
             .opacity(0.34)
           ForEach(['R', 'E', 'D', 'D', 'Y'], (ch: string, idx: number) => {

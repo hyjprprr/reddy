@@ -50,7 +50,10 @@ import { ShellNav } from '../shell/ShellNav';
 import { KeyListModel, KeyRow } from '../shell/KeyListModel';
 import { KeyDataSource } from '../shell/KeyDataSource';
 import { ConnEntry, CS_IDLE, CS_CONNECTING, CS_FAILED, CS_OK, CS_RECONNECTING } from '../shell/ConnEntry';
-import { shortcutOf, ACT_BACK, ACT_NONE, ACT_REFRESH, ACT_SEARCH, ACT_TERMINAL } from '../shell/Shortcuts';
+import {
+  shortcutOf, backTarget, ACT_BACK, ACT_NONE, ACT_REFRESH, ACT_SEARCH, ACT_TERMINAL,
+  LAYER_MODAL, LAYER_OVERLAY, LAYER_DRAWER
+} from '../shell/Shortcuts';
 import { splitCommand, completeInput, SplitResult } from '../shell/ConsoleCommand';
 import { ConsoleLine, replyLines, textLine } from '../shell/ConsoleLine';
 import { THEME_SYSTEM, resolveDark, themeModeLabel, THEME_DARK, THEME_LIGHT, normalizeThemeMode } from '../theme/ThemeMode';
@@ -62,7 +65,7 @@ import {
   KEY_PROBE_BYTES, KEY_VIEW_BYTES, KEY_HARD_BYTES
 } from '../service/settings/SettingsModel';
 import { parseRefreshSeconds } from '../service/settings/RefreshInterval';
-import { FONT_SCALE_KEY, fontScaleFor } from '../format/FontScale';
+import { FONT_SCALE_KEY, fontScaleFor, scaledFont } from '../format/FontScale';
 import {
   setReadOnlyGuard, needsConfirm, commandName, confirmScope, isWriteCommand
 } from '../domain/policy/CommandPolicy';
@@ -76,9 +79,10 @@ import { ValueReader } from '../data/ValueReader';
 import { ValueWriter } from '../data/ValueWriter';
 import {
   KeyMeta, ValueView, PageRequest, WriteOp, W_SET, W_UPDATE, W_ADD, W_REMOVE,
-  T_STRING, T_JSON
+  T_STRING, T_JSON, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO
 } from '../data/DataTypes';
 import { applyWriteToView } from '../data/ValueEdit';
+import { addLabel, canSwitchView } from '../data/ValueActions';
 import { FormatController } from '../format/Formatter';
 import { FormatState, KNOWN_FORMATS } from '../format/FormatTypes';
 import { FormatLimits } from '../format/Limits';
@@ -97,9 +101,21 @@ import { AppRail, AppTabBar, EmptyState, ErrorBanner, RailItem, SplitHandle, Top
 import { ConnPane } from '../view/ConnPane';
 import { KeyPane } from '../view/KeyPane';
 import { ValuePane } from '../view/ValuePane';
+import { ValueOverlay } from '../view/ValueOverlay';
+import { ValueEditRequest, ValueOverlayModel } from '../view/ValueOverlayModel';
 import { ServerPane } from '../view/ServerPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ConsolePane } from '../view/ConsolePane';
+import {
+  DropdownPanel, ModalCard, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_DB, OVERLAY_CONTEXT,
+  claimOverlay, releaseOverlay, hasOpenModal, dismissTopModal
+} from '../view/OverlayFrame';
+import {
+  CONTROL_H, GAP_TIGHT, MENU_ROW_H, MENU_CAP_H, MENU_PAD_V, W_DROPDOWN_DB,
+  capOverlayWidth, RADIUS_CARD, RADIUS_CONTROL, RADIUS_MICRO, VIEWPORT_WIDTH_KEY,
+  W_DIALOG_SMALL, LABEL_COL_W
+} from '../view/UiMetrics';
+import { ConnTipRow } from '../shell/ConnEntry';
 
 /** 压测行数：足够暴露虚拟化问题，又不至于在模拟器上分配几百 MB。 */
 const STRESS_ROWS: number = 100000;
@@ -329,6 +345,14 @@ struct Index {
   @State editKind: string = '';
   @State editIndex: number = -1;
   @State editRowId: string = '';
+  @State editLat: string = '';
+  /** 全局值浮层：查看结构与所有类型的编辑统一由根页面持有。 */
+  @State valueOverlay: ValueOverlayModel = new ValueOverlayModel();
+  /** 连接信息卡：必须挂在根 Stack，遮罩才能盖住三栏与顶栏，不留焦点穿透。 */
+  @State connInfoEntry: ConnEntry | null = null;
+  /** 触发连接信息卡的行内按钮 id：关闭后 ModalCard 据此归还焦点。 */
+  @State connInfoRestoreId: string = '';
+  @StorageLink(FONT_SCALE_KEY) private infoFontScale: number = 1.0;
   /** 用户在详情页手动选的视图；空串表示按元信息自动判定。 */
   @State valueOverride: string = '';
   /**
@@ -426,6 +450,13 @@ struct Index {
   /** 终端提示符胶囊的展开状态：与顶栏分开，否则点一个两处同时弹出。 */
   @State consoleDbPickerOpen: boolean = false;
   @State dbSwitchStatus: string = '';
+  /** 轻量浮层互斥：刷新菜单或右键菜单展开时，库下拉必须自动收起。 */
+  @StorageLink(ACTIVE_OVERLAY_KEY) @Watch('onActiveOverlayChanged')
+  private activeOverlay: string = OVERLAY_NONE;
+  /** 库面板锚点与夹边结果（vp）：点开时实测，窄屏收进视口。 */
+  @State private dbMenuX: number = 8;
+  @State private dbMenuY: number = 0;
+  @State private dbMenuW: number = W_DROPDOWN_DB;
   private serverTimer: number = -1;
   private infoSeq: number = 0;
 
@@ -571,7 +602,18 @@ struct Index {
   }
 
   private goBack(): void {
-    if (this.drawerOpen) {
+    // 逐层退出：后开的先关，绝不跳级。轻量浮层把锁改回 none，各入口的
+    // @Watch 会同步收起自己的面板；模态卡由 OverlayFrame 的退出栈处理。
+    const layer: string = backTarget(hasOpenModal(), this.activeOverlay, this.drawerOpen);
+    if (layer === LAYER_MODAL) {
+      dismissTopModal();
+      return;
+    }
+    if (layer === LAYER_OVERLAY) {
+      releaseOverlay(this.activeOverlay);
+      return;
+    }
+    if (layer === LAYER_DRAWER) {
       this.drawerOpen = false;
       return;
     }
@@ -1152,6 +1194,7 @@ struct Index {
     this.connStatus = '连接中…';
     entry.status = CS_CONNECTING;
     entry.detail = '';
+    entry.clearServerInfo();
     this.syncEntries();
 
     const options: ConnectionOptions = new ConnectionOptions(profile.host, profile.port);
@@ -1188,6 +1231,7 @@ struct Index {
         if (live !== null) {
           live.status = CS_FAILED;
           live.detail = detail;
+          live.clearServerInfo();
         }
         this.syncEntries();
       } else if (state === CONN_CONNECTED) {
@@ -1212,6 +1256,11 @@ struct Index {
       const result: HandshakeResult = await session.connectWith(options);
       entry.status = CS_OK;
       entry.detail = result.describe();
+      // HELLO 已经带回服务端版本，悬浮卡片不用等用户切到概览页才有版本号
+      entry.applyServerInfo(result.serverVersion, '', '');
+      this.syncEntries();
+      // 角色 / 模式只能在 INFO 里拿到；异步补一次，失败也不影响连接主流程
+      this.refreshEntryInfo(entry, session, seq);
       this.sessionId = profile.id;
       this.connected = true;
       this.connPhase = CONN_CONNECTED;
@@ -1247,6 +1296,27 @@ struct Index {
       this.detectedType = '';
       this.formatOverride = '';
       this.ttlText = '';
+    }
+  }
+
+  /**
+   * 为连接列表的悬浮卡片补角色 / 模式。
+   *
+   * 只发一条 INFO，命中过期会话就丢弃结果；INFO 被禁用时保留 HELLO 拿到的
+   * 版本并用配置拓扑兜底，不让一个提示卡片把连接流程拖住。
+   */
+  private async refreshEntryInfo(entry: ConnEntry, session: RedisSession, seq: number): Promise<void> {
+    try {
+      const reply: RespValue = await session.execute(['INFO'], 3000);
+      if (seq !== this.sessionSeq || this.session !== session || entry.status !== CS_OK) {
+        return;
+      }
+      const info: ServerSnapshot = parseInfo(textOf(reply));
+      if (entry.applyServerInfo(info.version, info.role, info.mode)) {
+        this.syncEntries();
+      }
+    } catch (err) {
+      Logger.debug('连接悬浮信息读取跳过：' + (err as Error).message, 'conn');
     }
   }
 
@@ -2021,6 +2091,16 @@ struct Index {
       this.formatState = this.formatController.switchTo(id);
       return;
     }
+    // 基础类型视图必须和底层 TYPE 兼容。TYPE 是强证据，hash/list/set/stream
+    // 的关键字不能套到 string 的命令上——服务端回 WRONGTYPE，解码层拆错误
+    // 回复时还会越界。这里再拦一道，防止 UI 之外的入口（记忆偏好等）绕过。
+    if (!canSwitchView(this.keyMeta.rawType, id)) {
+      this.valueStatus = '该键底层是 ' + this.keyMeta.rawType + '，不能按 ' + id + ' 查看';
+      return;
+    }
+    if (id === this.valueView.type) {
+      return;
+    }
     this.valueOverride = id;
     // 切视图同样属于重载：旧视图留到新格式就绪，避免中间闪一下空白。
     await this.openValue(this.selectedKey, true);
@@ -2242,17 +2322,72 @@ struct Index {
     this.editValue = value;
     this.editIndex = -1;
     this.editRowId = '';
+    this.editLat = '';
     this.editing = true;
   }
 
-  /** 行内增删改入口：下标来自 row.id，与写命令共用同一个来源。 */
+  /** 行增删改入口：下标来自 row.id，与写命令共用同一个来源。 */
   private beginOp(kind: string, field: string, value: string, index: number, rowId: string): void {
     this.editKind = kind;
     this.editField = field;
     this.editValue = value;
     this.editIndex = index;
     this.editRowId = rowId;
+    this.editLat = '';
     this.editing = true;
+  }
+
+  /** 整值覆盖仍然只有 string / json 有意义，但入口同样走全局浮层。 */
+  private openWholeEdit(raw: string): void {
+    this.beginEdit('', raw);
+    const req: ValueEditRequest = new ValueEditRequest();
+    req.title = '编辑键值';
+    req.key = this.selectedKey;
+    req.value = raw;
+    req.structured = true;
+    this.valueOverlay.openEdit(req);
+  }
+
+  /**
+   * 所有类型的行增删改都发同一个请求对象给全局浮层。具体需要哪些输入框由类型
+   * 决定：zset 收分值、geo 收经纬度、bitmap 收位偏移、集合收成员名/值。
+   */
+  private openRowEdit(kind: string, field: string, value: string,
+    index: number, rowId: string): void {
+    this.beginOp(kind, field, value, index, rowId);
+    const type: string = this.valueView.type;
+    const req: ValueEditRequest = new ValueEditRequest();
+    req.kind = kind;
+    req.key = this.selectedKey;
+    req.field = field;
+    req.value = value;
+    req.index = index;
+    req.rowId = rowId;
+    req.remove = kind === W_REMOVE;
+    req.needsField = kind === W_ADD &&
+      (type === T_HASH || type === T_STREAM || type === T_SET || type === T_ZSET || type === T_GEO);
+    req.needsIndex = type === T_BITMAP && !req.remove;
+    req.needsLat = type === T_GEO && !req.remove;
+    req.structured = !req.remove && type !== T_ZSET && type !== T_GEO && type !== T_BITMAP;
+    req.title = kind === W_ADD
+      ? '新增' + addLabel(type)
+      : req.remove ? '删除确认' : '编辑 ' + field;
+    if (type === T_ZSET && !req.remove) {
+      req.hint = '分值：ZADD 使用字符串原样提交，避免浮点精度改写。';
+    }
+    if (type === T_GEO && !req.remove) {
+      req.hint = '经纬度：GEOADD 依次为 经度、纬度、成员；成员用 geohash 存储。';
+    }
+    if (type === T_BITMAP && !req.remove) {
+      req.hint = '位偏移与值（0/1）：SETBIT 写入单个位，位偏移从 0 起。';
+    }
+    if (type === T_SET && kind === W_UPDATE) {
+      req.hint = '新成员：保存时先 SREM 旧成员再 SADD 新成员。';
+    }
+    if (type === T_STREAM && kind === W_ADD) {
+      req.hint = '消息字段名与值：消息 ID 由服务端生成。';
+    }
+    this.valueOverlay.openEdit(req);
   }
 
   private async commitEdit(): Promise<void> {
@@ -2268,10 +2403,13 @@ struct Index {
     op.field = this.editField;
     op.value = this.editValue;
     op.index = this.editIndex;
-    // zset 的单行编辑框承载分值，ZADD 要的是 score 参数；不写这一行的话
-    // writePlan 会因为 op.score 为空直接判 unsupported，界面却已经显示「已保存」。
-    if (this.valueView.type === 'zset' && (kind === W_UPDATE || kind === W_ADD)) {
+    // zset 分值必须是字符串原样；geo 的 value 是经度、lat 是纬度。
+    if (this.valueView.type === T_ZSET && (kind === W_UPDATE || kind === W_ADD)) {
       op.score = this.editValue;
+    }
+    if (this.valueView.type === T_GEO && (kind === W_UPDATE || kind === W_ADD)) {
+      op.value = this.editValue;
+      op.lat = this.editLat;
     }
     const writer: ValueWriter = new ValueWriter(
       new SessionCommandExecutor(session), this.currentReadOnly);
@@ -2281,8 +2419,15 @@ struct Index {
       if (outcome.ok) {
         this.editing = false;
         if (wasOp) {
-          this.valueView = applyWriteToView(
-            this.valueView, kind, op.field, op.value, op.index, this.editRowId);
+          // set 改成员、geo 改坐标、bitmap 清位都会改写行身份或完整字节，
+          // 就地拼 row 只会得到「看起来对」的假数据，统一重读最稳。
+          const type: string = this.valueView.type;
+          if (type === T_SET || type === T_GEO || type === T_BITMAP) {
+            await this.refreshValue(true);
+          } else {
+            this.valueView = applyWriteToView(
+              this.valueView, kind, op.field, op.value, op.index, this.editRowId);
+          }
           this.editKind = '';
           this.valueStatus = outcome.effect.length > 0 ? outcome.effect : '已更新';
         } else {
@@ -2452,14 +2597,128 @@ struct Index {
     this.dbEntries = entries;
   }
 
+  /** 别人抢到轻量浮层锁时收起库下拉（刷新菜单、右键菜单都走同一把锁）。 */
+  private onActiveOverlayChanged(): void {
+    if (this.activeOverlay !== OVERLAY_DB) {
+      this.dbPickerOpen = false;
+      this.consoleDbPickerOpen = false;
+    }
+  }
+
+  /**
+   * 量触发胶囊相对根页面的位置，把面板夹进视口。
+   * 顶栏与终端共用同一份几何：锚点来源不同，宽度/高度/圆角完全一致。
+   */
+  private locateDbMenu(fromTop: boolean): void {
+    let x: number = 8;
+    let y: number = 42;
+    try {
+      const root: componentUtils.ComponentInfo = componentUtils.getRectangleById('app-root');
+      const triggerId: string = fromTop ? 'topbar-db-trigger' : 'console-db-trigger';
+      const trigger: componentUtils.ComponentInfo = componentUtils.getRectangleById(triggerId);
+      x = px2vp(trigger.windowOffset.x - root.windowOffset.x);
+      y = px2vp(trigger.windowOffset.y - root.windowOffset.y)
+        + px2vp(trigger.size.height) + 4;
+    } catch (err) {
+      // 量不到就退回顶栏默认锚点，面板仍在视口内
+    }
+    this.dbMenuW = capOverlayWidth(W_DROPDOWN_DB, this.widthVp);
+    const maxX: number = Math.max(8, this.widthVp - this.dbMenuW - 8);
+    this.dbMenuX = Math.min(Math.max(8, x), maxX);
+    this.dbMenuY = Math.max(0, y);
+  }
+
+  /** 顶栏与终端入口的统一开合：抢锁成功才展开，两处永不叠开。 */
+  private toggleDbMenu(fromTop: boolean): void {
+    const willOpen: boolean = fromTop ? !this.dbPickerOpen : !this.consoleDbPickerOpen;
+    if (!willOpen) {
+      this.dismissDbMenu();
+      return;
+    }
+    if (!claimOverlay(OVERLAY_DB)) {
+      return;
+    }
+    this.locateDbMenu(fromTop);
+    this.dbPickerOpen = fromTop;
+    this.consoleDbPickerOpen = !fromTop;
+    this.rebuildDbEntries();
+  }
+
+  private dismissDbMenu(): void {
+    this.dbPickerOpen = false;
+    this.consoleDbPickerOpen = false;
+    releaseOverlay(OVERLAY_DB);
+  }
+
+  /** 库面板高度：状态行可选，行高/间距/封顶全部引用 UiMetrics。 */
+  private dbMenuHeight(): number {
+    const rows: number = this.dbEntries.length + (this.dbSwitchStatus.length > 0 ? 1 : 0);
+    if (rows <= 0) {
+      return MENU_PAD_V;
+    }
+    return Math.min(rows * MENU_ROW_H + (rows - 1) * GAP_TIGHT + MENU_PAD_V, MENU_CAP_H);
+  }
+
+  /** 库面板内容：行高与间距由 UiMetrics 给定，16 库在面板内部滚动。 */
+  @Builder
+  dbDropdownContent() {
+    Column({ space: GAP_TIGHT }) {
+      if (this.dbSwitchStatus.length > 0) {
+        Text(this.dbSwitchStatus)
+          .fontSize(10)
+          .fontColor($r('app.color.danger'))
+          .width('100%')
+          .height(MENU_ROW_H)
+          .padding({ left: 8, right: 8 })
+      }
+      Scroll() {
+        Column({ space: GAP_TIGHT }) {
+          ForEach(this.dbEntries, (entry: DbEntry) => {
+            Row({ space: 6 }) {
+              Circle()
+                .width(5)
+                .height(5)
+                .fill(entry.active
+                  ? $r('app.color.accent') : $r('app.color.text_tertiary'))
+              Text(entry.label())
+                .fontSize(10)
+                .fontColor(entry.active
+                  ? $r('app.color.accent') : $r('app.color.text_primary'))
+                .layoutWeight(1)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              if (entry.keys >= 0) {
+                Text(entry.keys.toString())
+                  .fontSize(9)
+                  .fontColor($r('app.color.text_tertiary'))
+              }
+            }
+            .width('100%')
+            .height(MENU_ROW_H)
+            .padding({ left: 8, right: 8 })
+            .backgroundColor(entry.active
+              ? $r('app.color.accent_soft') : Color.Transparent)
+            .borderRadius(RADIUS_CONTROL)
+            .onClick(() => this.switchDatabase(entry.db))
+          }, (entry: DbEntry) => 'dbpick-' + entry.db.toString())
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .scrollBar(BarState.Auto)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
   /**
    * 收敛的切库入口：提示符胶囊与顶栏选择器都必须走这里。
    * `SELECT` 失败时保持原状——提示符、键列表、概览一律不动，只显示错误。
    */
   private async switchDatabase(db: number): Promise<void> {
     const session: RedisSession | null = this.session;
-    this.dbPickerOpen = false;
-    this.consoleDbPickerOpen = false;
+    this.dismissDbMenu();
     if (session === null || !this.connected) {
       this.dbSwitchStatus = '未连接：无法切换库';
       return;
@@ -2605,8 +2864,56 @@ struct Index {
       },
       onMoveNode: (fromId: string, toParentId: string, beforeId: string) => {
         this.reorderNode(fromId, toParentId, beforeId);
+      },
+      onOpenConnInfo: (entry: ConnEntry, triggerId: string) => {
+        this.connInfoEntry = entry;
+        this.connInfoRestoreId = triggerId;
       }
     })
+  }
+
+  @Builder
+  connInfoContent(entry: ConnEntry) {
+    Column({ space: 8 }) {
+      ForEach(entry.tooltipRows(), (row: ConnTipRow) => {
+        Row({ space: 8 }) {
+          Text(row.label)
+            .fontSize(scaledFont(10.5, this.infoFontScale))
+            .fontColor($r('app.color.text_secondary'))
+            .width(LABEL_COL_W)
+          Text(row.value)
+            .fontSize(scaledFont(10.5, this.infoFontScale))
+            .fontColor($r('app.color.text_primary'))
+            .layoutWeight(1)
+            .copyOption(CopyOptions.LocalDevice)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
+      }, (row: ConnTipRow) => row.label)
+    }
+    .width('100%')
+  }
+
+  /**
+   * 连接信息卡挂在根 Stack 最后一层：ModalCard 的遮罩相对父容器 100%，
+   * 原先挂在 ConnPane 内只盖一栏，三栏下另外两栏仍能点，是焦点穿透。
+   */
+  @Builder
+  connInfoOverlayPane() {
+    if (this.connInfoEntry !== null) {
+      ModalCard({
+        title: '连接信息',
+        desiredWidth: W_DIALOG_SMALL,
+        closeButtonId: 'conn-info-close',
+        restoreFocusId: this.connInfoRestoreId,
+        content: () => {
+          this.connInfoContent(this.connInfoEntry!)
+        },
+        onDismiss: () => {
+          this.connInfoEntry = null;
+        }
+      })
+    }
   }
 
   @Builder
@@ -2684,17 +2991,11 @@ struct Index {
       valueView: this.valueView,
       formatState: this.formatState,
       status: this.valueLoading ? '读取中…' : this.valueStatus,
-      editing: this.editing,
-      editField: this.editField,
-      editValue: this.editValue,
       monoSize: this.activeMonoSize,
       timeMode: this.timeDisplayPref,
       binaryDisplay: this.binaryDisplayPref,
       nowMs: this.nowMs,
       valuePage: this.valuePage,
-      editKind: this.editKind,
-      editIndex: this.editIndex,
-      editRowId: this.editRowId,
       onSwitchView: (id: string) => {
         this.switchValueView(id);
       },
@@ -2721,36 +3022,65 @@ struct Index {
       onDeleteKey: () => {
         this.confirmDeleteKey(this.selectedKey);
       },
-      onBeginEdit: (field: string, value: string) => {
-        this.beginEdit(field, value);
-      },
-      onEditValueChange: (value: string) => {
-        this.editValue = value;
-      },
-      onCommitEdit: () => {
-        this.commitEdit();
-      },
-      onCancelEdit: () => {
-        this.editing = false;
-        this.editKind = '';
-        this.valueStatus = '已取消：未提交修改';
-      },
       onValueQuery: (match: string) => {
         this.valueQuery(match);
       },
       onValuePage: (offset: number) => {
         this.valuePageTo(offset);
       },
-      onBeginOp: (kind: string, field: string, value: string, index: number, rowId: string) => {
-        this.beginOp(kind, field, value, index, rowId);
+      onInspectValue: (title: string, raw: string) => {
+        this.valueOverlay.openInspect(title, raw);
+        this.setDockHidden(true);
       },
-      onEditFieldChange: (value: string) => {
+      onOpenWholeEdit: (raw: string) => {
+        this.openWholeEdit(raw);
+      },
+      onOpenRowEdit: (kind: string, field: string, value: string,
+        index: number, rowId: string) => {
+        this.openRowEdit(kind, field, value, index, rowId);
+      }
+    })
+  }
+
+  /**
+   * 全局值浮层：挂在根 Stack 最后一层，覆盖三栏、顶栏与 dock。
+   * 值页只发请求，浮层状态和写命令回传都收在这里。
+   */
+  @Builder
+  valueOverlayPane() {
+    ValueOverlay({
+      model: this.valueOverlay,
+      monoSize: this.activeMonoSize,
+      onSaveEdit: (text: string) => {
+        this.valueOverlay.close();
+        this.editValue = text;
+        this.commitEdit();
+      },
+      onCancelEdit: () => {
+        this.valueOverlay.close();
+        this.editing = false;
+        this.editKind = '';
+        this.editRowId = '';
+        this.valueStatus = '已取消：未提交修改';
+      },
+      onFieldChange: (value: string) => {
         this.editField = value;
+        this.valueOverlay.editField = value;
       },
-      onInspectorChange: (open: boolean) => {
-        // 单元格查看浮层是模态的：收走 dock，关掉后恢复。
-        // 浮层只在值页打开，此刻键盘必然收起，直接恢复显示即可。
-        this.setDockHidden(open);
+      onLatChange: (value: string) => {
+        this.editLat = value;
+        this.valueOverlay.editLat = value;
+      },
+      onIndexChange: (index: number) => {
+        this.editIndex = index;
+        this.valueOverlay.editIndex = index;
+      },
+      onPlainValueChange: (value: string) => {
+        this.editValue = value;
+        this.valueOverlay.editDraft = value;
+      },
+      onInspectClose: () => {
+        this.setDockHidden(false);
       }
     })
   }
@@ -2803,10 +3133,10 @@ struct Index {
     Text(label)
       .fontSize(11.5)
       .fontWeight(this.connTab === target ? FontWeight.Medium : FontWeight.Normal)
-      .height(28)
+      .height(CONTROL_H)
       .layoutWeight(1)
       .textAlign(TextAlign.Center)
-      .borderRadius(7)
+      .borderRadius(RADIUS_MICRO)
       .fontColor(this.connTab === target
         ? $r('app.color.accent') : $r('app.color.text_secondary'))
       // 整条轨道已有底色，页签本身全部透明，让滑块成为唯一的选中表达。
@@ -2840,8 +3170,8 @@ struct Index {
         // 轨道底色：把两个页签收进一条连续的分段控件，而不是两枚游离胶囊。
         Column()
           .width('100%')
-          .height(32)
-          .borderRadius(9)
+          .height(CONTROL_H)
+          .borderRadius(RADIUS_CONTROL)
           .backgroundColor($r('app.color.bg_surface_tertiary'))
 
         // 滑动高亮垫在页签下面：切换时从原页签滑到新页签，途中先鼓一下
@@ -2849,8 +3179,8 @@ struct Index {
         if (this.subIndVisible) {
           Column()
             .width(this.subIndW)
-            .height(28)
-            .borderRadius(7)
+            .height(CONTROL_H - GAP_TIGHT)
+            .borderRadius(RADIUS_MICRO)
             .backgroundColor($r('app.color.bg_surface'))
             .shadow({ radius: 4, color: '#1A000000', offsetY: 1 })
             .position({ x: this.subIndX, y: 2 })
@@ -2895,6 +3225,13 @@ struct Index {
       }
       const text: string = textOf(reply);
       this.serverSnapshot = parseInfo(text);
+      // 概览页本来就要取 INFO，顺手把连接列表悬浮卡片的信息刷新掉
+      const active: ConnEntry | null = this.entryOf(this.sessionId);
+      if (active !== null &&
+        active.applyServerInfo(this.serverSnapshot.version,
+          this.serverSnapshot.role, this.serverSnapshot.mode)) {
+        this.syncEntries();
+      }
       // 概览高亮读 UI 事实源，别再问 Router：切库已成功时 Router 的隐式
       // 跟踪可能仍停在旧库，周期刷新会把刚高亮的新库又改回去
       this.serverActiveDb = this.currentDb;
@@ -3219,13 +3556,7 @@ struct Index {
           dbPickerOpen: this.consoleDbPickerOpen,
           dbSwitchStatus: this.dbSwitchStatus,
           onPickDb: (db: number) => this.switchDatabase(db),
-          onToggleDbPicker: () => {
-            this.dbPickerOpen = false;
-            this.consoleDbPickerOpen = !this.consoleDbPickerOpen;
-            if (this.consoleDbPickerOpen) {
-              this.rebuildDbEntries();
-            }
-          },
+          onToggleDbPicker: () => this.toggleDbMenu(false),
           onComplete: (text: string) => this.completeConsole(text),
           onSubmit: (text: string) => {
             this.runConsole(text);
@@ -3267,13 +3598,7 @@ struct Index {
           dbPickerOpen: this.dbPickerOpen,
           dbSwitchStatus: this.dbSwitchStatus,
           onPickDb: (db: number) => this.switchDatabase(db),
-          onToggleDbPicker: () => {
-            this.consoleDbPickerOpen = false;
-            this.dbPickerOpen = !this.dbPickerOpen;
-            if (this.dbPickerOpen) {
-              this.rebuildDbEntries();
-            }
-          },
+          onToggleDbPicker: () => this.toggleDbMenu(true),
           onBack: () => this.goBack(),
           onTheme: () => this.cycleTheme()
           })
@@ -3374,9 +3699,30 @@ struct Index {
       .opacity(this.dockHidden ? 0 : 1)
       .animation({ curve: curves.springMotion(0.30, 0.62) })
     }
+
+    // 库下拉挂根页面：透明点击层覆盖整窗，点外部即关；顶栏与终端共用
+    // 同一个面板实例，几何和互斥因此天然一致，不会一处 190 一处 100%。
+    if (this.dbPickerOpen || this.consoleDbPickerOpen) {
+      DropdownPanel({
+        panelWidth: this.dbMenuW,
+        panelHeight: this.dbMenuHeight(),
+        anchorX: this.dbMenuX,
+        anchorY: this.dbMenuY,
+        radius: RADIUS_CARD,
+        content: () => {
+          this.dbDropdownContent()
+        },
+        onDismiss: () => this.dismissDbMenu()
+      })
+    }
+
+    // 全局浮层放在根 Stack 最后：不受第三栏边界、Scroll 裁剪或 dock 层级影响。
+    this.valueOverlayPane()
+    this.connInfoOverlayPane()
   }
   .width('100%')
   .height('100%')
+  .id('app-root')
   .backgroundColor($r('app.color.bg_page'))
     // 背景铺满整屏（含系统状态栏与智能触控条区域）；避让 padding 在内容
     // 层上，根节点不加——顶部同色条要贴到物理屏幕最上沿
@@ -3394,6 +3740,13 @@ struct Index {
       const action: string = shortcutOf(event.keyCode, ctrl, meta, shift);
       if (action === ACT_NONE) {
         return;
+      }
+      // 浮层打开时 Ctrl+K/F/R 会切走底层页面，关掉浮层后上下文全错；
+      // 只留 Esc 走逐层退出（卡片内的 Esc 由 ModalCard 自己吞掉）。
+      if (hasOpenModal() || this.activeOverlay !== OVERLAY_NONE) {
+        if (action !== ACT_BACK) {
+          return;
+        }
       }
       if (action === ACT_TERMINAL) {
         this.pickTab('terminal');
@@ -3414,6 +3767,8 @@ struct Index {
       const width: number = Number(newArea.width);
       if (isFinite(width) && width > 0 && Math.abs(width - this.widthVp) > 0.5) {
         this.widthVp = width;
+        // 弹窗在打开前据此夹宽度；CustomDialogController 的 width 构造后不可改
+        AppStorage.setOrCreate<number>(VIEWPORT_WIDTH_KEY, width);
         if (this.plan.columns === 1 && breakpointOf(width) !== BP_COMPACT) {
           // 变宽后多栏同时可见，栈里的层级不再需要，但选中项要留着
           this.pathStack.clear();

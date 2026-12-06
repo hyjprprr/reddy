@@ -57,6 +57,9 @@
     { "name": "glass_lume", "value": "#3DFFFFFF" },
     { "name": "glass_shade", "value": "#2E000000" },
 
+    { "name": "overlay_mask", "value": "#7A000000" },
+    { "name": "overlay_shadow", "value": "#4D000000" },
+
     { "name": "folder_body", "value": "#6F9AF2" },
     { "name": "folder_deep", "value": "#3E62B8" },
     { "name": "rail_line", "value": "#31405F" }

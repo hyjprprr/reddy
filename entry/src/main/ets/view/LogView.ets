@@ -3,6 +3,10 @@ import common from '@ohos.app.ability.common';
 import { curves } from '@kit.ArkUI';
 import { LogCenter, LogEntry, logCategoryLabel } from '../common/logger/LogCenter';
 import { Logger } from '../common/logger/Logger';
+import { ModalCard } from './OverlayFrame';
+import {
+  W_LOG_DETAIL, CONTROL_H, RADIUS_MICRO, RADIUS_CONTROL, RADIUS_CARD, RADIUS_PANEL
+} from './UiMetrics';
 
 /** 级别着色：错误红、警告橙、信息主题色、调试灰。 */
 function levelColor(level: string): Resource {
@@ -209,11 +213,6 @@ export struct LogView {
     this.syncFilterIndicator(true);
   }
 
-  /** 详情浮层的进出场：淡入淡出。 */
-  private overlayTransition(): TransitionEffect {
-    return TransitionEffect.OPACITY.animation({ duration: 180, curve: Curve.Friction });
-  }
-
   build() {
     Stack() {
       Column() {
@@ -252,14 +251,14 @@ export struct LogView {
               .fontSize(scaledFont(11, this.fontScale))
               .fontColor($r('app.color.accent'))
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(6)
+              .borderRadius(RADIUS_CONTROL)
               .backgroundColor($r('app.color.bg_surface_tertiary'))
               .onClick(() => this.reload())
             Text('清空')
               .fontSize(scaledFont(11, this.fontScale))
               .fontColor($r('app.color.danger'))
               .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-              .borderRadius(6)
+              .borderRadius(RADIUS_CONTROL)
               .backgroundColor($r('app.color.bg_surface_tertiary'))
               .onClick(() => this.clearAll())
           }
@@ -267,7 +266,7 @@ export struct LogView {
         }
         .width('100%')
         .padding(12)
-        .borderRadius(12)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor($r('app.color.bg_surface'))
         .border({ width: 1, color: $r('app.color.border_default') })
 
@@ -278,8 +277,8 @@ export struct LogView {
           if (this.fIndVisible) {
             Column()
               .width(this.fIndW)
-              .height(26)
-              .borderRadius(13)
+              .height(CONTROL_H)
+              .borderRadius(RADIUS_PANEL)
               .backgroundColor($r('app.color.accent_soft'))
               .border({ width: 1, color: $r('app.color.accent_border') })
               .position({ x: this.fIndX, y: 0 })
@@ -290,10 +289,10 @@ export struct LogView {
             ForEach(FILTERS, (f: LogFilter) => {
               Text(f.label)
                 .fontSize(scaledFont(11, this.fontScale))
-                .height(26)
+                .height(CONTROL_H)
                 .padding({ left: 10, right: 10 })
                 .textAlign(TextAlign.Center)
-                .borderRadius(13)
+                .borderRadius(RADIUS_PANEL)
                 .fontColor(this.filterKey === f.key
                   ? $r('app.color.accent') : $r('app.color.text_secondary'))
                 .backgroundColor(this.filterKey === f.key
@@ -360,7 +359,7 @@ export struct LogView {
                   }
                   .width('100%')
                   .padding({ top: 4, bottom: 4, left: 8, right: 8 })
-                  .borderRadius(6)
+                  .borderRadius(RADIUS_CONTROL)
                   .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
                   .onClick(() => {
                     // 列表里消息最多三行、长内容被截断；点开看完整详情
@@ -398,7 +397,7 @@ export struct LogView {
         .layoutWeight(1)
         .width('100%')
         .margin({ top: 8 })
-        .borderRadius(12)
+        .borderRadius(RADIUS_CARD)
         .backgroundColor($r('app.color.bg_surface'))
         .border({ width: 1, color: $r('app.color.border_default') })
         .clip(true)
@@ -417,84 +416,55 @@ export struct LogView {
     .height('100%')
   }
 
-  /** 详情浮层：半透明遮罩 + 居中卡片（完整时间、级别/分类、完整消息）。 */
+  /** 详情浮层：遮罩/头尾/封顶交给 ModalCard，这里只描述内容。 */
   @Builder
   detailOverlay(entry: LogEntry) {
-    Stack({ alignContent: Alignment.Center }) {
-      Column()
-        .width('100%')
-        .height('100%')
-        .backgroundColor('#66000000')
-        .onClick(() => this.selected = null)
-
-      Column({ space: 10 }) {
-        Row({ space: 8 }) {
-          Text('日志详情')
-            .fontSize(scaledFont(13, this.fontScale))
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('app.color.text_primary'))
-            .layoutWeight(1)
-          Text('×')
-            .fontSize(scaledFont(15, this.fontScale))
-            .fontColor($r('app.color.text_secondary'))
-            .width(24)
-            .height(24)
-            .textAlign(TextAlign.Center)
-            .borderRadius(12)
-            .backgroundColor($r('app.color.bg_surface_tertiary'))
-            .onClick(() => this.selected = null)
-        }
-        .width('100%')
-
-        Row({ space: 6 }) {
-          Text(entry.level)
-            .fontSize(scaledFont(10, this.fontScale))
-            .fontFamily('HarmonyOS Sans Mono')
-            .fontColor(levelColor(entry.level))
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(5)
-            .backgroundColor($r('app.color.bg_surface_tertiary'))
-          Text(logCategoryLabel(entry.category))
-            .fontSize(scaledFont(10, this.fontScale))
-            .fontColor($r('app.color.text_secondary'))
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(5)
-            .backgroundColor($r('app.color.bg_surface_tertiary'))
-          Text(this.fullTime(entry.time))
-            .fontSize(scaledFont(10, this.fontScale))
-            .fontFamily('HarmonyOS Sans Mono')
-            .fontColor($r('app.color.text_tertiary'))
-            .layoutWeight(1)
-            .textAlign(TextAlign.End)
-        }
-        .width('100%')
-
-        Scroll() {
-          Text(entry.message)
-            .fontSize(scaledFont(11, this.fontScale))
-            .fontFamily('HarmonyOS Sans Mono')
-            .fontColor($r('app.color.text_primary'))
-            .width('100%')
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .scrollBar(BarState.Auto)
-        .align(Alignment.TopStart)
+    ModalCard({
+      title: '日志详情',
+      desiredWidth: W_LOG_DETAIL,
+      closeButtonId: 'log-detail-close',
+      content: () => {
+        this.logDetailContent(entry)
+      },
+      onDismiss: () => {
+        this.selected = null
       }
-      .width('86%')
-      .constraintSize({ maxWidth: 420 })
-      .height(340)
-      .padding(14)
-      .borderRadius(14)
-      .backgroundColor($r('app.color.bg_surface'))
-      .border({ width: 1, color: $r('app.color.border_default') })
-      .shadow({ radius: 24, color: '#33000000', offsetX: 0, offsetY: 8 })
-      // 卡片上的点击不落到遮罩上（没有阻止冒泡的开关，用空 onClick 挡住）
-      .onClick(() => {
-      })
+    })
+  }
+
+  @Builder
+  logDetailContent(entry: LogEntry) {
+    Column({ space: 10 }) {
+      Row({ space: 6 }) {
+        Text(entry.level)
+          .fontSize(scaledFont(10, this.fontScale))
+          .fontFamily('HarmonyOS Sans Mono')
+          .fontColor(levelColor(entry.level))
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(RADIUS_MICRO)
+          .backgroundColor($r('app.color.bg_surface_tertiary'))
+        Text(logCategoryLabel(entry.category))
+          .fontSize(scaledFont(10, this.fontScale))
+          .fontColor($r('app.color.text_secondary'))
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(RADIUS_MICRO)
+          .backgroundColor($r('app.color.bg_surface_tertiary'))
+        Text(this.fullTime(entry.time))
+          .fontSize(scaledFont(10, this.fontScale))
+          .fontFamily('HarmonyOS Sans Mono')
+          .fontColor($r('app.color.text_tertiary'))
+          .layoutWeight(1)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+
+      // ModalCard 的内容区已经是 Scroll；这里不再嵌一层，避免双滚动条。
+      Text(entry.message)
+        .fontSize(scaledFont(11, this.fontScale))
+        .fontFamily('HarmonyOS Sans Mono')
+        .fontColor($r('app.color.text_primary'))
+        .width('100%')
     }
     .width('100%')
-    .height('100%')
-    .transition(this.overlayTransition())
   }
 }

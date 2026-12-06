@@ -22,7 +22,7 @@ import {
   asciiRichLines, binaryRichLines, hexRichLines, jsonRichLines,
   textRichLines, unicodeRichLines, yamlRichLines
 } from './RichText';
-import { jsonNodeToYaml } from './YamlBridge';
+import { jsonNodeToYaml, yamlTextToJson } from './YamlBridge';
 
 /** 单元格片段不解码超大内容：值本身已经在内存里，上限只为防止 UI 卡死。 */
 const CELL_DECODE_MAX: number = 2 * 1024 * 1024;
@@ -141,12 +141,26 @@ export function renderCellValue(text: string, format: string, layer: number): Fo
     state.lines = textRichLines(state.text, CELL_JSON_ROWS);
   } else if (state.format === F_JSON) {
     const decoded: string = codecUtf8(limited);
-    const parsed: JsonParseResult = parseJson(decoded);
-    state.text = decoded;
+    let parsed: JsonParseResult = parseJson(decoded);
+    let jsonText: string = decoded;
+    if (!parsed.ok || (parsed.top !== J_OBJECT && parsed.top !== J_ARRAY)) {
+      // JSON 视图不该只认 JSON 文本：YAML 本身就是 JSON 的超集式表达，
+      // 源值是 YAML 时先转成标准 JSON，再复用同一套树渲染，不显示报错。
+      const asJson: string = yamlTextToJson(decoded);
+      if (asJson.length > 0) {
+        const fromYaml: JsonParseResult = parseJson(asJson);
+        if (fromYaml.ok && (fromYaml.top === J_OBJECT || fromYaml.top === J_ARRAY)) {
+          parsed = fromYaml;
+          jsonText = asJson;
+        }
+      }
+    }
+    state.text = jsonText;
     if (parsed.ok && (parsed.top === J_OBJECT || parsed.top === J_ARRAY)) {
       state.rows = flattenJson(parsed.node, CELL_JSON_ROWS);
       state.lines = jsonRichLines(parsed.node, CELL_JSON_ROWS);
-      notes.push('JSON 树共 ' + parsed.node.size().toString() + ' 个顶层成员');
+      notes.push((jsonText !== decoded ? 'YAML 已转换为 JSON，' : '') +
+        'JSON 树共 ' + parsed.node.size().toString() + ' 个顶层成员');
     } else {
       state.lines = textRichLines(decoded, CELL_JSON_ROWS);
       notes.push('无法按 JSON 展示：' + (parsed.ok ? '顶层不是对象或数组' : parsed.error));
@@ -159,15 +173,20 @@ export function renderCellValue(text: string, format: string, layer: number): Fo
       if (yaml.length > 0) {
         state.text = yaml;
         state.lines = yamlRichLines(yaml, CELL_JSON_ROWS);
+        notes.push('JSON 已转换为 YAML');
       } else {
+        // 转换失败也要给出可读的结构化视图，而不是把值打回纯文本。
         state.text = decoded;
-        state.lines = textRichLines(decoded, CELL_JSON_ROWS);
-        notes.push('YAML 转换失败，已回退为文本');
+        state.lines = yamlRichLines(decoded, CELL_JSON_ROWS);
+        notes.push('JSON 转 YAML 失败，已按原文着色');
       }
     } else {
+      // YAML 视图是「按 YAML 语法着色」的视图，不是 JSON 的附赠品。
+      // 源值本身是 YAML（或任意文本）时直接上色展示；强求先解析成 JSON
+      // 会把合法 YAML 判成错误，也会把普通文本误报成「不是完整 JSON」。
       state.text = decoded;
-      state.lines = textRichLines(decoded, CELL_JSON_ROWS);
-      notes.push('无法按 YAML 展示：源内容不是完整 JSON');
+      state.lines = yamlRichLines(decoded, CELL_JSON_ROWS);
+      notes.push('YAML 原文着色');
     }
   } else {
     state.text = codecUtf8(limited);

@@ -96,8 +96,8 @@ await copyTree('entry/src/main/ets/format', 'format');
 {
   const file = join(OUT, 'format/YamlBridge.ts');
   const code = await readFile(file, 'utf8');
-  await writeFile(file, code.replace("import { stringify } from 'yaml';",
-    "import yaml from 'yaml'; const stringify = yaml.stringify;"), 'utf8');
+  await writeFile(file, code.replace("import { parse, stringify } from 'yaml';",
+    "import yaml from 'yaml'; const parse = yaml.parse; const stringify = yaml.stringify;"), 'utf8');
 }
 // YamlBridge 依赖 ohpm 的 yaml；Node 侧从 oh_modules 复制一份，测试与真机同源。
 await cp(join(ROOT, 'oh_modules/yaml'), join(OUT, 'node_modules/yaml'),
@@ -142,6 +142,7 @@ const hexMod = await load('format/Hex.ts');
 const richMod = await load('format/RichText.ts');
 const cellMod = await load('format/CellFormat.ts');
 const profileMod = await load('format/ValueProfile.ts');
+const editorMod = await load('format/EditorFormat.ts');
 
 const { RespBulk, RespInteger, RespSimple, RespErrorReply } = respMod;
 const I = (n) => new RespInteger(n, String(n));
@@ -313,6 +314,16 @@ const RAW = (bytes) => new RespBulk(bytes);
   }
   eq('随机二进制不产生高置信度结论', high, 0);
   eq('随机二进制兜底为十六进制', random[random.length - 1].id, 'hex');
+
+  // SETBIT 写出的位图常见形态：高位字节本身不是控制字符，但拼不成合法 UTF-8。
+  // 旧逻辑按「高位字节可能是中文」放行，UTF-8 解码出 U+FFFD，界面显示乱码。
+  const bitBytes = new Uint8Array([0xdb, 0x6d, 0x0d, 0x0a]);
+  ok('非法 UTF-8 字节判为二进制', probeMod.looksBinary(bitBytes));
+  const bitCands = pipeline.probe(bitBytes, false);
+  ok('非法 UTF-8 不产出文本候选', !bitCands.some((c) => c.id === 'text'));
+  eq('非法 UTF-8 兜底为十六进制', bitCands[bitCands.length - 1].id, 'hex');
+  ok('合法中文不判为二进制', !probeMod.looksBinary(enc('中文值')));
+  ok('末尾截断多字节不判为二进制', !probeMod.looksBinary(new Uint8Array([0xe4, 0xb8])));
 
   const textJson = '{"name":"redis_easy","n":7}';
   const jsonCands = pipeline.probe(enc(textJson), false);
@@ -746,6 +757,71 @@ const limits = limitsMod.FormatLimits.defaults();
   ok('YAML 行内字符串独立着色', yamlLines[2].segments.some((s) => s.role === 'string'));
   ok('YAML 行内 null 独立着色', yamlLines[3].segments.some((s) => s.role === 'null'));
 
+  // YAML 原文视图：源值不是 JSON 时不再报错，直接按 YAML 语法上色。
+  const rawYaml = [
+    '# 应用配置',
+    '---',
+    'name: reddy',
+    'debug: false',
+    'features:',
+    '  - cluster',
+    '  - seq: 7',
+    'pool: {min: 2, max: 16}',
+    'literal: |',
+    '  第一行',
+    'note: "hello: world" # 行尾注释',
+  ].join('\n');
+  const rawState = cellMod.renderCellValue(rawYaml, 'yaml', -1);
+  eq('YAML 原文保留原样', rawState.text, rawYaml);
+  ok('冒号后空格不丢', rawState.lines[2].segments.map((s) => s.text).join('') === 'name: reddy');
+  ok('列表项冒号后空格不丢',
+    rawState.lines[6].segments.map((s) => s.text).join('').includes('seq: 7'));
+  ok('流式映射冒号后空格不丢',
+    rawState.lines[7].segments.map((s) => s.text).join('').includes('min: 2'));
+  ok('YAML 原文不报「不是完整 JSON」', !rawState.note.includes('无法按 YAML 展示'));
+  contains('YAML 原文提示为原文着色', rawState.note, '原文着色');
+  ok('YAML 原文有行号', rawState.lines.length === 11);
+  const flatSegs = rawState.lines.flatMap((l) => l.segments);
+  ok('YAML 注释行着 comment 色', flatSegs.some((s) => s.text === '# 应用配置' && s.role === 'comment'));
+  ok('YAML 文档标记着 punct 色', flatSegs.some((s) => s.text === '---' && s.role === 'punct'));
+  ok('YAML 块标量标记着 punct 色', flatSegs.some((s) => s.text.trim() === '|' && s.role === 'punct'));
+  ok('YAML 行尾注释着 comment 色', flatSegs.some((s) => s.text.includes('行尾注释') && s.role === 'comment'));
+  ok('YAML 引号内冒号不切开',
+    flatSegs.some((s) => s.text.includes('"hello: world"') && s.role === 'string'));
+  ok('YAML 流式映射括号着 brace 色',
+    flatSegs.some((s) => s.text.trim() === '{' && s.role === 'brace'));
+  ok('YAML 流式映射数字着 number 色',
+    flatSegs.some((s) => s.text.trim() === '16' && s.role === 'number'));
+  ok('YAML 列表项键值分开着色',
+    rawState.lines[6].segments.some((s) => s.text.includes('seq:') && s.role === 'key') &&
+    rawState.lines[6].segments.some((s) => s.text.trim() === '7' && s.role === 'number'));
+  const jsonToYaml = cellMod.renderCellValue(sample, 'yaml', -1);
+  ok('JSON 输入仍转 YAML', jsonToYaml.text.includes('name: 阶梯轴'));
+
+  // YAML → JSON：JSON 视图不该只认 JSON 文本，YAML 原文要能格式化成同款结构树。
+  const bridgeYaml = cellMod.renderCellValue(rawYaml, 'json', -1);
+  ok('YAML 输入在 JSON 视图生成结构树', bridgeYaml.lines.length > 6);
+  eq('YAML→JSON 首行是开括号', bridgeYaml.lines[0].text(), '{');
+  eq('YAML→JSON 尾行是闭括号', bridgeYaml.lines[bridgeYaml.lines.length - 1].text(), '}');
+  contains('YAML→JSON 提示已转换', bridgeYaml.note, 'YAML 已转换为 JSON');
+  const bridgeText = bridgeYaml.lines.map((l) => l.text()).join('\n');
+  contains('YAML 注释被丢弃', bridgeText, '"name": "reddy"');
+  ok('YAML 文档标记不进 JSON 树', !bridgeText.includes('---'));
+  ok('YAML 布尔转成 JSON 布尔', bridgeYaml.lines.some((l) => l.text().includes('false')));
+  ok('YAML 列表转成 JSON 数组', bridgeYaml.lines.some((l) => l.collapsible && l.foldedCount === 2));
+  ok('YAML 流式映射转成嵌套对象', bridgeYaml.lines.some((l) => l.parents.includes('$/pool')));
+  ok('YAML 行尾注释不进值', !bridgeText.includes('行尾注释'));
+  ok('YAML 转换后 state.text 是标准 JSON',
+    bridgeYaml.text.startsWith('{') && bridgeYaml.text.includes('"debug": false'));
+  const seqYaml = '- seq: 1\n  action: login\n- seq: 2\n  action: view';
+  const seqState = cellMod.renderCellValue(seqYaml, 'json', -1);
+  eq('YAML 顶层序列转 JSON 数组首行', seqState.lines[0].text(), '[');
+  contains('YAML 顶层序列提示转换', seqState.note, 'YAML 已转换为 JSON');
+  const badYaml = cellMod.renderCellValue('a: [1, 2', 'json', -1);
+  contains('非法 YAML 回退为文本', badYaml.note, '无法按 JSON 展示');
+  const scalarYaml = cellMod.renderCellValue('hello', 'json', -1);
+  contains('YAML 标量不误判为树', scalarYaml.note, '无法按 JSON 展示');
+
   eq('固定视图数量', cellMod.CELL_VIEWS.length, 8);
   eq('文本视图标签', cellMod.cellViewLabel('text'), '文本');
   done();
@@ -785,6 +861,56 @@ const limits = limitsMod.FormatLimits.defaults();
   const switched = cellMod.renderCellValue('{"a":1}', 'json', -1);
   eq('手动切 JSON 仍可用', switched.format, 'json');
   ok('手动切 JSON 有树', switched.lines.length > 0);
+
+  done();
+}
+
+// ---- 12. 可编辑着色区：分段必须逐字覆盖原文 -------------------------------
+{
+  const done = group('可编辑着色区分段与结构归一化');
+  const { editorHighlightSegments, formatForEdit, serializeForSave, detectBaseFormat } = editorMod;
+  const join = (segments) => segments.map((s) => s.text).join('');
+  const roles = (segments) => segments.map((s) => s.role);
+
+  const json = '{\n  "id": 1002,\n  "city": "广州",\n  "active": true,\n  "score": 64.8,\n  "missing": null\n}';
+  const jsonSegments = editorHighlightSegments(json, 'json');
+  eq('JSON 分段拼回原文', join(jsonSegments), json);
+  ok('JSON 键有 key 角色', roles(jsonSegments).includes('key'));
+  ok('JSON 字符串有 string 角色', roles(jsonSegments).includes('string'));
+  ok('JSON 数字有 number 角色', roles(jsonSegments).includes('number'));
+  ok('JSON 布尔有 bool 角色', roles(jsonSegments).includes('bool'));
+  ok('JSON null 有 null 角色', roles(jsonSegments).includes('null'));
+  ok('JSON 换行保留为 punct 角色', roles(jsonSegments).includes('punct'));
+
+  const yaml = 'id: 1002\ncity: 广州 # 注释\nactive: true\ntags:\n  - 广州\n  - 深圳\n';
+  const yamlSegments = editorHighlightSegments(yaml, 'yaml');
+  eq('YAML 分段拼回原文（含尾换行）', join(yamlSegments), yaml);
+  ok('YAML 键有 key 角色', roles(yamlSegments).includes('key'));
+  ok('YAML 注释有 comment 角色', roles(yamlSegments).includes('comment'));
+  ok('YAML 列表项有 index 角色', roles(yamlSegments).includes('index'));
+
+  const raw = 'not structured\n第二行';
+  const rawSegments = editorHighlightSegments(raw, 'raw');
+  eq('原文分段拼回原文', join(rawSegments), raw);
+  eq('原文只有 text 角色', roles(rawSegments).join(','), 'text');
+
+  const compact = '{"id":1002,"city":"广州","active":true}';
+  const pretty = formatForEdit(compact, 'json');
+  ok('紧凑 JSON 可格式化', pretty.ok);
+  eq('紧凑 JSON 保存仍紧凑',
+    serializeForSave(pretty.text, detectBaseFormat(compact)), compact);
+  const yamlText = formatForEdit(compact, 'yaml');
+  ok('JSON 可转 YAML', yamlText.ok);
+  eq('YAML 视图保存后仍为紧凑 JSON',
+    serializeForSave(yamlText.text, detectBaseFormat(compact)), compact);
+  eq('普通文本保存不被改写', serializeForSave(raw, detectBaseFormat(raw)), raw);
+
+  // JSON 基线的草稿若被写坏，不能借 YAML 兜底重新解释成另一棵树落库。
+  const brokenJson = '{\n  "id": 1008,9\n  "name": "周琳"\n}';
+  eq('坏 JSON 按 JSON 基线保留原文',
+    serializeForSave(brokenJson, detectBaseFormat(compact)), brokenJson);
+  eq('缩进 JSON 基线保留缩进',
+    serializeForSave(pretty.text, detectBaseFormat(compact)), compact);
 
   done();
 }

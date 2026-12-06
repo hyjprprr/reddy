@@ -82,6 +82,17 @@ function parentOf(path: string): string {
 }
 
 /**
+ * 内部路径转回键名前缀（带尾部 `:`），供目录行的右键菜单复制/过滤用。
+ * 顶层目录没有路径，返回空串（表示不过滤）。
+ */
+export function keyPrefixOf(path: string): string {
+  if (path.length === 0) {
+    return '';
+  }
+  return path.split(PATH_SEP).join(':') + ':';
+}
+
+/**
  * 手风琴展开：同一层只留一个展开的分支。
  *
  * 点开一个目录时收起它的同级兄弟（parent 相同），但保留祖先——祖先一收起

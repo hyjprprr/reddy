@@ -1,7 +1,14 @@
 import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
 import pasteboard from '@ohos.pasteboard';
-import { promptAction } from '@kit.ArkUI';
+import { promptAction, componentUtils } from '@kit.ArkUI';
 import { EmptyState } from './ShellParts';
+import {
+  DropdownPanel, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_REFRESH,
+  claimOverlay, releaseOverlay
+} from './OverlayFrame';
+import {
+  MENU_ROW_H, W_DROPDOWN_SHORT, capMenuHeight, capOverlayWidth
+} from './UiMetrics';
 import {
   KeyMeta, ValueView, ValueRow, PageRequest, SIZE_BYTES, SIZE_COUNT,
   W_ADD, W_UPDATE, W_REMOVE
@@ -9,7 +16,7 @@ import {
 import { sortValueRows, rowIndex } from '../data/ValueEdit';
 import {
   canCopyWhole, canEditWhole, canAdd, addLabel, canEditRow, canRemoveRow,
-  rowRemoveValue, rowEditValue, isScoreEdit, canInspectCell
+  rowRemoveValue, rowEditValue, canInspectCell, allowedViewTypes
 } from '../data/ValueActions';
 import {
   Candidate, ChainStep, FormatRow, FormatState, RichLine, RichSegment
@@ -18,10 +25,7 @@ import { formatBytes } from '../format/Limits';
 import { TIME_RELATIVE } from '../format/TimeDisplay';
 import { printableDump } from '../format/Hex';
 import { Logger } from '../common/logger/Logger';
-import {
-  CELL_VIEWS, cellViewLabel, renderCellValue, cellHasStructure, cellSummary
-} from '../format/CellFormat';
-import { ValueProfile, profileValue } from '../format/ValueProfile';
+import { cellHasStructure, cellSummary } from '../format/CellFormat';
 import {
   R_KEY, R_STRING, R_NUMBER, R_BOOL, R_NULL, R_PUNCT, R_INDEX,
   R_COMMENT, R_BRACE, R_TEXT
@@ -30,12 +34,6 @@ import {
   REFRESH_PRESETS, REFRESH_MAX_SECONDS, parseRefreshSeconds, refreshLabel,
   isPreset, countdownText
 } from '../service/settings/RefreshInterval';
-
-/** 值类型视图：按十类键切换，字符串另走格式探测链路。 */
-const VIEW_TYPES: string[] = [
-  'string', 'json', 'hash', 'list', 'set', 'zset', 'stream', 'bitmap', 'hll', 'geo'
-];
-
 /** 刷新图标旋转槽：必须是正方形，ArkUI 的百分比中心才落在图标正中。 */
 const REFRESH_SPIN_SLOT: number = 12;
 
@@ -61,17 +59,11 @@ export struct ValuePane {
   @Prop valueView: ValueView = ValueView.empty('');
   @Prop formatState: FormatState = new FormatState();
   @Prop status: string = '';
-  @Prop editing: boolean = false;
-  @Prop editField: string = '';
-  @Prop editValue: string = '';
   @Prop monoSize: number = 11.5;
   @Prop timeMode: string = TIME_RELATIVE;
   @Prop binaryDisplay: string = 'hex';
   @Prop nowMs: number = 0;
   @Prop valuePage: PageRequest = PageRequest.first(100);
-  @Prop editKind: string = '';
-  @Prop editIndex: number = -1;
-  @Prop editRowId: string = '';
   /** 自动刷新：来自外壳的设置镜像，本组件只展示与收集改档动作。 */
   @Prop refreshSeconds: number = 0;
   @Prop refreshLeft: number = 0;
@@ -81,18 +73,16 @@ export struct ValuePane {
   @State private searchText: string = '';
   @State private sortBy: string = '';
   @State private sortDesc: boolean = false;
-  /** 单元格值查看浮层：hash 字段值 / list 元素 / stream 字段共用，完全本地不碰连接。 */
-  @State private cellOpen: boolean = false;
-  @State private cellTitle: string = '';
-  @State private cellRaw: string = '';
-  @State private cellFormat: FormatState = new FormatState();
-  /** 后台对该值的编码/类型初判，打开时算一次，只做角标不参与展示决策。 */
-  @State private cellProfile: ValueProfile = new ValueProfile();
-  /** JSON 树折叠路径。用数组而不是 Set：@State 对数组重新赋值一定能触发刷新。 */
-  @State private cellFolded: string[] = [];
-  /** 整键值页 JSON 树的折叠路径，与单元格浮层各自独立。 */
+  /** 整键值页 JSON 树的折叠路径；浮层那份已移到全局 ValueOverlayModel。 */
   @State private formatFolded: string[] = [];
   @State private refreshMenuOpen: boolean = false;
+  /** 刷新菜单与库下拉/右键共用一把锁，谁先展开谁持有。 */
+  @StorageLink(ACTIVE_OVERLAY_KEY) @Watch('onActiveOverlayChanged')
+  private activeOverlay: string = OVERLAY_NONE;
+  /** 菜单锚点与夹边结果（vp），点开时实测触发胶囊。 */
+  @State private refreshMenuX: number = 8;
+  @State private refreshMenuY: number = 0;
+  @State private refreshMenuW: number = W_DROPDOWN_SHORT;
   @State private refreshCustomOpen: boolean = false;
   @State private refreshCustomText: string = '';
   @State private refreshCustomHint: string = '';
@@ -119,24 +109,17 @@ export struct ValuePane {
   };
   onDeleteKey: () => void = () => {
   };
-  onBeginEdit: (field: string, value: string) => void = () => {
-  };
-  onEditValueChange: (value: string) => void = () => {
-  };
-  onCommitEdit: () => void = () => {
-  };
-  onCancelEdit: () => void = () => {
-  };
   onValueQuery: (match: string) => void = () => {
   };
   onValuePage: (offset: number) => void = () => {
   };
-  onBeginOp: (kind: string, field: string, value: string, index: number, rowId: string) => void = () => {
+  /** 三个入口统一交给外壳打开全局浮层，值页不再持有编辑/查看弹窗。 */
+  onInspectValue: (title: string, raw: string) => void = () => {
   };
-  onEditFieldChange: (value: string) => void = () => {
+  onOpenWholeEdit: (raw: string) => void = () => {
   };
-  /** 单元格浮层开合通知外壳收走 dock：浮层是模态的，不该被导航胶囊压住。 */
-  onInspectorChange: (open: boolean) => void = () => {
+  onOpenRowEdit: (kind: string, field: string, value: string,
+    index: number, rowId: string) => void = () => {
   };
 
   private refreshButtonText(): string {
@@ -153,6 +136,23 @@ export struct ValuePane {
     this.formatFolded = [];
   }
 
+  /** 当前展示的原文字符串：格式化视图下 valueView.text 为空，正文走这条。 */
+  private shownValueText(): string {
+    return this.formatState.text;
+  }
+
+  /**
+   * 整值编辑只负责把原文交给外壳：浮层与写命令都属于全局状态，值页不再持有
+   * CustomDialog、草稿和 RichEditor 控制器，避免第三栏局部状态与外壳分叉。
+   */
+  private openWholeEdit(): void {
+    let raw: string = this.valueView.text;
+    if (raw.length === 0) {
+      raw = this.shownValueText();
+    }
+    this.onOpenWholeEdit(raw);
+  }
+
   private refreshMenuTitle(): string {
     if (this.refreshSeconds <= 0) {
       return '自动刷新（当前关闭）';
@@ -163,8 +163,56 @@ export struct ValuePane {
     return '自动刷新（倒计时 ' + this.refreshLeft.toString() + 's）';
   }
 
-  private chooseRefresh(seconds: number): void {
+  /** 别的轻量浮层拿到锁时立即收起刷新菜单。 */
+  private onActiveOverlayChanged(): void {
+    if (this.activeOverlay !== OVERLAY_REFRESH) {
+      this.refreshMenuOpen = false;
+      this.refreshCustomOpen = false;
+    }
+  }
+
+  /** 量刷新胶囊相对值页左上角的位置，并把 160vp 面板夹进值页宽度。 */
+  private locateRefreshMenu(): void {
+    let x: number = 8;
+    let y: number = 34;
+    let rootW: number = 0;
+    try {
+      const root: componentUtils.ComponentInfo = componentUtils.getRectangleById('value-pane-root');
+      const trigger: componentUtils.ComponentInfo = componentUtils.getRectangleById('refresh-menu-trigger');
+      rootW = px2vp(root.size.width);
+      x = px2vp(trigger.windowOffset.x - root.windowOffset.x);
+      y = px2vp(trigger.windowOffset.y - root.windowOffset.y)
+        + px2vp(trigger.size.height) + 4;
+    } catch (err) {
+      rootW = 0;
+    }
+    this.refreshMenuW = rootW > 0 ? capOverlayWidth(W_DROPDOWN_SHORT, rootW) : W_DROPDOWN_SHORT;
+    const maxX: number = Math.max(8, rootW - this.refreshMenuW - 8);
+    this.refreshMenuX = Math.min(Math.max(8, x), maxX);
+    this.refreshMenuY = Math.max(0, y);
+  }
+
+  private toggleRefreshMenu(): void {
+    if (this.refreshMenuOpen) {
+      this.dismissRefreshMenu();
+      return;
+    }
+    if (!claimOverlay(OVERLAY_REFRESH)) {
+      return;
+    }
+    this.locateRefreshMenu();
+    this.refreshCustomOpen = false;
+    this.refreshMenuOpen = true;
+  }
+
+  private dismissRefreshMenu(): void {
     this.refreshMenuOpen = false;
+    this.refreshCustomOpen = false;
+    releaseOverlay(OVERLAY_REFRESH);
+  }
+
+  private chooseRefresh(seconds: number): void {
+    this.dismissRefreshMenu();
     this.refreshCustomOpen = false;
     this.refreshCustomHint = '';
     this.onSetRefresh(seconds);
@@ -275,64 +323,6 @@ export struct ValuePane {
       : { radius: 0, color: Color.Transparent, offsetX: 0, offsetY: 0 };
   }
 
-  /** 打开单元格查看浮层：值已在内存里，纯本地渲染，不发命令。 */
-  private openCellValue(title: string, raw: string): void {
-    this.cellTitle = title;
-    this.cellRaw = raw;
-    this.cellProfile = profileValue(raw);
-    this.cellFormat = renderCellValue(raw, '', -1);
-    this.cellOpen = true;
-    this.onInspectorChange(true);
-  }
-
-  /** 类型角标颜色：按初判类别取色，与键类型色板同色系。 */
-  private profileChipColor(): string {
-    if (this.cellProfile.typeKind === 'structured') {
-      return '#0284C7';
-    }
-    if (this.cellProfile.typeKind === 'encoded') {
-      return '#7C3AED';
-    }
-    if (this.cellProfile.typeKind === 'binary') {
-      return '#15803D';
-    }
-    return '#667085';
-  }
-
-  private switchCellFormat(id: string): void {
-    this.cellFolded = [];
-    this.cellFormat = renderCellValue(this.cellRaw, id, this.cellFormat.layer);
-  }
-
-  private selectCellLayer(layer: number): void {
-    this.cellFolded = [];
-    this.cellFormat = renderCellValue(this.cellRaw, '', layer);
-  }
-
-  private isCellFolded(path: string): boolean {
-    return this.cellFolded.indexOf(path) >= 0;
-  }
-
-  private toggleCellFold(path: string): void {
-    if (this.isCellFolded(path)) {
-      this.cellFolded = this.cellFolded.filter((item: string) => item !== path);
-    } else {
-      this.cellFolded = this.cellFolded.concat([path]);
-    }
-  }
-
-  /** 折叠节点的子孙行不渲染；行号保持完整，和展开时一致。 */
-  private cellVisibleLines(): RichLine[] {
-    return this.cellFormat.lines.filter((line: RichLine) => {
-      for (let i: number = 0; i < line.parents.length; i++) {
-        if (this.isCellFolded(line.parents[i])) {
-          return false;
-        }
-      }
-      return true;
-    });
-  }
-
   /** 整键 JSON 树：折叠路径与可见行，和单元格浮层同逻辑。 */
   private isFormatFolded(path: string): boolean {
     return this.formatFolded.indexOf(path) >= 0;
@@ -440,84 +430,9 @@ export struct ValuePane {
       .onClick(() => this.copyText(text, '值'))
   }
 
-  /** 浮层里的「复制内容 / 复制文本」同样要有按压态和结果提示。 */
-  @Builder
-  copyLink(id: string, text: string, label: string, hint: string, primary: boolean) {
-    Text(label)
-      .fontSize(scaledFont(11, this.fontScale))
-      .fontColor(primary ? $r('app.color.accent') : $r('app.color.text_secondary'))
-      .padding({ left: 6, right: 6, top: 4, bottom: 4 })
-      .borderRadius(6)
-      .backgroundColor(this.copyPressed === id
-        ? $r('app.color.accent_soft') : Color.Transparent)
-      .shadow(this.copyShadow(id))
-      .scale({ x: this.copyPressed === id ? 0.96 : 1, y: this.copyPressed === id ? 0.96 : 1 })
-      .animation({ duration: 90, curve: Curve.EaseInOut })
-      .onTouch((event: TouchEvent) => {
-        if (event.type === TouchType.Down) {
-          this.beginCopyPress(id);
-        } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
-          this.endCopyPress();
-        }
-      })
-      .onClick(() => this.copyText(text, hint))
-  }
-
-  /** 富文本行：行号 + 折叠箭头 + 语义分色片段。 */
-  @Builder
-  cellRichContent() {
-    Column({ space: 0 }) {
-      ForEach(this.cellVisibleLines(), (line: RichLine) => {
-        Row({ space: 6 }) {
-          Text(line.no.toString())
-            .fontSize(scaledFont(9, this.fontScale))
-            .fontFamily('HarmonyOS Sans Mono')
-            .fontColor($r('app.color.code_comment'))
-            .width(26)
-            .textAlign(TextAlign.End)
-          Text(line.collapsible ? (this.isCellFolded(line.path) ? '▸' : '▾') : ' ')
-            .fontSize(scaledFont(10, this.fontScale))
-            .fontColor($r('app.color.code_brace'))
-            .width(10)
-            .textAlign(TextAlign.Center)
-            .onClick(() => {
-              if (line.collapsible) {
-                this.toggleCellFold(line.path);
-              }
-            })
-          Text() {
-            ForEach(line.segments, (segment: RichSegment, index: number) => {
-              Span(segment.text)
-                .fontSize(scaledFont(this.monoSize, this.fontScale))
-                .fontColor(this.segmentColor(segment.role))
-            }, (segment: RichSegment, index: number) => 'seg-' + this.cellFormat.format + '-' +
-              this.cellFormat.layer.toString() + '-' + line.no.toString() + '-' + index.toString())
-          }
-          .fontFamily('HarmonyOS Sans Mono')
-          .layoutWeight(1)
-          .copyOption(CopyOptions.LocalDevice)
-          if (line.collapsible && this.isCellFolded(line.path)) {
-            Text('// ' + line.foldedCount.toString() + ' items')
-              .fontSize(scaledFont(9, this.fontScale))
-              .fontColor($r('app.color.code_comment'))
-          }
-        }
-        .width('100%')
-        .padding({ top: 1, bottom: 1 })
-        .alignItems(VerticalAlign.Top)
-      }, (line: RichLine) => 'rich-' + this.cellFormat.format + '-' +
-        this.cellFormat.layer.toString() + '-' + line.no.toString())
-    }
-    .width('100%')
-    .padding({ left: 8, right: 8, top: 8, bottom: 8 })
-    .backgroundColor($r('app.color.bg_code'))
-    .border({ width: 1, color: $r('app.color.border_default') })
-    .borderRadius(6)
-  }
-
   /**
    * 整键值页的富文本树，与 cellRichContent 同款：行号 + 折叠箭头 + 语义分色。
-   * 区别只在数据源——这里读 formatState.lines / formatFolded，浮层那套读 cellFormat。
+   * 数据源是 formatState.lines / formatFolded；单元格浮层已移到全局 ValueOverlay。
    */
   @Builder
   formatRichContent() {
@@ -568,144 +483,6 @@ export struct ValuePane {
     .backgroundColor($r('app.color.bg_code'))
     .border({ width: 1, color: $r('app.color.border_default') })
     .borderRadius(6)
-  }
-
-  /**
-   * 单元格值查看浮层：仿 DBX「查看成员」面板的居中卡片。
-   *
-   * 三处按用户反馈调整：
-   * 1) 顶部不再有孤立的「原值 / 文本」链路文字，链路只在多层解码时以 chips 出现；
-   * 2) 复制入口贴在内容容器下方，不再钉在全屏底部，卡片高度随内容自适应；
-   * 3) 值内容有独立边框与背景，一眼能看出这是值的容器。
-   * 后台初判的编码/类型两枚色块放在标题里字段名的后面。
-   */
-  @Builder
-  cellInspector() {
-    Column() {
-      Row({ space: 6 }) {
-        Text(this.cellTitle)
-          .fontSize(scaledFont(12, this.fontScale))
-          .fontFamily('HarmonyOS Sans Mono')
-          .fontWeight(FontWeight.Medium)
-          .fontColor($r('app.color.text_primary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        // 后台初判：编码 + 类型，两枚小色块，只做提示不参与展示决策。
-        Text(this.cellProfile.encoding)
-          .fontSize(scaledFont(8, this.fontScale))
-          .fontColor($r('app.color.accent'))
-          .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-          .borderRadius(4)
-          .backgroundColor($r('app.color.accent_soft'))
-          .accessibilityText('编码 ' + this.cellProfile.encoding)
-        Text(this.cellProfile.type)
-          .fontSize(scaledFont(8, this.fontScale))
-          .fontColor(this.profileChipColor())
-          .padding({ left: 5, right: 5, top: 2, bottom: 2 })
-          .borderRadius(4)
-          .backgroundColor($r('app.color.bg_surface_tertiary'))
-          .accessibilityText('类型 ' + this.cellProfile.type)
-        Text('✕')
-          .fontSize(scaledFont(14, this.fontScale))
-          .fontColor($r('app.color.text_secondary'))
-          .padding({ left: 6, right: 2 })
-          .onClick(() => {
-            this.cellOpen = false;
-            this.onInspectorChange(false);
-          })
-      }
-      .width('100%')
-      .height(44)
-      .padding({ left: 12, right: 8 })
-      .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
-
-      // 卡片高度随内容自适应；只有内容超过 72% 视口时才滚动，短值不留大空白。
-      Scroll() {
-        Column({ space: 10 }) {
-          // 解码链路：仅在真的解出多层时出现，单层值不再显示孤立的「文本」。
-          if (this.cellFormat.steps.length > 1) {
-            Row({ space: 6 }) {
-              ForEach(this.cellFormat.steps, (step: ChainStep, index: number) => {
-                Text(step.label)
-                  .fontSize(scaledFont(10, this.fontScale))
-                  .fontColor(index === this.cellFormat.layer
-                    ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                  .padding({ left: 7, right: 7, top: 4, bottom: 4 })
-                  .borderRadius(5)
-                  .backgroundColor(index === this.cellFormat.layer
-                    ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-                  .onClick(() => this.selectCellLayer(index))
-              }, (step: ChainStep, index: number) => 'cell-layer-' + index.toString())
-            }
-            .width('100%')
-          }
-          // 固定视图栏：后台初判只上角标，默认仍展示原始文本，切哪种由用户决定。
-          Row({ space: 6 }) {
-            ForEach(CELL_VIEWS, (id: string) => {
-              Text(cellViewLabel(id))
-                .fontSize(scaledFont(10, this.fontScale))
-                .fontColor(id === this.cellFormat.format
-                  ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                .padding({ left: 7, right: 7, top: 4, bottom: 4 })
-                .borderRadius(5)
-                .backgroundColor(id === this.cellFormat.format
-                  ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-                .onClick(() => this.switchCellFormat(id))
-            }, (id: string) => 'cell-view-' + id)
-          }
-          .width('100%')
-
-          if (this.cellFormat.note.length > 0) {
-            Text(this.cellFormat.note)
-              .fontSize(scaledFont(10, this.fontScale))
-              .fontColor($r('app.color.text_tertiary'))
-              .lineHeight(14)
-              .width('100%')
-          }
-          // 值内容容器：独立边框 + 背景，与视图栏、复制区分开。
-          Column() {
-            if (this.cellFormat.lines.length > 0) {
-              this.cellRichContent()
-            } else {
-              Text(this.cellFormat.text)
-                .fontSize(scaledFont(this.monoSize, this.fontScale))
-                .fontFamily('HarmonyOS Sans Mono')
-                .fontColor($r('app.color.text_primary'))
-                .copyOption(CopyOptions.LocalDevice)
-                .width('100%')
-            }
-          }
-          .width('100%')
-          .padding(6)
-          .backgroundColor($r('app.color.bg_code'))
-          .border({ width: 1, color: $r('app.color.border_strong') })
-          .borderRadius(8)
-
-          // 复制贴在内容下方，随卡片一起滚动；不再占用全屏底栏。
-          Row({ space: 10 }) {
-            this.copyLink('cell-copy-render',
-              this.cellFormat.text.length > 0 ? this.cellFormat.text : this.cellRaw,
-              '复制内容', '内容', true)
-            this.copyLink('cell-copy-raw', this.cellRaw, '复制文本', '文本', false)
-          }
-          .width('100%')
-          .padding({ top: 2 })
-        }
-        .width('100%')
-        .padding({ left: 12, right: 12, top: 10, bottom: 12 })
-        .alignItems(HorizontalAlign.Start)
-      }
-      .constraintSize({ maxHeight: '72%' })
-      .width('100%')
-      .scrollBar(BarState.Auto)
-    }
-    .width('92%')
-    .constraintSize({ maxHeight: '84%' })
-    .backgroundColor($r('app.color.bg_surface'))
-    .border({ width: 1, color: $r('app.color.border_strong') })
-    .borderRadius(12)
-    .shadow({ radius: 20, color: '#33000000', offsetX: 0, offsetY: 8 })
   }
 
   private sizeText(): string {
@@ -762,8 +539,11 @@ export struct ValuePane {
         }
         .width('100%')
       } else {
+        // 底层类型由 TYPE 命令确定时只开放同族视图：hash 键不该能切到 string，
+        // 否则 GETRANGE 打在 hash 上会收到 WRONGTYPE，解码层拆错误回复还会闪退。
+        // 只有一种可选项时它是「类型标签」而非按钮——点自己没有意义。
         Row({ space: 6 }) {
-          ForEach(VIEW_TYPES, (id: string) => {
+          ForEach(this.allowedTypeViews(), (id: string) => {
             Text(id)
               .fontSize(scaledFont(10, this.fontScale))
               .fontColor(id === this.valueView.type
@@ -772,14 +552,28 @@ export struct ValuePane {
               .borderRadius(4)
               .backgroundColor(id === this.valueView.type
                 ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-              .onClick(() => this.onSwitchView(id))
+              .onClick(() => {
+                if (id !== this.valueView.type) {
+                  this.onSwitchView(id);
+                }
+              })
           }, (id: string) => 'view-' + id)
         }
         .width('100%')
+        if (this.allowedTypeViews().length === 1) {
+          Text('类型由 Redis TYPE 判定，仅支持此视图')
+            .fontSize(scaledFont(10, this.fontScale))
+            .fontColor($r('app.color.text_tertiary'))
+        }
       }
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 值页顶部可切换的基础类型：底层类型明确时只给同族视图。 */
+  private allowedTypeViews(): string[] {
+    return allowedViewTypes(this.meta.rawType);
   }
 
   @Builder
@@ -904,7 +698,7 @@ export struct ValuePane {
               .fontSize(scaledFont(13, this.fontScale))
               .fontColor([$r('app.color.accent')])
               .accessibilityText('新增 ' + addLabel(this.valueView.type))
-              .onClick(() => this.onBeginOp(W_ADD, '', '', -1, ''))
+              .onClick(() => this.onOpenRowEdit(W_ADD, '', '', -1, ''))
           }
         }
         .width('100%')
@@ -950,7 +744,7 @@ export struct ValuePane {
                   .fontSize(scaledFont(11, this.fontScale))
                   .fontColor([$r('app.color.accent')])
                   .accessibilityText('查看')
-                  .onClick(() => this.openCellValue(
+                  .onClick(() => this.onInspectValue(
                     (this.valueView.columns[index] || '值') + ' · ' + row.id, cell))
               }
             }
@@ -965,7 +759,7 @@ export struct ValuePane {
                   .fontSize(scaledFont(11, this.fontScale))
                   .fontColor([$r('app.color.accent')])
                   .accessibilityText('修改')
-                  .onClick(() => this.onBeginOp(W_UPDATE, row.id,
+                  .onClick(() => this.onOpenRowEdit(W_UPDATE, row.id,
                     rowEditValue(this.valueView.type, row), rowIndex(row.id), row.id))
               }
               if (canRemoveRow(this.valueView.type, row)) {
@@ -973,7 +767,7 @@ export struct ValuePane {
                   .fontSize(scaledFont(11, this.fontScale))
                   .fontColor([$r('app.color.danger')])
                   .accessibilityText('删除')
-                  .onClick(() => this.onBeginOp(W_REMOVE, row.id,
+                  .onClick(() => this.onOpenRowEdit(W_REMOVE, row.id,
                     rowRemoveValue(this.valueView.type, row), rowIndex(row.id), row.id))
               }
             }
@@ -1058,92 +852,6 @@ export struct ValuePane {
     .alignItems(HorizontalAlign.Start)
   }
 
-  @Builder
-  editArea() {
-    Column({ space: 8 }) {
-      if (this.readOnly) {
-        Text('只读模式：新增、编辑、删除入口已禁用')
-          .fontSize(scaledFont(10, this.fontScale))
-          .fontColor($r('app.color.text_tertiary'))
-      } else if (this.editing) {
-        Text(this.editKind === W_ADD ? '新增'
-          : this.editKind === W_REMOVE ? '删除 ' + this.editField
-            : '编辑 ' + this.editField)
-          .fontSize(scaledFont(10.5, this.fontScale))
-          .fontColor($r('app.color.text_secondary'))
-        if (this.editKind === W_ADD &&
-          (this.valueView.type === 'hash' || this.valueView.type === 'stream')) {
-          TextInput({
-            placeholder: this.valueView.type === 'hash' ? '字段名' : '消息字段名',
-            text: this.editField
-          })
-            .fontSize(scaledFont(this.monoSize, this.fontScale))
-            .placeholderFont({ size: this.monoSize, weight: FontWeight.Normal })
-            .placeholderColor($r('app.color.text_tertiary'))
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.bg_code'))
-            .width('100%')
-            .onChange((value: string) => this.onEditFieldChange(value))
-        }
-        if (this.editKind === W_REMOVE) {
-          Text('将删除：' + this.editValue)
-            .fontSize(scaledFont(this.monoSize, this.fontScale))
-            .fontFamily('HarmonyOS Sans Mono')
-            .fontColor($r('app.color.text_primary'))
-            .maxLines(2)
-            .width('100%')
-        } else {
-          if (isScoreEdit(this.valueView.type, this.editKind)) {
-            Text('分值')
-              .fontSize(scaledFont(10, this.fontScale))
-              .fontColor($r('app.color.text_tertiary'))
-          }
-          TextInput({ text: this.editValue })
-            .fontSize(scaledFont(this.monoSize, this.fontScale))
-            .fontFamily('HarmonyOS Sans Mono')
-            .fontColor($r('app.color.text_primary'))
-            .backgroundColor($r('app.color.bg_code'))
-            .width('100%')
-            .onChange((value: string) => this.onEditValueChange(value))
-        }
-        Row({ space: 12 }) {
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.xmark'))
-              .fontSize(scaledFont(12, this.fontScale))
-              .fontColor([$r('app.color.text_secondary')])
-            Text('取消')
-              .fontSize(scaledFont(11, this.fontScale))
-              .fontColor($r('app.color.text_secondary'))
-          }
-          .onClick(() => this.onCancelEdit())
-          Row({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(scaledFont(12, this.fontScale))
-              .fontColor([$r('app.color.accent')])
-            Text('保存')
-              .fontSize(scaledFont(11, this.fontScale))
-              .fontColor($r('app.color.accent'))
-          }
-          .onClick(() => this.onCommitEdit())
-        }
-      } else if (canAdd(this.valueView.type)) {
-        // 只放开「一个输入框能写对命令」的类型：hash 字段、list 元素、set 成员、stream 消息。
-        // 整值编辑/复制/删除已在顶栏以同一套矢量图标出现，这里不再复读一遍文字按钮。
-        Row({ space: 4 }) {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(scaledFont(12, this.fontScale))
-            .fontColor([$r('app.color.accent')])
-          Text(addLabel(this.valueView.type))
-            .fontSize(scaledFont(11, this.fontScale))
-            .fontColor($r('app.color.accent'))
-        }
-        .onClick(() => this.onBeginOp(W_ADD, '', '', -1, ''))
-      }
-    }
-    .width('100%')
-    .alignItems(HorizontalAlign.Start)
-  }
-
   /** 自动刷新下拉：预设档 + 自定义秒数，选中即写回设置中心。 */
   @Builder
   refreshMenuPanel() {
@@ -1152,6 +860,7 @@ export struct ValuePane {
         .fontSize(scaledFont(10, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
         .width('100%')
+        .height(MENU_ROW_H)
         .padding({ bottom: 6 })
         .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
 
@@ -1206,7 +915,7 @@ export struct ValuePane {
             }
           }
           .width('100%')
-          .height(27)
+          .height(MENU_ROW_H)
           .onClick(() => this.chooseRefresh(seconds))
         }, (seconds: number) => 'refresh-preset-' + seconds.toString())
         Row() {
@@ -1217,7 +926,7 @@ export struct ValuePane {
             .layoutWeight(1)
         }
         .width('100%')
-        .height(27)
+        .height(MENU_ROW_H)
         .onClick(() => {
           this.refreshCustomText = this.refreshSeconds > 0 ? this.refreshSeconds.toString() : '';
           this.refreshCustomHint = '';
@@ -1225,12 +934,7 @@ export struct ValuePane {
         })
       }
     }
-    .width(154)
-    .padding(8)
-    .backgroundColor($r('app.color.bg_surface'))
-    .border({ width: 1, color: $r('app.color.border_strong') })
-    .borderRadius(8)
-    .shadow({ radius: 12, color: '#33000000', offsetX: 0, offsetY: 4 })
+    .width('100%')
   }
 
   build() {
@@ -1302,18 +1006,16 @@ export struct ValuePane {
                 .padding({ left: 5, right: 2 })
                 .accessibilityText('刷新')
                 .onClick(() => {
-                  this.refreshMenuOpen = false;
+                  this.dismissRefreshMenu();
                   this.onRefresh();
                 })
                 SymbolGlyph($r('sys.symbol.chevron_down'))
+                  .id('refresh-menu-trigger')
                   .fontSize(scaledFont(8, this.fontScale))
                   .fontColor([$r('app.color.text_secondary')])
                   .padding({ right: 5, left: 1 })
                   .accessibilityText('自动刷新设置')
-                  .onClick(() => {
-                    this.refreshCustomOpen = false;
-                    this.refreshMenuOpen = !this.refreshMenuOpen;
-                  })
+                  .onClick(() => this.toggleRefreshMenu())
               }
               .height(24)
               .borderRadius(6)
@@ -1333,7 +1035,7 @@ export struct ValuePane {
                     .fontSize(scaledFont(13, this.fontScale))
                     .fontColor([$r('app.color.text_secondary')])
                     .accessibilityText('编辑值')
-                    .onClick(() => this.onBeginEdit('', this.valueView.text))
+                    .onClick(() => this.openWholeEdit())
                 }
                 SymbolGlyph($r('sys.symbol.trash'))
                   .fontSize(scaledFont(13, this.fontScale))
@@ -1379,7 +1081,6 @@ export struct ValuePane {
             } else {
               this.valueContent()
             }
-            this.editArea()
           }
         .width('100%')
         .padding({ left: 14, right: 14, bottom: 24 })
@@ -1397,48 +1098,26 @@ export struct ValuePane {
     .width('100%')
     .height('100%')
 
-    // 单元格值查看浮层：半透明遮罩 + 居中自适应卡片，不再是全屏铺底。
-    // 卡片自身有边框和圆角；点遮罩关闭，zIndex 提升避免被 Scroll 内容压住。
-    if (this.cellOpen) {
-      Stack({ alignContent: Alignment.Center }) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .backgroundColor('#66000000')
-          .onClick(() => {
-            this.cellOpen = false;
-            this.onInspectorChange(false);
-          })
-        this.cellInspector()
-      }
-      .width('100%')
-      .height('100%')
-      .zIndex(20)
-    }
-
-    // 刷新菜单放在最外层：标题行内的 zIndex 跨不过后续兄弟节点，
-    // 会被视图切换器/表格盖住。透明遮罩顺手接管「点外部关闭」。
+    // 刷新菜单与库下拉共用 DropdownPanel：宽度 160、行高 32、点外部关闭。
     if (this.refreshMenuOpen) {
-      Stack({ alignContent: Alignment.TopEnd }) {
-        Column()
-          .width('100%')
-          .height('100%')
-          .onClick(() => {
-            this.refreshMenuOpen = false;
-            this.refreshCustomOpen = false;
-          })
-        Column() {
+      DropdownPanel({
+        panelWidth: this.refreshMenuW,
+        panelHeight: capMenuHeight(
+          REFRESH_PRESETS.length + 1
+          + (this.refreshCustomOpen ? 1 : 0)
+          + (this.refreshCustomHint.length > 0 ? 1 : 0)),
+        anchorX: this.refreshMenuX,
+        anchorY: this.refreshMenuY,
+        content: () => {
           this.refreshMenuPanel()
-        }
-        .margin({ top: 34, right: 14 })
-      }
-      .width('100%')
-      .height('100%')
-      .zIndex(40)
+        },
+        onDismiss: () => this.dismissRefreshMenu()
+      })
     }
     }
     .width('100%')
     .height('100%')
+    .id('value-pane-root')
     .backgroundColor($r('app.color.bg_surface'))
   }
 }

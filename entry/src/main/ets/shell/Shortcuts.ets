@@ -11,6 +11,30 @@ export const ACT_SEARCH: string = 'search';
 export const ACT_REFRESH: string = 'refresh';
 export const ACT_BACK: string = 'back';
 
+/** Esc 退出的层级：模态浮层 → 轻量浮层 → 抽屉 → 页面返回。 */
+export const LAYER_NONE: string = 'none';
+export const LAYER_MODAL: string = 'modal';
+export const LAYER_OVERLAY: string = 'overlay';
+export const LAYER_DRAWER: string = 'drawer';
+export const LAYER_PAGE: string = 'page';
+
+/**
+ * 纯函数：给定当前层级状态，决定 Esc 应该退哪一层。
+ * 页面只负责执行，不在多个组件里各自监听 Esc（否则叠加时跳级关闭）。
+ */
+export function backTarget(hasModal: boolean, overlayKind: string, drawerOpen: boolean): string {
+  if (hasModal) {
+    return LAYER_MODAL;
+  }
+  if (overlayKind.length > 0 && overlayKind !== LAYER_NONE) {
+    return LAYER_OVERLAY;
+  }
+  if (drawerOpen) {
+    return LAYER_DRAWER;
+  }
+  return LAYER_PAGE;
+}
+
 /** KeyCode 常量：引用数值而不是枚举，避免把 ArkUI 的枚举拖进纯逻辑层。 */
 export const KEY_K: number = 2027;
 export const KEY_F: number = 2022;
