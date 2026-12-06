@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Reddy · HarmonyOS Redis 客户端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "description"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Reddy"
+    },
+    {
+      "name": "gesture_reason",
+      "value": "智感握姿需要感知握持手状态，让设置页栏目跟随握姿调整左右方向"
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "apiType": "stageMode",
+  "buildOption": {
+    "resOptions": {
+      "copyCodeResource": {
+        "enable": false
+      }
+    },
+    "arkOptions": {
+      // 关于页的版本/构建信息在构建期注入，源码里不硬编码。
+      // hvigorfile.ts 的 hook 会在每次构建时覆盖 BUILD_TIME / BUILD_ID。
+      "buildProfileFields": {
+        "APP_VERSION": "1.0.0",
+        "BUILD_TIME": "未注入",
+        "BUILD_ID": "local",
+        "TARGET_API": "26"
+      }
+    }
+  },
+  "buildOptionSet": [
+    {
+      "name": "release",
+      "arkOptions": {
+        "obfuscation": {
+          "ruleOptions": {
+            "enable": false,
+            "files": [
+              "./obfuscation-rules.txt"
+            ]
+          }
+        }
+      }
+    },
+  ],
+  "targets": [
+    {
+      "name": "default"
+    },
+    {
+      "name": "ohosTest",
+    }
+  ]
+}

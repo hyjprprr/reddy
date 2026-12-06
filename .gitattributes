@@ -1,0 +1,49 @@
+# Reddy · Git 属性与开发语言澄清
+#
+# 语言构成：
+#   - 应用主体   ArkTS        (*.ets)      HarmonyOS ArkUI / API 26
+#   - 构建配置   JSON5        (*.json5)    ohpm / hvigor
+#   - 构建脚本   TypeScript   (*.ts)       hvigorfile.ts
+#   - 工具验证   JavaScript   (*.mjs)      Node.js ESM 脚本
+#   - 运维脚本   Shell        (*.sh)       tools/dev-run.sh 等
+# GitHub Linguist 默认不认识 .ets，这里显式声明为 ArkTS，
+# 避免仓库语言被统计成 TypeScript 或 "Other"。
+
+# 默认按文本处理并统一 LF，消除 Windows / macOS 换行差异造成的整文件 diff
+* text=auto eol=lf
+
+# 应用源码：ArkTS
+*.ets text eol=lf linguist-language=ArkTS linguist-detectable=true
+
+# 构建与工具链脚本
+*.ts  text eol=lf linguist-language=TypeScript
+*.js  text eol=lf linguist-language=JavaScript
+*.mjs text eol=lf linguist-language=JavaScript
+*.sh  text eol=lf linguist-language=Shell
+
+# 配置与文档
+*.json5 text eol=lf linguist-language=JSON5
+*.json  text eol=lf
+*.md    text eol=lf linguist-language=Markdown
+*.yaml  text eol=lf
+*.yml   text eol=lf
+*.svg   text eol=lf
+
+# 二进制资源：图片、字体、HarmonyOS 安装包与密钥库
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.webp    binary
+*.woff    binary
+*.woff2   binary
+*.ttf     binary
+*.hap     binary
+*.hsp     binary
+*.har     binary
+*.app     binary
+*.p12     binary
+*.keystore binary
+
+# 自动生成的锁文件不参与语言统计与 diff 噪音
+oh-package-lock.json5 linguist-generated=true
