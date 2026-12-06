@@ -4,8 +4,11 @@
  * Redis 只有五种底层类型，界面却要呈现十种形态：bitmap 与 HyperLogLog 都是 string，
  * geo 是 zset。判定必须保守——把普通字符串误判成位图，用户看到的是一屏乱码方块，
  * 这比「没自动识别、需要手动切换」糟糕得多。因此每条规则都只认明确的证据：
- * HLL 认 `HYLL` 魔数，geo 认 geohash 分数落在有效经纬度范围内。
+ * HLL 认 `HYLL` 魔数，geo 认 geohash 分数落在有效经纬度范围内，bitmap 认控制字节
+ * 或非法 UTF-8 序列（仅高位字节不算，合法中文不能被误伤）。
  */
+
+import { hasInvalidUtf8 } from '../protocol/resp/Utf8';
 
 const HLL_MAGIC: string = 'HYLL';
 
@@ -25,8 +28,11 @@ export function isHllHead(bytes: Uint8Array): boolean {
 /**
  * 是否像二进制。
  *
- * 只把「文本里几乎不会出现的控制字节」算作证据：制表、换行、回车放行，
- * 高位字节放行（可能是 UTF-8 中文）。包含 NUL 一定不是文本。
+ * 两类证据：① 文本里几乎不会出现的控制字节（制表、换行、回车放行，
+ * 高位字节放行，因为可能是 UTF-8 中文）；② 非法 UTF-8 序列。
+ * 后者必须查——SETBIT 写出的位图常是 0xDB 0x6D 这类高位字节组合，
+ * 单看字节值全是「可放行」范围，但拼不成合法 UTF-8，按文本解码就是乱码。
+ * 含 NUL 一定不是文本。
  */
 export function looksBinary(bytes: Uint8Array): boolean {
   if (bytes.length === 0) {
@@ -38,7 +44,7 @@ export function looksBinary(bytes: Uint8Array): boolean {
       return true;
     }
   }
-  return false;
+  return hasInvalidUtf8(bytes);
 }
 
 const GEO_LAT_MIN: number = -85.05112878;

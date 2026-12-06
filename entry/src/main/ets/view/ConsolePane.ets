@@ -40,17 +40,7 @@ export struct ConsolePane {
   };
   onComplete: (text: string) => string[] = () => [];
 
-  /**
-   * 提示符库面板高度随条目数伸缩：集群连接只有 db0 时不该留一大片空白，
-   * 库多时封顶由 Scroll 接管。行高 26、行距 2、状态行 20、padding 与边框 14，
-   * 与下方布局和顶栏面板保持一致。
-   */
-  private panelHeight(): number {
-    const n: number = this.dbEntries.length;
-    const listH: number = n <= 0 ? 0 : n * 26 + (n - 1) * 2;
-    const statusH: number = this.dbSwitchStatus.length > 0 ? 20 : 0;
-    return Math.min(statusH + listH + 14, statusH > 0 ? 226 : 220);
-  }
+  // 库面板已与顶栏合并到根页面的 DropdownPanel，两入口共用同一份几何。
 
   /**
    * 把焦点移到输入框，并因此弹起软键盘。
@@ -194,67 +184,11 @@ export struct ConsolePane {
         }
 
         Column() {
-          // 提示符是可点胶囊：点开库列表，与顶栏全局选择器共用同一份状态
-          if (this.dbPickerOpen) {
-            // 与顶栏选择器一样给 16 库封顶：列表在面板内滚动，
-            // 不能把输入条挤出屏幕，也不能让后面的库脱离面板背景裸奔。
-            Column() {
-              if (this.dbSwitchStatus.length > 0) {
-                Text(this.dbSwitchStatus)
-                  .fontSize(scaledFont(9, this.fontScale))
-                  .fontColor($r('app.color.danger'))
-                  .width('100%')
-                  .height(20)
-                  .padding({ left: 8, right: 8, top: 3, bottom: 3 })
-              }
-              Scroll() {
-                Column({ space: 2 }) {
-                  ForEach(this.dbEntries, (entry: DbEntry) => {
-                    Row({ space: 6 }) {
-                      Circle()
-                        .width(5)
-                        .height(5)
-                        .fill(entry.active
-                          ? $r('app.color.accent') : $r('app.color.text_tertiary'))
-                      Text(entry.label())
-                        .fontSize(scaledFont(10, this.fontScale))
-                        .fontColor(entry.active
-                          ? $r('app.color.accent') : $r('app.color.text_primary'))
-                        .layoutWeight(1)
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      if (entry.keys >= 0) {
-                        Text(entry.keys.toString())
-                          .fontSize(scaledFont(9, this.fontScale))
-                          .fontColor($r('app.color.text_tertiary'))
-                      }
-                    }
-                    .width('100%')
-                    .height(26)
-                    .padding({ left: 8, right: 8 })
-                    .backgroundColor(entry.active
-                      ? $r('app.color.accent_soft') : Color.Transparent)
-                    .borderRadius(5)
-                    .onClick(() => this.onPickDb(entry.db))
-                  }, (entry: DbEntry) => 'dbpick-' + entry.db.toString())
-                }
-                .width('100%')
-              }
-              .width('100%')
-              .layoutWeight(1)
-              .scrollBar(BarState.Auto)
-            }
-            .width('100%')
-            .height(this.panelHeight())
-            .padding(6)
-            .backgroundColor($r('app.color.bg_surface'))
-            .border({ width: 1, color: $r('app.color.border_default') })
-            .borderRadius(8)
-            .clip(true)
-            .margin({ bottom: 6 })
-          }
+          // 提示符是可点胶囊：面板本体由根页面的 DropdownPanel 统一渲染，
+          // 这里只保留触发点与 id，供外壳量锚点。
           Row({ space: 6 }) {
             Text(this.prompt + ' ›')
+              .id('console-db-trigger')
               .fontSize(scaledFont(11, this.fontScale))
               .fontFamily('HarmonyOS Sans Mono')
               .fontColor($r('app.color.accent'))

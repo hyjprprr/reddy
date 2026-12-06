@@ -1,5 +1,5 @@
 import {
-  PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_TTL,
+  PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_TTL,
   T_BITMAP, T_HLL, SIZE_BYTES
 } from '../DataTypes';
 import { RespValue, RespBulk } from '../../protocol/resp/RespValue';
@@ -92,6 +92,10 @@ export class BitmapHandler extends ValueHandler {
       // 位图写的是单个位：index 为位偏移，value 为 0/1，缺省按置位处理
       const bit: string = op.value === '0' ? '0' : '1';
       return op.index >= 0 ? [['SETBIT', op.key, op.index.toString(), bit]] : [];
+    }
+    if (op.kind === W_REMOVE) {
+      // 删除一位就是清零；不能删整行，否则行号与位偏移不再同源。
+      return op.index >= 0 ? [['SETBIT', op.key, op.index.toString(), '0']] : [];
     }
     if (op.kind === W_TTL) {
       return [op.ttlSeconds > 0 ? ['EXPIRE', op.key, op.ttlSeconds.toString()] : ['PERSIST', op.key]];

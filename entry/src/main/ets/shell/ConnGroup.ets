@@ -52,13 +52,9 @@ export class TreeMutation {
   removedEntries: string[] = [];
 }
 
-/** 显示名缺省时回退到地址；配置层已经补过一次，这里防的是内存里手工改空的情况。 */
+/** 显示名缺省时回退到地址；与悬浮卡片共用 ConnEntry 的同一份实现。 */
 export function nameOf(entry: ConnEntry): string {
-  const value: string = entry.profile.name.trim();
-  if (value.length > 0) {
-    return value;
-  }
-  return entry.profile.host + ':' + entry.profile.port.toString();
+  return entry.displayName();
 }
 
 // ---------------------------------------------------------------- 查询

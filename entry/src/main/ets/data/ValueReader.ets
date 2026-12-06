@@ -2,6 +2,7 @@ import { KeyMeta, PageRequest, ValueView } from './DataTypes';
 import { HandlerRegistry, TypeSample } from './HandlerRegistry';
 import { ValueHandler } from './Handler';
 import { RespValue } from '../protocol/resp/RespValue';
+import { canSwitchView } from './ValueActions';
 
 /** 只暴露数据层需要的执行能力，便于用假执行器做单测。 */
 export interface BatchExecutor {
@@ -36,8 +37,13 @@ export class ValueReader {
    * 界面上出现的是一屏 `HYLL…` 的二进制头。
    */
   async read(meta: KeyMeta, page: PageRequest, override: string): Promise<ValueView> {
-    const resolved: string = override.length > 0
-      ? override
+    // override 是「同族字节的另一种看法」，不是任意改写底层类型的开关。
+    // 若与 TYPE 冲突（例如 stale 的偏好让 hash 键走 string），宁可忽略它——
+    // 否则会向服务端发 WRONGTYPE 命令，解码层拆错误回复还有越界风险。
+    const safeOverride: string = override.length > 0 && canSwitchView(meta.rawType, override)
+      ? override : '';
+    const resolved: string = safeOverride.length > 0
+      ? safeOverride
       : (meta.type !== meta.rawType ? meta.type : '');
     const handler: ValueHandler = this.registry.resolve(meta.rawType, meta.encoding, new TypeSample(), resolved);
     const commands: string[][] = handler.readPlan(meta.key, page);

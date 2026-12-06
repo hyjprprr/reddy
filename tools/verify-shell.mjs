@@ -292,6 +292,38 @@ const treeMod = await load('shell/KeyTree.ts');
   done();
 }
 
+// ---------------------------------------------------------------- 连接悬浮信息
+{
+  const done = group('连接悬浮信息');
+  const profile = new profileMod.ConnectionProfile();
+  profile.id = 'p1';
+  profile.name = 'Redis_n4t9';
+  profile.host = '172.17.40.82';
+  profile.port = 36895;
+  profile.topology = 'standalone';
+  profile.tls = false;
+  const entry = new entryMod.ConnEntry(profile);
+
+  const rows = entry.tooltipRows();
+  eq('悬浮卡片四行', rows.length, 4);
+  eq('字段顺序', rows.map((r) => r.label).join(','), '名称,URL,角色/模式,服务端版本');
+  eq('名称取别名', rows[0].value, 'Redis_n4t9');
+  eq('URL 含地址', rows[1].value, 'redis://172.17.40.82:36895/0');
+  eq('未连接时按拓扑兜底', rows[2].value, '单机');
+  eq('版本缺省', rows[3].value, '—');
+  eq('不重复列主机与端口', rows.some((r) => r.label === '主机' || r.label === 'Port'), false);
+
+  ok('合并新信息', entry.applyServerInfo('7.0.11', 'master', 'standalone'));
+  eq('角色优先于模式', entry.roleModeHint(), 'master · standalone');
+  eq('版本写入', entry.versionHint(), '7.0.11');
+  eq('重复值不刷新', entry.applyServerInfo('7.0.11', 'master', 'standalone'), false);
+  eq('INFO 无版本时保留握手版本', entry.applyServerInfo('', 'master', 'standalone'), false);
+  ok('清掉历史快照', entry.clearServerInfo() === undefined && entry.versionHint() === '—');
+  eq('清空后回到拓扑兜底', entry.roleModeHint(), '单机');
+  eq('信息进入重建 key', entry.tooltipKey(), '||');
+  done();
+}
+
 // ---------------------------------------------------------------- 快捷键
 {
   const done = group('快捷键');
@@ -737,6 +769,43 @@ const treeMod = await load('shell/KeyTree.ts');
   // ForEach 只在 key 变化时重建节点：显示内容会变的都得进 key
   ok('条目身份进了 key', source.includes('entryKey('));
 
+  // 悬浮卡片：鼠标事件驱动，信息变化时 key 跟着变，内容不重复列主机/端口
+  ok('有连接悬浮卡片', /@Builder\s+connTooltip\(entry: ConnEntry\)/.test(source));
+  ok('悬浮卡片渲染入口信息', /connTooltip[\s\S]{0,600}ForEach\(entry\.tooltipRows\(\)/.test(source));
+  const tipSource = await readFile(join(ROOT, 'entry/src/main/ets/shell/ConnEntry.ets'), 'utf8');
+  ok('悬浮卡片包含四项',
+    /tooltipRows\(\): ConnTipRow\[\][\s\S]{0,600}名称[\s\S]{0,200}URL[\s\S]{0,200}角色\/模式[\s\S]{0,200}服务端版本/.test(tipSource));
+  ok('悬浮卡片不单列主机端口', !/tooltipRows\(\): ConnTipRow\[\][\s\S]{0,800}Text\('主机'\)/.test(tipSource));
+  ok('悬浮卡片由鼠标悬浮驱动', /\.onHover\(\(isHover: boolean\) =>[\s\S]{0,600}\.bindPopup\(/.test(source));
+  ok('悬浮卡片放连接右侧', /\.bindPopup\([\s\S]{0,400}placement: Placement\.Right/.test(source));
+  ok('实时信息变化触发重建', source.includes('entry.tooltipKey()'));
+
+  // PC 右键（实机验证）：行内 bindContextMenu/bindMenu 在 ForEach/LazyForEach 的
+  // ListItem 上不随 @State 重求值，手势版 RightClick 在 PC 模拟器也不触发。
+  // 方案：onMouse 捕获右键 → 设置顶层目标 → build 顶层受控 bindMenu 弹出。
+  ok('连接行右键由 onMouse 驱动', /onMouse\(\(event: MouseEvent\) => this\.onRowMouse\(event, entry, null\)\)/.test(source));
+  ok('文件夹行右键由 onMouse 驱动', /onMouse\(\(event: MouseEvent\) => this\.onRowMouse\(event, null, row\)\)/.test(source));
+  ok('onRowMouse 兼容模拟器与真机右键', /event\.button === MouseButton\.Right \|\| event\.button === 2/.test(source)
+    && /event\.action === MouseAction\.Press \|\| event\.action === MouseAction\.Release/.test(source));
+  ok('顶层受控菜单挂 build 外框', /\.bindMenu\(this\.ctxMenuShow, this\.topMenu/.test(source));
+  ok('连接行保留长按手势菜单', /entryMenu\(entry\)[\s\S]{0,80}ResponseType\.LongPress/.test(source));
+  ok('文件夹行保留长按手势菜单', /folderContextMenu\(row\)[\s\S]{0,80}ResponseType\.LongPress/.test(source));
+  ok('菜单消失后清理目标', /onDisappear: \(\) => this\.closeCtxMenu\(\)/.test(source));
+  ok('顶层连接菜单含删除编辑复制', source.includes("'删除连接'")
+    && source.includes("'编辑连接'") && source.includes("'复制地址'"));
+  ok('顶层文件夹菜单含删除与子分组', source.includes("'新建子分组'")
+    && source.includes("'删除文件夹'"));
+  ok('顶层文件夹菜单含展开折叠与重命名',
+    source.includes("'折叠文件夹'") && source.includes("'展开文件夹'")
+    && source.includes("'重命名'"));
+  ok('右键菜单与内联操作条并存', source.includes('folderMenu(row)') && source.includes('folderContextMenu(row)'));
+  // 实机反馈：旧版菜单弹在窗口底部（锚点是整个面板），且字号 16fp 比界面大一圈。
+  // 修法：onMouse 记鼠标在面板内坐标 → anchorPosition 精确锚定；Menu.font 统一字号。
+  ok('右键菜单锚定到鼠标位置', /anchorPosition:\s*\{\s*x:\s*this\.ctxAnchorX,\s*y:\s*this\.ctxAnchorY\s*\}/.test(source)
+    && /updateAnchor\(event\)/.test(source)
+    && /event\.windowX - px2vp\(rect\.windowOffset\.x\)/.test(source));
+  ok('右键菜单字号跟随全局倍率', /\.font\(\{ size: scaledFont\(11, this\.fontScale\) \}\)/.test(source));
+
   // preferences 必须全应用共用一个实例：各用各的会出现「读回来的永远是
   // 上一次的配置」，连分组列表都会被读-改-写覆盖回旧值
   const store = await readFile(join(ROOT, 'entry/src/main/ets/storage/ProfileStore.ets'), 'utf8');
@@ -749,6 +818,9 @@ const treeMod = await load('shell/KeyTree.ts');
     /saveAll\([\s\S]*?this\.expandedFolders,\s*this\.folders,\s*this\.nodes\)/.test(index) ||
     /saveAll\([\s\S]*?expanded,\s*mutation\.folders,\s*mutation\.nodes\)/.test(index));
   ok('标识迁移同步节点 id', index.includes('moved.id = newId'));
+  ok('握手后先给悬浮卡片版本', /entry\.applyServerInfo\(result\.serverVersion[\s\S]{0,180}this\.refreshEntryInfo\(entry, session, seq\)/.test(index));
+  ok('INFO 刷新同步连接列表', /active\.applyServerInfo\([\s\S]{0,260}this\.syncEntries\(\)/.test(index));
+  ok('重连清掉旧服务信息', /live\.clearServerInfo\(\)/.test(index));
   done();
 }
 
@@ -862,8 +934,8 @@ const treeMod = await load('shell/KeyTree.ts');
   // 计数与箭头不能挤在一起：计数胶囊紧挨箭头时两个色块糊成一块像重叠
   ok('箭头是绘制的折线', parts.includes('export struct Chevron'));
   ok('折线不用字符「▸」', !parts.includes("'▸'"));
-  ok('计数退回纯文字', /Text\(this\.count\.toString\(\)\)[\s\S]{0,200}\.width\(18\)/.test(parts));
-  ok('计数槽位固定 18vp', /\.width\(18\)\s*\n\s*\.textAlign\(TextAlign\.Center\)/.test(parts));
+  ok('计数退回纯文字', /Text\(this\.count\.toString\(\)\)[\s\S]{0,200}\.width\(COUNT_SLOT_W\)/.test(parts));
+  ok('计数槽位引用统一 44vp 常量', /\.width\(COUNT_SLOT_W\)\s*\n\s*\.textAlign\(TextAlign\.End\)/.test(parts));
   ok('右侧一组给足间距', /Row\(\{ space: 10 \}\) \{[\s\S]{0,900}Chevron\(\{/.test(parts));
   ok('箭头随展开旋转', /open: this\.expanded/.test(parts));
   ok('折叠态箭头用弱色', /color: this\.expanded \|\| this\.dragOver\s*\n\s*\? \$r\('app\.color\.accent'\) : \$r\('app\.color\.text_tertiary'\)/.test(parts));
@@ -1047,7 +1119,7 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('水印在栏目上方空白区水平+垂直居中',
     /\.justifyContent\(FlexAlign\.Center\)[\s\S]{0,120}\.padding\(\{ bottom: SEC_ITEM_H \* 5 \+ SEC_GAP \* 4 \+ SEC_BOTTOM_PAD \}\)/.test(settings));
   ok('关于展示 Apache-2.0', settings.includes('Apache License 2.0'));
-  ok('关于列出第三方依赖', settings.includes('@ohos/hypium'));
+  ok('关于列出第三方依赖', settings.includes('hypium 1.0.25 · hamock 1.0.0'));
   // 构建信息由 buildProfileFields 注入（hvigor hook 每次构建覆盖时间/标识），
   // 源码中不出现硬编码版本；关于页同时承担隐私说明与能力边界的离线帮助职责
   const entryBuildProfile = await readFile(join(ROOT, 'entry/build-profile.json5'), 'utf8');
@@ -1125,7 +1197,10 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('点击日志行弹详情浮层', logView.includes('detailOverlay(entry: LogEntry)') &&
     logView.includes('fullTime(') &&
     /onClick\(\(\) => \{[\s\S]{0,120}this\.selected = entry/.test(logView));
-  ok('详情浮层可经遮罩关闭', /backgroundColor\('#66000000'\)[\s\S]{0,200}this\.selected = null/.test(logView));
+  ok('详情浮层可经遮罩关闭',
+    /ModalCard\(\{/.test(logView) &&
+    /closeButtonId: 'log-detail-close'/.test(logView) &&
+    /onDismiss: \(\) => \{[\s\S]{0,80}this\.selected = null/.test(logView));
 
   // 设置中心接入：EntryAbility 首帧前同步写 AppStorage；设置页控件全部
   // 经 SettingsStore（唯一数据源）读写，不直接摸 preferences
@@ -1308,8 +1383,8 @@ const treeMod = await load('shell/KeyTree.ts');
     /onDeleteFolder\(row\.id, true\)/.test(connPaneSrc));
   ok('空文件夹删除不弹窗', /hasEntriesIn\(folderId: string\): boolean/.test(connPaneSrc) &&
     /if \(!this\.hasEntriesIn\(row\.id\)\) \{\s*this\.onDeleteFolder\(row\.id, false\);/.test(connPaneSrc));
-  ok('键列表行左滑删除（平铺与树两路都有）',
-    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 2 &&
+  ok('键列表仅平铺行保留左滑删除（树模式已摘除，修 9O.7）',
+    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 1 &&
     /onDeleteKey: \(key: string\) => void/.test(keyPane));
   ok('键页默认树模式', index.includes('@State treeMode: boolean = true'));
   ok('删除键失败时行保留', /删除键失败/.test(index) && /removeKey\(key\)/.test(index));
@@ -1320,7 +1395,7 @@ const treeMod = await load('shell/KeyTree.ts');
     /\.width\(this\.subTabsWidth\(\)\)/.test(index) &&
     /\.height\(40\)\s*\.justifyContent\(FlexAlign\.Center\)/.test(index) &&
     // 连续轨道底色 + 白色滑块，不再是两枚游离胶囊
-    /borderRadius\(9\)\s*\.backgroundColor\(\$r\('app\.color\.bg_surface_tertiary'\)\)/.test(index) &&
+    /borderRadius\(RADIUS_CONTROL\)\s*\.backgroundColor\(\$r\('app\.color\.bg_surface_tertiary'\)\)/.test(index) &&
     /backgroundColor\(\$r\('app\.color\.bg_surface'\)\)\s*\.shadow/.test(index) &&
     // 指示器按新内边距推算
     /const itemW: number = \(this\.subRowW - 8 - 6\) \/ 2/.test(index));
@@ -1333,6 +1408,8 @@ const treeMod = await load('shell/KeyTree.ts');
   const index = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
   const keyPane = await readFile(join(ROOT, 'entry/src/main/ets/view/KeyPane.ets'), 'utf8');
   const valuePane = await readFile(join(ROOT, 'entry/src/main/ets/view/ValuePane.ets'), 'utf8');
+  const valueOverlay = await readFile(join(ROOT, 'entry/src/main/ets/view/ValueOverlay.ets'), 'utf8');
+  const valueOverlayModel = await readFile(join(ROOT, 'entry/src/main/ets/view/ValueOverlayModel.ets'), 'utf8');
   const settingsPane = await readFile(join(ROOT, 'entry/src/main/ets/view/SettingsPane.ets'), 'utf8');
   const refreshInterval = await readFile(join(ROOT, 'entry/src/main/ets/service/settings/RefreshInterval.ets'), 'utf8');
   const cellFormat = await readFile(join(ROOT, 'entry/src/main/ets/format/CellFormat.ets'), 'utf8');
@@ -1346,6 +1423,7 @@ const treeMod = await load('shell/KeyTree.ts');
   const colorLight = await readFile(join(ROOT, 'entry/src/main/resources/base/element/color.json'), 'utf8');
   const colorDark = await readFile(join(ROOT, 'entry/src/main/resources/dark/element/color.json'), 'utf8');
   const valueProfile = await readFile(join(ROOT, 'entry/src/main/ets/format/ValueProfile.ets'), 'utf8');
+  const actionsForTypesSrc = await readFile(join(ROOT, 'entry/src/main/ets/data/ValueActions.ets'), 'utf8');
   const keyFilter = await readFile(join(ROOT, 'entry/src/main/ets/shell/KeyFilter.ets'), 'utf8');
   const model = await readFile(join(ROOT, 'entry/src/main/ets/shell/KeyListModel.ets'), 'utf8');
   const timeDisplay = await readFile(join(ROOT, 'entry/src/main/ets/format/TimeDisplay.ets'), 'utf8');
@@ -1399,7 +1477,11 @@ const treeMod = await load('shell/KeyTree.ts');
     /KeyMetaReader\.phaseOnePlan\(\[key\]\)/.test(index) &&
     /KeyMetaReader\.phaseTwoPlan\(metas, this\.registry\)/.test(index) &&
     /new ValueReader\(/.test(index) &&
-    VIEW_TYPES.every((id) => valuePane.includes("'" + id + "'")) &&
+    /export const VIEW_TYPES: string\[\] = \[/.test(actionsForTypesSrc) &&
+    /export function allowedViewTypes\(rawType: string\): string\[\]/.test(actionsForTypesSrc) &&
+    VIEW_TYPES.every((id) => actionsForTypesSrc.includes("T_" + id.toUpperCase())) &&
+    /allowedViewTypes\s*\n\} from '\.\.\/data\/ValueActions'/.test(valuePane) &&
+    valuePane.includes('this.allowedTypeViews()') &&
     index.includes('KNOWN_FORMATS'));
   ok('集合值表格化：列头 + 搜索/排序 + 区间分页 + 行内增删改',
     /@Builder\s+valueTable\(\)/.test(valuePane) &&
@@ -1408,50 +1490,43 @@ const treeMod = await load('shell/KeyTree.ts');
     valuePane.includes('this.cycleSort()') &&
     valuePane.includes('this.onValuePage(this.valuePage.offset - this.valuePage.limit)') &&
     valuePane.includes('W_ADD') && valuePane.includes('W_REMOVE') &&
-    /onBeginOp\(W_UPDATE/.test(valuePane) &&
+    /onOpenRowEdit\(W_UPDATE/.test(valuePane) &&
     /this\.valueView\.type === 'list'/.test(valuePane));
-  ok('复杂值单元格可展开查看（解码链 + 八视图 + JSON 树）',
+  ok('复杂值单元格可展开查看（全局浮层 + 解码链 + 八视图 + JSON 树）',
     /export function renderCellValue\(/.test(
       await readFile(join(ROOT, 'entry/src/main/ets/format/CellFormat.ets'), 'utf8')) &&
-    valuePane.includes('renderCellValue(raw') &&
     valuePane.includes('cellHasStructure(cell) ? cellSummary(cell) : cell') &&
     valuePane.includes("sys.symbol.eye") &&
     valuePane.includes(".accessibilityText('查看')") &&
-    valuePane.includes('this.switchCellFormat(id)') &&
-    valuePane.includes('this.selectCellLayer(index)') &&
-    valuePane.includes('ForEach(this.cellVisibleLines()') &&
-    valuePane.includes('this.cellRichContent()') &&
-    valuePane.includes('CELL_VIEWS') &&
-    valuePane.includes('this.toggleCellFold(line.path)') &&
-    // 浮层改为居中自适应卡片：不再全屏铺底，不再底部固定复制栏，
-    // 顶部孤立链路文字移除，链路只在多层解码时以 chips 出现。
-    valuePane.includes("Stack({ alignContent: Alignment.Center })") &&
-    valuePane.includes("backgroundColor('#66000000')") &&
-    valuePane.includes(".constraintSize({ maxHeight: '72%' })") &&
-    valuePane.includes(".constraintSize({ maxHeight: '84%' })") &&
-    !/\.height\('100%'\)\s*\n\s*\.backgroundColor\(\$r\('app\.color\.bg_surface'\)\)\s*\n\s*\.padding\(\{ top: 8 \}\)/.test(valuePane) &&
-    !valuePane.includes('this.cellFormat.chainText.length > 0') &&
-    valuePane.includes('this.cellFormat.steps.length > 1') &&
-    // 值内容有独立容器边界
-    valuePane.includes('.border({ width: 1, color: $r(\'app.color.border_strong\') })') &&
-    // 模态浮层收走 dock
-    valuePane.includes('this.onInspectorChange(true)') &&
-    index.includes('this.setDockHidden(open)'));
+    valuePane.includes('this.onInspectValue(') &&
+    !valuePane.includes('cellInspector') &&
+    /openInspect\(title: string, raw: string\)/.test(valueOverlayModel) &&
+    valueOverlayModel.includes('this.inspectProfile = profileValue(raw)') &&
+    valueOverlayModel.includes('this.inspectFormat = renderCellValue(raw') &&
+    valueOverlay.includes('CELL_VIEWS') &&
+    valueOverlay.includes('this.model.switchInspectFormat(id)') &&
+    valueOverlay.includes('this.model.selectInspectLayer(index)') &&
+    valueOverlay.includes('ForEach(this.model.inspectVisibleLines()') &&
+    valueOverlay.includes('this.model.toggleInspectFold(line.path)') &&
+    valueOverlay.includes('ModalCard({') &&
+    valueOverlay.includes('desiredWidth: W_DIALOG_XLARGE') &&
+    valueOverlay.includes('closeButtonId: \'value-inspect-close\'') &&
+    index.includes('this.valueOverlay.openInspect(title, raw)') &&
+    index.includes('this.valueOverlayPane()') &&
+    index.includes('this.setDockHidden(true)'));
   ok('值详情后台初判编码/类型色块 + 默认文本展示',
     valueProfile.includes('export function profileValue(') &&
     valueProfile.includes('export class ValueProfile') &&
     valueProfile.includes('ENC_UTF8') && valueProfile.includes('ENC_BINARY') &&
     valueProfile.includes('best.confident() && best.kind !== KIND_FALLBACK') &&
-    valuePane.includes('import { ValueProfile, profileValue }') &&
-    valuePane.includes('@State private cellProfile: ValueProfile') &&
-    valuePane.includes('this.cellProfile = profileValue(raw)') &&
-    valuePane.includes('Text(this.cellProfile.encoding)') &&
-    valuePane.includes('Text(this.cellProfile.type)') &&
-    valuePane.includes('.accessibilityText(\'编码 \' + this.cellProfile.encoding)') &&
-    valuePane.includes('.accessibilityText(\'类型 \' + this.cellProfile.type)') &&
-    valuePane.includes('private profileChipColor()') &&
-    // 复制贴在内容下方：跟在值容器之后，无底部固定栏
-    /\.borderRadius\(8\)\s*\n\s*\n\s*\/\/ 复制贴在内容下方/.test(valuePane) &&
+    valueOverlayModel.includes('inspectProfile: ValueProfile = new ValueProfile()') &&
+    valueOverlayModel.includes('this.inspectProfile = profileValue(raw)') &&
+    valueOverlay.includes('Text(this.model.inspectProfile.encoding)') &&
+    valueOverlay.includes('Text(this.model.inspectProfile.type)') &&
+    valueOverlay.includes(".accessibilityText('编码 ' + this.model.inspectProfile.encoding)") &&
+    valueOverlay.includes(".accessibilityText('类型 ' + this.model.inspectProfile.type)") &&
+    valueOverlay.includes('private profileChipColor()') &&
+    valueOverlay.includes("this.copyLink('ov-copy-raw'") &&
     cellFormat.includes('export function cellInitialFormat(') &&
     /cellInitialFormat\(_candidates: Candidate\[\]\): string \{\s*\n\s*return F_TEXT;/.test(cellFormat));
   ok('单段文本不再重复渲染「文本 → 文本」摘要',
@@ -1507,8 +1582,11 @@ const treeMod = await load('shell/KeyTree.ts');
     richText.includes('export function yamlScalarRole(') &&
     richText.includes('const lower: string = v.toLowerCase();') &&
     richText.includes('/^-?(?:\\d+\\.?\\d*|\\.\\d+)(?:[eE][+-]?\\d+)?$/') &&
-    richText.includes('parts.push(seg(value, yamlScalarRole(value)))') &&
-    richText.includes('parts.push(seg(item, yamlScalarRole(item)))') &&
+    richText.includes('function pushYamlValueParts(') &&
+    richText.includes('parts.push(seg(body, yamlScalarRole(body)))') &&
+    richText.includes('function pushYamlPair(') &&
+    richText.includes('parts.push(seg(line, R_COMMENT))') &&
+    richText.includes('parts.push(seg(line, R_PUNCT))') &&
     colorLight.includes('"code_number"') && colorDark.includes('"code_bool"'));
   ok('单元格查看改矢量眼睛，与行内编辑删除同尺寸同列',
     !/^\s*Text\('查看'\)/m.test(valuePane) &&
@@ -1519,7 +1597,7 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('zset 只有成员列有查看入口，分值列不摆眼睛',
     !valuePane.includes('if (index > 0 && cell.length > 0)') &&
     /if \(canInspectCell\(this\.valueView\.type, index, cell\)\)/.test(valuePane) &&
-    valuePane.includes('isScoreEdit, canInspectCell') &&
+    valuePane.includes('canInspectCell') && !valuePane.includes('isScoreEdit') &&
     /if \(type === T_ZSET\) \{\s*return columnIndex === 1;/.test(
       await readFile(join(ROOT, 'entry/src/main/ets/data/ValueActions.ets'), 'utf8')));
   ok('行内操作按类型与行状态收口',
@@ -1531,12 +1609,13 @@ const treeMod = await load('shell/KeyTree.ts');
     valuePane.includes('if (!this.readOnly && canAdd(this.valueView.type))'));
   ok('zset 分值写入不再把行 id 当分值',
     /op\.score = this\.editValue;/.test(index) &&
-    valuePane.includes('isScoreEdit(this.valueView.type, this.editKind)'));
+    index.includes("req.hint = '分值：ZADD 使用字符串原样提交") &&
+    index.includes('req.structured = !req.remove && type !== T_ZSET'));
   ok('值查看八视图与第三方 YAML 已接入',
-    valuePane.includes("'复制文本'") &&
-    valuePane.includes("this.copyLink('cell-copy-raw'") &&
-    !valuePane.includes("Text('复制原值')") &&
-    yamlBridge.includes("import { stringify } from 'yaml'") &&
+    valueOverlay.includes("'复制文本'") &&
+    valueOverlay.includes("this.copyLink('ov-copy-raw'") &&
+    !valueOverlay.includes("Text('复制原值')") &&
+    yamlBridge.includes("import { parse, stringify } from 'yaml'") &&
     cellFormat.includes('CELL_VIEWS: string[]') &&
     cellFormat.includes('F_UNICODE') && cellFormat.includes('F_ASCII') &&
     cellFormat.includes('F_YAML') && cellFormat.includes('jsonRichLines') &&
@@ -1582,8 +1661,9 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('编辑入口经 ValueWriter 下发且只读时禁用',
     /new ValueWriter\(/.test(index) &&
     /writer\.apply\(handler, op\)/.test(index) &&
-    valuePane.includes('只读模式：新增、编辑、删除入口已禁用') &&
-    /onBeginEdit: \(field: string, value: string\)/.test(index));
+    valuePane.includes('if (!this.readOnly && canAdd(this.valueView.type))') &&
+    valuePane.includes('if (!this.readOnly &&') &&
+    /onOpenWholeEdit: \(raw: string\)/.test(index));
   ok('自动刷新倒计时 + 设置同源 + 编辑中/不可见暂停',
     /private applyRefreshInterval\(raw: string\): void/.test(index) &&
     /SettingsStore\.subscribe/.test(index) &&
@@ -1610,7 +1690,7 @@ const treeMod = await load('shell/KeyTree.ts');
     !settingsPane.includes('默认刷新频率（下次连接生效）') &&
     !settingsPane.includes("['0', '1', '3', '5', '10', '30']"));
   ok('复制写入剪贴板后明确 toast 成功或失败',
-    valuePane.includes("import { promptAction } from '@kit.ArkUI'") &&
+    /import \{ promptAction(?:, [A-Za-z]+)* \} from '@kit\.ArkUI'/.test(valuePane) &&
     valuePane.includes(" pasteboard.getSystemPasteboard().setDataSync(") &&
     /promptAction\.showToast\(\{ message: label \+ '已复制', duration: 1800 \}\)/.test(valuePane) &&
     /promptAction\.showToast\(\{ message: label \+ '复制失败：' \+ reason, duration: 3000 \}\)/.test(valuePane) &&
@@ -1675,7 +1755,7 @@ const treeMod = await load('shell/KeyTree.ts');
     /FONT_SCALE_SMALL: number = 0\.86/.test(fontScaleSrc) &&
     /FONT_SCALE_LARGE: number = 1\.16/.test(fontScaleSrc));
   ok('设置变更把字号倍率写进 AppStorage',
-    index.includes("import { FONT_SCALE_KEY, fontScaleFor } from '../format/FontScale'") &&
+    /import \{[^}]*\bFONT_SCALE_KEY\b[^}]*\bfontScaleFor\b[^}]*\} from '\.\.\/format\/FontScale'/.test(index) &&
     /AppStorage\.setOrCreate<number>\(FONT_SCALE_KEY,\s*fontScaleFor\(SettingsStore\.resolve\(KEY_MONO_FONT\)\)\)/.test(index) &&
     /KEY_MONO_FONT\) \{[\s\S]{0,200}AppStorage\.setOrCreate<number>\(FONT_SCALE_KEY, fontScaleFor\(value\)\)/.test(index));
   ok('所有含字号的视图都订阅全局倍率',
@@ -1695,12 +1775,17 @@ const treeMod = await load('shell/KeyTree.ts');
     /this\.valueView\.note\.length > 0 &&\s*\(this\.valueView\.rows\.length > 0 \|\| this\.valueView\.text\.length > 0\)/.test(valuePane) &&
     (() => {
       const start = valuePane.search(/@Builder\s+valueContent\(\)/);
-      const end = valuePane.search(/@Builder\s+editArea\(\)/);
+      const end = valuePane.search(/@Builder\s+refreshMenuPanel\(\)/);
       const body = valuePane.slice(start, end);
       return body.indexOf('this.valueView.note') < body.indexOf('this.valueTable()');
     })() &&
-    // 格式化视图同样把提示条提到正文之前
-    valuePane.indexOf('this.formatState.note') < valuePane.indexOf('this.formatState.text') &&
+    // 格式化视图同样把提示条提到正文之前（只看 formatContent 区块，编辑弹窗的 getter 不算正文）
+    (() => {
+      const s = valuePane.search(/@Builder\s+formatContent\(\)/);
+      const e = valuePane.search(/@Builder\s+refreshMenuPanel\(\)/);
+      const block = valuePane.slice(s, e);
+      return block.indexOf('this.formatState.note') < block.indexOf('this.formatState.text');
+    })() &&
     // string/json 的 total 是字节数，写「共 N 项」是错的单位
     /this\.valueView\.total >= 0 && this\.valueView\.rows\.length > 0/.test(valuePane));
   ok('string 值用统一的截断文案',
@@ -2016,10 +2101,11 @@ const treeMod = await load('shell/KeyTree.ts');
     /Text\('TLS 加密连接'\)/.test(connSrc) &&
     /Text\('TLS 加密连接'\)[\s\S]{0,400}\.layoutWeight\(1\)/.test(connSrc) &&
     /Flex\(\{ wrap: FlexWrap\.Wrap \}\)/.test(connSrc));
-  ok('连接表单控件高度统一为 30vp，无 28vp 残留',
-    /Text\('单机'\)[\s\S]{0,160}\.height\(30\)/.test(connSrc) &&
-    /Text\('Sentinel'\)[\s\S]{0,160}\.height\(30\)/.test(connSrc) &&
-    /Text\('Cluster'\)[\s\S]{0,160}\.height\(30\)/.test(connSrc) &&
+  ok('连接表单控件高度统一为 CONTROL_H，无旧 28/30 残留',
+    /Text\('单机'\)[\s\S]{0,160}\.height\(CONTROL_H\)/.test(connSrc) &&
+    /Text\('Sentinel'\)[\s\S]{0,160}\.height\(CONTROL_H\)/.test(connSrc) &&
+    /Text\('Cluster'\)[\s\S]{0,160}\.height\(CONTROL_H\)/.test(connSrc) &&
+    !/\.height\(30\)/.test(connSrc.slice(connSrc.indexOf('connForm()'))) &&
     !/\.height\(28\)/.test(connSrc.slice(connSrc.indexOf('connForm()'), connSrc.indexOf('folderForm()'))) &&
     !/\.height\(28\)/.test(connSrc.slice(connSrc.indexOf('folderForm()'))));
   ok('连接表单六个字段全部使用浮动标签组件',
@@ -2122,15 +2208,15 @@ const treeMod = await load('shell/KeyTree.ts');
     /onPickDb: \(db: number\) => this\.switchDatabase\(db\)/.test(indexSrc));
   ok('终端提示符做成可点胶囊',
     /Text\(this\.prompt \+ ' ›'\)[\s\S]{0,400}onClick\(\(\) => this\.onToggleDbPicker\(\)\)/.test(consoleSrc));
-  ok('顶栏全局选择器展示别名与键数',
-    /Text\(entry\.label\(\)\)/.test(shellSrc) &&
-    /Text\(entry\.keys\.toString\(\)\)/.test(shellSrc) &&
+  ok('库选择器展示别名与键数（面板上移到根页面共用）',
+    /Text\(entry\.label\(\)\)/.test(indexSrc) &&
+    /Text\(entry\.keys\.toString\(\)\)/.test(indexSrc) &&
     /onPickDb: \(db: number\) => void/.test(shellSrc));
   ok('顶栏右侧胶囊同高等圆角，不再各按字体撑高',
     shellSrc.includes('const TOPBAR_H: number = 48') &&
     shellSrc.includes('const TOPBAR_PAD_X: number = 12') &&
     shellSrc.includes('const TOPBAR_PILL_H: number = 24') &&
-    shellSrc.includes('const TOPBAR_PILL_RADIUS: number = 7') &&
+    shellSrc.includes('const TOPBAR_PILL_RADIUS: number = RADIUS_CONTROL') &&
     (shellSrc.match(/\.height\(TOPBAR_PILL_H\)/g) || []).length >= 4 &&
     (shellSrc.match(/\.borderRadius\(TOPBAR_PILL_RADIUS\)/g) || []).length >= 4 &&
     /\.height\(TOPBAR_H\)[\s\S]{0,160}\.padding\(\{ left: TOPBAR_PAD_X, right: TOPBAR_PAD_X \}\)/.test(shellSrc) &&
@@ -2154,27 +2240,29 @@ const treeMod = await load('shell/KeyTree.ts');
     !/\.rotate\(\{ angle: this\.dbPickerOpen/.test(shellSrc) &&
     shellSrc.includes(".rotate({ angle: this.open ? 90 : 0, centerX: '50%', centerY: '50%' })") &&
     !shellSrc.includes('centerX: 0.5'));
-  ok('库下拉面板有界可滚动并夹进顶栏，不再撑破屏幕',
-    /private panelWidth\(\): number/.test(shellSrc) &&
-    /return Math\.min\(190, available\)/.test(shellSrc) &&
-    /private panelX\(\): number/.test(shellSrc) &&
-    /const maxX: number = Math\.max\(8, this\.rootW - width - 8\)/.test(shellSrc) &&
-    /\.height\(this\.panelHeight\(\)\)/.test(shellSrc) &&
-    /Scroll\(\)[\s\S]{0,2600}\.scrollBar\(BarState\.Auto\)/.test(shellSrc) &&
-    /\.position\(\{ x: this\.panelX\(\), y: 42 \}\)/.test(shellSrc) &&
-    /\.clip\(true\)/.test(shellSrc));
-  ok('库下拉按触发胶囊实测定位',
-    /componentUtils\.getRectangleById\('topbar-db-trigger'\)/.test(shellSrc) &&
-    /componentUtils\.getRectangleById\('topbar-root'\)/.test(shellSrc));
-  ok('终端库面板随条目伸缩并封顶可滚动',
-    /if \(this\.dbPickerOpen\)[\s\S]{0,4000}\.scrollBar\(BarState\.Auto\)[\s\S]{0,400}\.height\(this\.panelHeight\(\)\)/.test(consoleSrc) &&
-    /\.clip\(true\)/.test(consoleSrc));
-  ok('两处库面板高度按条目数伸缩，单库不留空白',
-    shellSrc.includes('n * 26 + (n - 1) * 2') &&
-    consoleSrc.includes('n * 26 + (n - 1) * 2') &&
-    shellSrc.includes('return Math.min(statusH + listH + 14, cap)') &&
-    shellSrc.includes('const cap: number = statusH > 0 ? 286 : 266') &&
-    consoleSrc.includes('statusH > 0 ? 226 : 220'));
+  ok('库下拉统一走 DropdownPanel，宽度引用 UiMetrics 而非魔数',
+    /DropdownPanel\(\{/.test(indexSrc) &&
+    /panelWidth: this\.dbMenuW/.test(indexSrc) &&
+    /panelHeight: this\.dbMenuHeight\(\)/.test(indexSrc) &&
+    /capOverlayWidth\(W_DROPDOWN_DB, this\.widthVp\)/.test(indexSrc) &&
+    !shellSrc.includes('panelWidth()') && !consoleSrc.includes('panelHeight()') &&
+    !shellSrc.includes('width(190)') && !consoleSrc.includes('statusH > 0 ? 226 : 220'));
+  ok('库下拉按触发胶囊实测定位并夹进视口',
+    /componentUtils\.getRectangleById\('app-root'\)/.test(indexSrc) &&
+    /fromTop \? 'topbar-db-trigger' : 'console-db-trigger'/.test(indexSrc) &&
+    /getRectangleById\(triggerId\)/.test(indexSrc) &&
+    /\.id\('console-db-trigger'\)/.test(consoleSrc) &&
+    /Math\.min\(Math\.max\(8, x\), maxX\)/.test(indexSrc));
+  ok('库面板高度按条目伸缩并封顶，行高引用 MENU_ROW_H',
+    /rows \* MENU_ROW_H \+ \(rows - 1\) \* GAP_TIGHT \+ MENU_PAD_V/.test(indexSrc) &&
+    /Math\.min\(rows \* MENU_ROW_H[\s\S]{0,80}MENU_CAP_H\)/.test(indexSrc) &&
+    /\.height\(MENU_ROW_H\)/.test(indexSrc) &&
+    /scrollBar\(BarState\.Auto\)/.test(indexSrc));
+  ok('顶栏与终端共用一个面板实例，互斥开合',
+    /onToggleDbPicker: \(\) => this\.toggleDbMenu\(true\)/.test(indexSrc) &&
+    /onToggleDbPicker: \(\) => this\.toggleDbMenu\(false\)/.test(indexSrc) &&
+    /claimOverlay\(OVERLAY_DB\)/.test(indexSrc) &&
+    /releaseOverlay\(OVERLAY_DB\)/.test(indexSrc));
   ok('集群库选择器只暴露 db0',
     /const maxDb: number = cluster \? 0 : 15/.test(indexSrc) &&
     /buildDbEntries\(aliases, counts, this\.currentDb, maxDb\)/.test(indexSrc) &&
@@ -2195,6 +2283,7 @@ const treeMod = await load('shell/KeyTree.ts');
   const paneSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ValuePane.ets'), 'utf8');
   const registrySrc = await readFile(join(ROOT, 'entry/src/main/ets/data/HandlerRegistry.ets'), 'utf8');
   const actionsSrc = await readFile(join(ROOT, 'entry/src/main/ets/data/ValueActions.ets'), 'utf8');
+  const readerSrc = await readFile(join(ROOT, 'entry/src/main/ets/data/ValueReader.ets'), 'utf8');
 
   ok('RedisJSON 的 TYPE 按小写匹配，不再落进未知类型',
     /const lowered: string = rawType\.toLowerCase\(\)/.test(registrySrc) &&
@@ -2204,18 +2293,400 @@ const treeMod = await load('shell/KeyTree.ts');
     /const viewType: string = this\.viewOverride\(\)\.length > 0 \? this\.viewOverride\(\) : meta\.type/.test(indexSrc) &&
     /if \(viewType === T_STRING \|\| viewType === T_JSON\)/.test(indexSrc) &&
     !indexSrc.includes("if (meta.rawType === 'string') {"));
+  ok('类型切换三层防护：矩阵 / UI 过滤 / 控制器与读取层拦截',
+    /export function allowedViewTypes\(rawType: string\): string\[\]/.test(actionsSrc) &&
+    /export function canSwitchView\(rawType: string, target: string\): boolean/.test(actionsSrc) &&
+    paneSrc.includes('allowedViewTypes(this.meta.rawType)') &&
+    /canSwitchView\(this\.keyMeta\.rawType, id\)/.test(indexSrc) &&
+    /canSwitchView\(meta\.rawType, override\)/.test(readerSrc));
   ok('说明文案只在正文出现一次，不复读到顶部状态栏',
     !indexSrc.includes('this.valueStatus = view.note') &&
     (indexSrc.match(/this\.valueStatus = view\.note/g) || []).length === 0);
   ok('整值操作只在顶栏出现一套矢量图标，正文不再复读文字按钮',
     !paneSrc.includes("'whole-copy-bottom'") &&
-    /\} else if \(canAdd\(this\.valueView\.type\)\) \{/.test(paneSrc) &&
-    (paneSrc.match(/\.onClick\(\(\) => this\.onBeginEdit\('', this\.valueView\.text\)\)/g) || []).length === 1 &&
+    /if \(!this\.readOnly && canAdd\(this\.valueView\.type\)\)/.test(paneSrc) &&
+    (paneSrc.match(/\.onClick\(\(\) => this\.openWholeEdit\(\)\)/g) || []).length === 1 &&
+    /private openWholeEdit\(\): void \{[\s\S]{0,260}let raw: string = this\.valueView\.text;[\s\S]{0,160}raw = this\.shownValueText\(\)/.test(paneSrc) &&
+    /private shownValueText\(\): string \{\s*return this\.formatState\.text;/.test(paneSrc) &&
     (paneSrc.match(/^\s*Text\('编辑值'\)/gm) || []).length === 0);
   ok('bitmap 与 geo 的查看入口按语义列收口',
     /if \(type === T_GEO\) \{\s*return columnIndex === 0;/.test(actionsSrc) &&
     /if \(type === T_BITMAP\) \{\s*return columnIndex === 1;/.test(actionsSrc) &&
     /if \(type === T_HLL\) \{\s*return false;/.test(actionsSrc));
+  done();
+}
+
+// ---------------------------------------------------------------- 表单弹窗
+{
+  const done = group('表单弹窗契约');
+  const connSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ConnPane.ets'), 'utf8');
+  ok('连接与文件夹表单各用一个居中弹窗 controller',
+    (connSrc.match(/new CustomDialogController\(\{/g) || []).length >= 2 &&
+    /builder: this\.connForm/.test(connSrc) &&
+    /builder: this\.folderForm/.test(connSrc) &&
+    /maskColor: GlassTokens\.overlayMask\(\)/.test(connSrc) &&
+    /capOverlayWidth\(W_DIALOG_MEDIUM, viewport\)/.test(connSrc) &&
+    /capOverlayWidth\(W_DIALOG_SMALL, viewport\)/.test(connSrc));
+  ok('新建/编辑连接与新建/重命名文件夹均打开弹窗',
+    /private openCreate\(\)[\s\S]{0,800}this\.connDialog\.open\(\)/.test(connSrc) &&
+    /private openEditor\(entry: ConnEntry\)[\s\S]{0,800}this\.connDialog\.open\(\)/.test(connSrc) &&
+    /private openFolderCreate\(parentId: string\)[\s\S]{0,800}this\.folderDialog\.open\(\)/.test(connSrc) &&
+    /private openFolderRename\(id: string, name: string\)[\s\S]{0,800}this\.folderDialog\.open\(\)/.test(connSrc));
+  ok('取消/保存/遮罩退出都清理弹窗与表单状态',
+    /private closeForms\(\): void \{[\s\S]{0,300}this\.connDialog\.close\(\)/.test(connSrc) &&
+    /private closeFolderForm\(\): void \{[\s\S]{0,300}this\.folderDialog\.close\(\)/.test(connSrc) &&
+    /cancel: \(\) => this\.onFormCancel\(\)/.test(connSrc) &&
+    /cancel: \(\) => this\.onFolderCancel\(\)/.test(connSrc) &&
+    /private onFormCancel\(\): void/.test(connSrc) &&
+    /private onFolderCancel\(\): void/.test(connSrc));
+  ok('表单不再内联挤占列表',
+    !connSrc.includes('if (this.creating || this.editing) {') &&
+    !connSrc.includes('} else if (this.folderOpen) {') &&
+    connSrc.includes('表单已改为 CustomDialogController 弹窗'));
+  done();
+}
+
+// ---------------------------------------------------------------- 编辑值弹窗
+{
+  const done = group('编辑值弹窗与格式化');
+  const paneSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ValuePane.ets'), 'utf8');
+  const indexSrc = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  const overlaySrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ValueOverlay.ets'), 'utf8');
+  const modelSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ValueOverlayModel.ets'), 'utf8');
+  const editorSrc = await readFile(join(ROOT, 'entry/src/main/ets/format/EditorFormat.ets'), 'utf8');
+  ok('编辑与查看浮层提升到根页面全局模型',
+    /@State valueOverlay: ValueOverlayModel = new ValueOverlayModel\(\)/.test(indexSrc) &&
+    /@Builder\s+valueOverlayPane\(\)/.test(indexSrc) &&
+    indexSrc.includes('this.valueOverlayPane()') &&
+    /@ObjectLink model: ValueOverlayModel/.test(overlaySrc) &&
+    overlaySrc.includes('ModalCard({') &&
+    overlaySrc.includes('desiredWidth: W_DIALOG_LARGE') &&
+    overlaySrc.includes('dismissible: false') &&
+    !overlaySrc.includes("'#66000000'") &&
+    !paneSrc.includes('CustomDialogController') &&
+    !paneSrc.includes('editValueDialog') &&
+    !paneSrc.includes('cellInspector') &&
+    // 卡片上 Block 会连子控件一起屏蔽命中，输入框和按钮全变成死的。
+    !/hitTestBehavior\(HitTestMode\.Block\)/.test(overlaySrc));
+  ok('查看浮层关闭按钮必须同时收起全局模型',
+    /private closeInspect\(\): void \{[\s\S]{0,120}this\.model\.close\(\);[\s\S]{0,80}this\.onInspectClose\(\)/.test(overlaySrc) &&
+    /onDismiss: \(\) => this\.closeInspect\(\)/.test(overlaySrc));
+  ok('草稿取 valueView.text 而非滞后的 @Prop，避免弹窗空值',
+    /private openWholeEdit\(\): void \{[\s\S]{0,260}let raw: string = this\.valueView\.text;/.test(paneSrc) &&
+    paneSrc.includes('this.onOpenWholeEdit(raw)') &&
+    indexSrc.includes('this.openWholeEdit(raw)') &&
+    indexSrc.includes('req.value = raw') &&
+    modelSrc.includes('this.editOriginal = req.value') &&
+    modelSrc.includes('this.editDraft = req.value'));
+  ok('弹窗提供原文/JSON/YAML 三档格式化，且只有一个可编辑着色区',
+    overlaySrc.includes("Text('原文')") && overlaySrc.includes("Text('JSON')") &&
+    overlaySrc.includes("Text('YAML')") &&
+    /applyFormat\(EF_RAW\)/.test(overlaySrc) &&
+    /applyFormat\(EF_JSON\)/.test(overlaySrc) &&
+    /applyFormat\(EF_YAML\)/.test(overlaySrc) &&
+    /RichEditor\(\{ controller: this\.editorController \}\)/.test(overlaySrc) &&
+    !/TextArea\(\{ text: \$\$this\.editDraft/.test(overlaySrc));
+  ok('格式化是纯文本变换：严格解析 JSON、YAML 双向、失败保留原文',
+    /import \{ parseJson, JsonParseResult, JsonNode, J_ARRAY, J_OBJECT, J_STRING \} from '\.\/JsonTree'/.test(editorSrc) &&
+    /import \{ yamlTextToJson, jsonNodeToYaml } from '\.\/YamlBridge'/.test(editorSrc) &&
+    /export function formatForEdit\(text: string, target: string\): EditorFormatResult/.test(editorSrc) &&
+    /function fail\(original: string, message: string\)/.test(editorSrc) &&
+    !/reader|executor|session|Command/.test(editorSrc));
+  ok('格式化只改草稿，保存才经外壳写回',
+    indexSrc.includes('this.editValue = text') &&
+    indexSrc.includes('this.commitEdit()') &&
+    /commitText\(\): string/.test(modelSrc) &&
+    /serializeForSave\(this\.editDraft, this\.editBase\)/.test(modelSrc) &&
+    overlaySrc.includes('this.model.commitText()'));
+  ok('打开时记录原文结构基线，保存归一化回原结构',
+    /this\.editBase = detectBaseFormat\(req\.value\)/.test(modelSrc) &&
+    /export function detectBaseFormat\(text: string\): string/.test(editorSrc) &&
+    /BASE_COMPACT_JSON|BASE_PRETTY_JSON|BASE_YAML|BASE_RAW/.test(editorSrc) &&
+    /export function serializeForSave\(draft: string, base: string\): string/.test(editorSrc) &&
+    /function compactJson\(root: JsonNode\): string/.test(editorSrc) &&
+    /if \(base === BASE_RAW\) \{\s*return draft;/.test(editorSrc));
+  ok('编辑区本身可着色：StyledString 覆盖原文并在输入后原地重算',
+    /private editorController: RichEditorStyledStringController = new RichEditorStyledStringController\(\)/.test(overlaySrc) &&
+    /editorController\.onContentChanged\(\{/.test(overlaySrc) &&
+    /private editorText\(\): string/.test(overlaySrc) &&
+    /private applyEditorStyles\(styled: MutableStyledString, text: string\): void/.test(overlaySrc) &&
+    /private resetEditorStyledText\(\): void/.test(overlaySrc) &&
+    /private onEditorContentChanged\(\): void/.test(overlaySrc) &&
+    /setStyledString\(styled\)/.test(overlaySrc) &&
+    /\.onReady\(\(\) => this\.resetEditorStyledText\(\)\)/.test(overlaySrc) &&
+    /export function editorHighlightSegments\(text: string, format: string\): RichSegment\[\]/.test(editorSrc) &&
+    !/editorRichLines/.test(overlaySrc));
+  ok('所有类型的编辑请求都带齐维度字段',
+    /private openRowEdit\(kind: string, field: string, value: string,/.test(indexSrc) &&
+    indexSrc.includes('req.needsField = kind === W_ADD') &&
+    indexSrc.includes('req.needsIndex = type === T_BITMAP') &&
+    indexSrc.includes('req.needsLat = type === T_GEO') &&
+    indexSrc.includes('req.structured = !req.remove') &&
+    overlaySrc.includes("placeholder: '位偏移'") &&
+    overlaySrc.includes("placeholder: '经度'") &&
+    overlaySrc.includes("placeholder: '纬度'") &&
+    indexSrc.includes('op.lat = this.editLat') &&
+    indexSrc.includes('op.score = this.editValue'));
+  done();
+}
+
+// ---------------------------------------------------------------- 界面度量静态契约
+// P0 建立的渐进式基线：view/ 下不该出现旧字面量，但 154/220/radius14/硬编码
+// 遮罩色要到 P1-P3 才清理。每条已知命中带 PENDING_Pn 标注登记在下面，扫描器
+// 只允许这些存量存在；新增一处未登记命中即失败。P1-P3 每清一处删一条标注，
+// P4 时 WHITELIST 清空，契约自动升级为"零命中"硬断言。
+{
+  const done = group('界面度量静态契约');
+  const metricsSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/UiMetrics.ets'), 'utf8');
+
+  // 常量与封顶函数齐全：verify 与组件引用同一组数字，不再各写一套
+  for (const name of [
+    'CONTROL_H', 'ROW_H', 'MENU_ROW_H', 'MODAL_HEAD_H', 'MODAL_FOOT_H',
+    'RADIUS_MICRO', 'RADIUS_CONTROL', 'RADIUS_CARD', 'RADIUS_PANEL',
+    'W_DROPDOWN_SHORT', 'W_DROPDOWN_DB', 'W_FLOATING_CARD',
+    'W_DIALOG_SMALL', 'W_DIALOG_MEDIUM', 'W_DIALOG_LARGE', 'W_DIALOG_XLARGE',
+    'OVERLAY_MAX_RATIO', 'MENU_CAP_H',
+    'capOverlayWidth', 'capOverlayHeight', 'capMenuHeight', 'innerRadius'
+  ]) {
+    ok(`UiMetrics 导出 ${name}`, new RegExp(`export (const|function) ${name}\\b`).test(metricsSrc));
+  }
+  eq('宽度阶：短下拉 160', 160, Number(metricsSrc.match(/W_DROPDOWN_SHORT: number = (\d+)/)?.[1]));
+  eq('宽度阶：库选择器 200', 200, Number(metricsSrc.match(/W_DROPDOWN_DB: number = (\d+)/)?.[1]));
+  eq('宽度阶：结构查看 720', 720, Number(metricsSrc.match(/W_DIALOG_XLARGE: number = (\d+)/)?.[1]));
+  eq('圆角四级 4/8/12/16',
+    '4,8,12,16',
+    ['RADIUS_MICRO', 'RADIUS_CONTROL', 'RADIUS_CARD', 'RADIUS_PANEL']
+      .map((n) => Number(metricsSrc.match(new RegExp(`${n}: number = (\\d+)`))?.[1])).join(','));
+
+  // GlassTokens 只做语义归组：半径委派 UiMetrics，遮罩/阴影走 color.json token
+  const tokens = await readFile(join(ROOT, 'entry/src/main/ets/view/GlassTokens.ets'), 'utf8');
+  ok('GlassTokens 引入 UiMetrics', /import \{[^}]*RADIUS_CARD[^}]*\} from '\.\/UiMetrics'/.test(tokens));
+  ok('GlassTokens 圆角委派而不写死', !/return 11;|return 30;/.test(tokens));
+  ok('GlassTokens 遮罩与阴影走 token',
+    tokens.includes("$r('app.color.overlay_mask')") && tokens.includes("$r('app.color.overlay_shadow')"));
+  ok('GlassTokens 无硬编码 hex', !/#[0-9A-Fa-f]{6}/.test(tokens));
+
+  // 双主题遮罩 token 成对且取值不同（深色底需要更重的遮罩才压得住）
+  const masks = [];
+  for (const theme of ['base', 'dark']) {
+    const palette = await readFile(join(ROOT, `entry/src/main/resources/${theme}/element/color.json`), 'utf8');
+    ok(`${theme} 有 overlay_mask`, palette.includes('"overlay_mask"'));
+    ok(`${theme} 有 overlay_shadow`, palette.includes('"overlay_shadow"'));
+    masks.push(palette.match(/"overlay_mask", "value": "([#0-9A-Fa-f]+)"/)?.[1]);
+  }
+  ok('深浅主题遮罩色不同', masks[0] !== masks[1] && !!masks[0]);
+
+  // P1 下拉统一：一份 DropdownPanel + 一把互斥锁，三入口都引用同一组常量
+  const overlayFrame = await readFile(join(ROOT, 'entry/src/main/ets/view/OverlayFrame.ets'), 'utf8');
+  const vpSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ValuePane.ets'), 'utf8');
+  const kpSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/KeyPane.ets'), 'utf8');
+  const cpSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ConnPane.ets'), 'utf8');
+  const ixSrc = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  ok('DropdownPanel 透明层 + 锚点 + 封顶 + 点外部关闭',
+    /struct MaskLayer/.test(overlayFrame) && /struct DropdownPanel/.test(overlayFrame) &&
+    /@BuilderParam content/.test(overlayFrame) &&
+    /\.position\(\{ x: this\.anchorX, y: this\.anchorY \}\)/.test(overlayFrame) &&
+    /GlassTokens\.overlayShadow\(\)/.test(overlayFrame) &&
+    /\.clip\(true\)/.test(overlayFrame) &&
+    /zIndex\(Z_DROPDOWN\)/.test(overlayFrame));
+  ok('互斥仲裁有抢锁与幂等释放，四个入口都接入',
+    /export function claimOverlay/.test(overlayFrame) &&
+    /export function releaseOverlay/.test(overlayFrame) &&
+    /ACTIVE_OVERLAY_KEY/.test(ixSrc) && /ACTIVE_OVERLAY_KEY/.test(vpSrc) &&
+    /ACTIVE_OVERLAY_KEY/.test(kpSrc) && /ACTIVE_OVERLAY_KEY/.test(cpSrc) &&
+    /OVERLAY_CONTEXT/.test(kpSrc) && /OVERLAY_CONTEXT/.test(cpSrc));
+  ok('刷新菜单用 160vp DropdownPanel，行高与封顶引用常量',
+    /DropdownPanel\(\{/.test(vpSrc) &&
+    /W_DROPDOWN_SHORT/.test(vpSrc) &&
+    /capOverlayWidth\(W_DROPDOWN_SHORT, rootW\)/.test(vpSrc) &&
+    /capMenuHeight\(/.test(vpSrc) &&
+    /\.height\(MENU_ROW_H\)/.test(vpSrc) &&
+    /id\('refresh-menu-trigger'\)/.test(vpSrc) &&
+    !vpSrc.includes('.width(154)'));
+  ok('连接 tooltip 统一 280/72/12 并走主题阴影 token',
+    /\.width\(W_FLOATING_CARD\)/.test(cpSrc) &&
+    /\.width\(LABEL_COL_W\)/.test(cpSrc) &&
+    /\.borderRadius\(RADIUS_CARD\)/.test(cpSrc) &&
+    /GlassTokens\.overlayShadow\(\)/.test(cpSrc) &&
+    !cpSrc.includes('.width(286)') && !cpSrc.includes("'#33000000'"));
+  ok('右键锚点换算与 11fp 字号保留',
+    /event\.windowX - px2vp\(rect\.windowOffset\.x\)/.test(kpSrc) &&
+    /event\.windowX - px2vp\(rect\.windowOffset\.x\)/.test(cpSrc) &&
+    /scaledFont\(11, this\.fontScale\)/.test(kpSrc) &&
+    /scaledFont\(11, this\.fontScale\)/.test(cpSrc));
+
+  // 旧字面量扫描：feature -> PENDING 标注。P1/P2 已清完，P3 若有存量再登记。
+  const PENDING = {};
+  const known = new Set(Object.keys(PENDING));
+  const found = new Set();
+  const viewDir = join(ROOT, 'entry/src/main/ets/view');
+  for (const file of (await readdir(viewDir)).filter((f) => f.endsWith('.ets'))) {
+    const src = await readFile(join(viewDir, file), 'utf8');
+    const hit = (feature, pattern) => {
+      if (pattern.test(src)) found.add(`${file}::${feature}`);
+    };
+    hit('width(190)', /\.width\(190\)/);
+    hit('width(154)', /\.width\(154\)/);
+    hit('cap 226', /226\s*:/);
+    hit('cap 220', /220\s*:/);
+    hit('borderRadius(14)', /\.borderRadius\(14\)/);
+    hit('#33000000', /'#33000000'/);
+    hit('#66000000', /'#66000000'/);
+  }
+  for (const key of found) {
+    ok(`存量 ${key} 已登记（${PENDING[key] ?? '未登记'}）`, known.has(key));
+  }
+  // 白名单清空后升级成硬零断言；白名单非空时保留「确实扫到东西」防空转。
+  ok(known.size > 0 ? '扫描确实命中存量（防契约空转）' : '旧字面量零存量（白名单已清空）',
+    known.size > 0 ? found.size > 0 : found.size === 0);
+  ok('无新增未登记旧字面量', [...found].every((key) => known.has(key)));
+  done();
+}
+
+// ---------------------------------------------------------------- P2 浮层契约
+{
+  const done = group('浮层统一与键盘退出');
+  const frame = await readFile(join(ROOT, 'entry/src/main/ets/view/OverlayFrame.ets'), 'utf8');
+  const overlay = await readFile(join(ROOT, 'entry/src/main/ets/view/ValueOverlay.ets'), 'utf8');
+  const logs = await readFile(join(ROOT, 'entry/src/main/ets/view/LogView.ets'), 'utf8');
+  const conns = await readFile(join(ROOT, 'entry/src/main/ets/view/ConnPane.ets'), 'utf8');
+  const index = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  const shortcuts = await readFile(join(ROOT, 'entry/src/main/ets/shell/Shortcuts.ets'), 'utf8');
+
+  ok('同一外壳提供透明下拉与半透明模态两种遮罩',
+    /export struct MaskLayer/.test(frame) &&
+    /@Prop dim: boolean = false/.test(frame) &&
+    /this\.dim \? GlassTokens\.overlayMask\(\) : Color\.Transparent/.test(frame) &&
+    /export struct ModalCard/.test(frame));
+  ok('模态卡不加命中屏蔽，内部输入与按钮可点',
+    !/hitTestBehavior\(HitTestMode\.Block\)/.test(frame) &&
+    !/hitTestBehavior/.test(frame));
+  ok('模态卡遮罩与阴影只走主题令牌',
+    /MaskLayer\(\{[\s\S]{0,120}dim: true/.test(frame) &&
+    /GlassTokens\.overlayShadow\(\)/.test(frame) &&
+    !/'#33000000'|'#66000000'/.test(frame));
+  ok('模态卡宽度 92% 封顶、高度取共享封顶函数',
+    /maxWidth: '92%'/.test(frame) &&
+    /capOverlayHeight\(this\.viewportH\)/.test(frame) &&
+    /contentMaxH\(\)/.test(frame));
+  ok('模态卡入场取焦点、退出归还根容器',
+    /focusControl\.requestFocus\(this\.closeButtonId\)/.test(frame) &&
+    /const target: string = this\.restoreFocusId\.length > 0 \? this\.restoreFocusId : 'app-root'/.test(frame));
+  ok('模态退出栈按后开先关出栈',
+    /pushModalDismiss\(this\.dismissSelf\)/.test(frame) &&
+    /popModalDismiss\(this\.dismissSelf\)/.test(frame) &&
+    /export function dismissTopModal\(\): boolean/.test(frame));
+  ok('模态打开时抢占并释放轻量浮层锁',
+    /AppStorage\.get<string>\(ACTIVE_OVERLAY_KEY\)/.test(frame) &&
+    /releaseOverlay\(light\)/.test(frame));
+  ok('Esc 逐层仲裁：模态 → 轻量 → 抽屉 → 页面',
+    /export function backTarget\(/.test(shortcuts) &&
+    /LAYER_MODAL/.test(shortcuts) && /LAYER_OVERLAY/.test(shortcuts) &&
+    /LAYER_DRAWER/.test(shortcuts) && /LAYER_PAGE/.test(shortcuts) &&
+    /backTarget\(hasOpenModal\(\), this\.activeOverlay, this\.drawerOpen\)/.test(index) &&
+    /dismissTopModal\(\)/.test(index));
+  ok('浮层打开时屏蔽冲突的全局快捷键',
+    /if \(hasOpenModal\(\) \|\| this\.activeOverlay !== OVERLAY_NONE\)/.test(index) &&
+    /if \(action !== ACT_BACK\)/.test(index));
+  ok('值浮层徽章走主题令牌、编辑区高度改约束',
+    /\$r\('app\.color\.type_json'\)/.test(overlay) &&
+    /\$r\('app\.color\.type_hash'\)/.test(overlay) &&
+    /\$r\('app\.color\.type_bitmap'\)/.test(overlay) &&
+    /constraintSize\(\{ minHeight: CONTENT_MIN_H, maxHeight: CONTENT_MAX_H \}\)/.test(overlay) &&
+    !/'#0284C7'|'#7C3AED'|'#15803D'|'#667085'|\.height\(216\)/.test(overlay));
+  ok('日志详情卡改共享宽度阶且去掉钉死高度与字符关闭',
+    /desiredWidth: W_LOG_DETAIL/.test(logs) &&
+    /ModalCard\(\{/.test(logs) &&
+    !/\.height\(340\)|Text\('×'\)|'#33000000'/.test(logs));
+  // P4：连接信息卡上移根 Stack 以铺满三栏遮罩；行内「信息」文字按钮已去掉，
+  // 触屏走长按菜单、PC 走右键菜单，hover 卡片保留；详情卡挂根级。
+  ok('连接信息走右键/长按菜单入口，hover 卡片保留，详情卡挂根级，无行内信息按钮',
+    /private openConnInfo\(entry: ConnEntry\)/.test(conns) &&
+    !/Text\('信息'\)/.test(conns) &&
+    /MenuItem\(\{ content: '连接信息' \}\)/.test(conns) &&
+    /@Builder\s+connTooltip/.test(conns) &&
+    /onOpenConnInfo:\s*\(entry: ConnEntry,\s*triggerId: string\) => void/.test(conns) &&
+    /@Builder\s+connInfoOverlayPane/.test(index) &&
+    /connInfoEntry/.test(index));
+  // P4 焦点归还：行内按钮已删，归还目标迁到连接卡本身（有稳定可聚焦 id）。
+  ok('连接信息卡关闭后焦点归还连接卡',
+    /private infoTriggerId\(entry: ConnEntry\): string/.test(conns) &&
+    /'conn-info-trigger-' \+ entry\.profile\.id/.test(conns) &&
+    /\.focusable\(true\)[\s\S]{0,40}\.id\(this\.infoTriggerId\(entry\)\)/.test(conns) &&
+    /this\.onOpenConnInfo\(entry, this\.infoTriggerId\(entry\)\)/.test(conns) &&
+    /@State connInfoRestoreId: string = ''/.test(index) &&
+    /onOpenConnInfo:\s*\(entry: ConnEntry,\s*triggerId: string\) => \{[\s\S]{0,120}this\.connInfoRestoreId = triggerId/.test(index) &&
+    /restoreFocusId: this\.connInfoRestoreId/.test(index));
+  done();
+}
+
+// ---------------------------------------------------------------- P3 列表与输入仲裁契约
+{
+  const done = group('列表细节与输入仲裁');
+  const keyPane = await readFile(join(ROOT, 'entry/src/main/ets/view/KeyPane.ets'), 'utf8');
+  const connPane = await readFile(join(ROOT, 'entry/src/main/ets/view/ConnPane.ets'), 'utf8');
+  const shellParts = await readFile(join(ROOT, 'entry/src/main/ets/view/ShellParts.ets'), 'utf8');
+  const settings = await readFile(join(ROOT, 'entry/src/main/ets/view/SettingsPane.ets'), 'utf8');
+  const server = await readFile(join(ROOT, 'entry/src/main/ets/view/ServerPane.ets'), 'utf8');
+  const logs = await readFile(join(ROOT, 'entry/src/main/ets/view/LogView.ets'), 'utf8');
+  const indexSrc = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  const design = await readFile(join(ROOT, 'openspec/changes/ui-overlay-metrics-unification/design.md'), 'utf8');
+  const metrics = await readFile(join(ROOT, 'entry/src/main/ets/view/UiMetrics.ets'), 'utf8');
+
+  eq('行高常量 40vp', 40, Number(metrics.match(/ROW_H: number = (\d+)/)?.[1]));
+  eq('控件高常量 32vp', 32, Number(metrics.match(/CONTROL_H: number = (\d+)/)?.[1]));
+  ok('键行/分组/footer/swipe 引用 ROW_H',
+    (keyPane.match(/\.height\(ROW_H\)/g) || []).length >= 4);
+  ok('连接卡最小行高 40vp、文件夹头 40vp',
+    /\.constraintSize\(\{ minHeight: ROW_H \}\)/.test(connPane) &&
+    /\.height\(ROW_H\)/.test(shellParts));
+  ok('键行 radius 8、连接卡与文件夹头 radius 12',
+    /\.borderRadius\(RADIUS_CONTROL\)/.test(keyPane) &&
+    /\.borderRadius\(RADIUS_CARD\)/.test(connPane) &&
+    /\.borderRadius\(GlassTokens\.radiusCard\(\)\)/.test(shellParts));
+  ok('分组计数槽引用 44vp 常量',
+    /\.width\(COUNT_SLOT_W\)/.test(keyPane) && /\.width\(COUNT_SLOT_W\)/.test(shellParts));
+
+  const legacyRadius = /\.borderRadius\((3|5|6|7|9|10|11|13|14)\)/;
+  const legacyControlH = /\.height\((26|28|30|38)\)/;
+  for (const [name, src] of [
+    ['KeyPane', keyPane], ['ConnPane', connPane], ['ShellParts', shellParts],
+    ['SettingsPane', settings], ['ServerPane', server], ['LogView', logs], ['Index', indexSrc]
+  ]) {
+    ok(`${name} 无旧圆角字面量`, !legacyRadius.test(src));
+    ok(`${name} 无旧控件高字面量`, !legacyControlH.test(src));
+  }
+  ok('Settings/Server/日志过滤片引用控件高与四级圆角',
+    /CONTROL_H/.test(settings) && /RADIUS_CARD/.test(settings) &&
+    /CONTROL_H/.test(server) && /RADIUS_MICRO/.test(server) &&
+    /CONTROL_H/.test(logs) && /RADIUS_PANEL/.test(logs));
+
+  ok('9O.7：树模式摘除 swipe，平铺保留唯一左滑',
+    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 1 &&
+    keyPane.includes('树模式挂 swipeAction 会吞掉单击'));
+  ok('树模式删除有长按与右键两条路径',
+    /this\.keyMenu\(row\.row!\)/.test(keyPane) &&
+    /@Builder\s+topMenu\(\)/.test(keyPane) && /'删除键'/.test(keyPane));
+  ok('连接删除保留左滑 + 长按 + 右键三路',
+    /\.swipeAction\(\{ end: this\.deleteSwipe\(row\) \}\)/.test(connPane) &&
+    /ResponseType\.LongPress/.test(connPane) &&
+    /MenuItem\(\{ content: '删除连接' \}\)/.test(connPane));
+  ok('连接信息不依赖 hover（长按/右键菜单入口）',
+    !/Text\('信息'\)/.test(connPane) && /MenuItem\(\{ content: '连接信息' \}\)/.test(connPane));
+  ok('键鼠标双态：hover + focus + blur',
+    /\.onHover\(\(isHover: boolean\)/.test(keyPane) &&
+    /\.focusable\(true\)/.test(keyPane) && /\.onFocus\(\(\)/.test(keyPane) &&
+    /\.onBlur\(\(\)/.test(keyPane) &&
+    /\.focusable\(true\)/.test(connPane) && /\.onFocus\(\(\)/.test(connPane));
+  ok('关闭控件与危险提示不再用字符字形承担语义',
+    !/Text\('×'\)|Text\('✕'\)/.test(shellParts) &&
+    !/Text\('⚠'\)/.test(connPane) &&
+    /sys\.symbol\.xmark/.test(shellParts));
+  ok('矢量签名字形保留', indexSrc.includes('⇄') || shellParts.includes('›_'));
+  ok('设计文档第 5 节有可执行的优先级表',
+    design.includes('P3 定稿：行内事件优先级表') &&
+    ['快捷键', 'draggable', 'onMouse', 'LongPress', 'swipeAction', 'onClick']
+      .every((event) => design.includes(event)));
   done();
 }
 

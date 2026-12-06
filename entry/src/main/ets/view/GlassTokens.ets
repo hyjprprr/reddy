@@ -1,4 +1,5 @@
 import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
+import { RADIUS_PILL, RADIUS_CARD } from './UiMetrics';
 /**
  * 液态玻璃视觉 token。
  *
@@ -74,14 +75,24 @@ export class GlassTokens {
     return $r('app.color.text_tertiary');
   }
 
-  /** dock 胶囊圆角（60vp 高的半圆）。 */
-  static radiusPill(): number {
-    return 30;
+  /** 浮层遮罩：值与深浅主题定义在 color.json，这里只做语义归组。 */
+  static overlayMask(): Resource {
+    return $r('app.color.overlay_mask');
   }
 
-  /** 文件夹头与键树目录卡的统一圆角。 */
+  /** 浮层投影：不复制 hex，双主题自动生效。 */
+  static overlayShadow(): Resource {
+    return $r('app.color.overlay_shadow');
+  }
+
+  /** dock 胶囊圆角（60vp 高的半圆），度量来自 UiMetrics。 */
+  static radiusPill(): number {
+    return RADIUS_PILL;
+  }
+
+  /** 文件夹头与键树目录卡的统一圆角，度量来自 UiMetrics。 */
   static radiusCard(): number {
-    return 11;
+    return RADIUS_CARD;
   }
 
   /** 统一描边宽度。 */

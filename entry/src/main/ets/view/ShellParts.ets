@@ -11,6 +11,7 @@ import { Logger } from '../common/logger/Logger';
 import { GlassTokens } from './GlassTokens';
 import { DockParticles } from './DockParticles';
 import { DbEntry } from '../service/connection/DbSwitch';
+import { ROW_H, CONTROL_H, COUNT_SLOT_W, RADIUS_CONTROL } from './UiMetrics';
 
 /** dock 内局部坐标点（vp）；ArkTS 禁止对象字面量当类型，必须具名。 */
 interface DockPoint {
@@ -30,7 +31,7 @@ interface DockPoint {
 const TOPBAR_H: number = 48;
 const TOPBAR_PAD_X: number = 12;
 const TOPBAR_PILL_H: number = 24;
-const TOPBAR_PILL_RADIUS: number = 7;
+const TOPBAR_PILL_RADIUS: number = RADIUS_CONTROL;
 const TOPBAR_PILL_GAP: number = 6;
 const TOPBAR_PILL_PAD_X: number = 8;
 const TOPBAR_TEXT_SLOT_H: number = 16;
@@ -85,49 +86,8 @@ export struct TopBar {
   onToggleDbPicker: () => void = () => {
   };
 
-  /** 下拉面板相对顶栏根节点的水平偏移：点开时实测触发胶囊的位置。 */
-  @State private pickerX: number = 0;
-  /** 顶栏实测宽度（vp）：面板宽度和边界都从这里夹，不能写死屏幕宽。 */
-  @State private rootW: number = 0;
-
-  /** 面板宽度最多 190vp，窄栏按顶栏宽度收窄并留 8vp 安全边距。 */
-  private panelWidth(): number {
-    const available: number = Math.max(120, this.rootW - 16);
-    return Math.min(190, available);
-  }
-
-  /** 左对齐触发胶囊，但要夹在顶栏内——否则右侧胶囊展开时会冲出屏幕。 */
-  private panelX(): number {
-    const width: number = this.panelWidth();
-    const maxX: number = Math.max(8, this.rootW - width - 8);
-    return Math.min(Math.max(this.pickerX, 8), maxX);
-  }
-
-  /**
-   * 面板高度随条目数伸缩：只有 1 个库（集群连接）时只占一行，不空出一大片；
-   * 库多到接近整屏时封顶，由内部 Scroll 接管。行高 26 + 行距 2、状态行 20、
-   * 面板 padding 与边框合计 14——这些数必须与下方布局严格一致，否则封顶
-   * 判断会偏，出现最后一行被切或底部空白。
-   */
-  private panelHeight(): number {
-    const n: number = this.dbEntries.length;
-    const listH: number = n <= 0 ? 0 : n * 26 + (n - 1) * 2;
-    const statusH: number = this.dbSwitchStatus.length > 0 ? 20 : 0;
-    const cap: number = statusH > 0 ? 286 : 266;
-    return Math.min(statusH + listH + 14, cap);
-  }
-
-  /** 点开前量一次胶囊相对顶栏的 x；量不到就退回 8vp，至少不会越界。 */
-  private locateDbPicker(): void {
-    try {
-      const root: componentUtils.ComponentInfo = componentUtils.getRectangleById('topbar-root');
-      const trigger: componentUtils.ComponentInfo = componentUtils.getRectangleById('topbar-db-trigger');
-      this.rootW = px2vp(root.size.width as number);
-      this.pickerX = px2vp(trigger.windowOffset.x - root.windowOffset.x);
-    } catch (err) {
-      this.pickerX = 8;
-    }
-  }
+  // 库面板已上移到根页面的 DropdownPanel：这里只保留触发胶囊与 id。
+  // 面板锚点由外壳在 onToggleDbPicker 里量取，顶栏不再自己管几何与关闭。
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -136,8 +96,8 @@ export struct TopBar {
           Text('‹')
             .fontSize(scaledFont(22, this.fontScale))
             .width(28)
-            .height(28)
-            .lineHeight(28)
+            .height(CONTROL_H)
+            .lineHeight(CONTROL_H)
             .textAlign(TextAlign.Center)
             .fontColor($r('app.color.text_secondary'))
             .onClick(() => this.onBack())
@@ -167,7 +127,7 @@ export struct TopBar {
           // 后者随字体基线漂移；展开时整体旋转 180°。
           if (this.connected) {
             Row({ space: 4 }) {
-              Text('▤')
+              Text('库')
                 .fontSize(scaledFont(10, this.fontScale))
                 .width(TOPBAR_ICON_SLOT)
                 .height(TOPBAR_TEXT_SLOT_H)
@@ -195,10 +155,7 @@ export struct TopBar {
             .borderRadius(TOPBAR_PILL_RADIUS)
             .backgroundColor($r('app.color.accent_soft'))
             .alignItems(VerticalAlign.Center)
-            .onClick(() => {
-              this.locateDbPicker();
-              this.onToggleDbPicker();
-            })
+            .onClick(() => this.onToggleDbPicker())
           }
 
           if (this.readOnly) {
@@ -280,73 +237,10 @@ export struct TopBar {
       .backgroundColor($r('app.color.bg_surface'))
       .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
 
-      // 下拉作为顶栏根 Stack 的兄弟浮层：显式高度 + 内部滚动，避免 16 个库
-      // 把面板撑到屏幕外；x 按触发胶囊定位并夹进顶栏，窄屏不再右侧裁切。
-      if (this.connected && this.dbPickerOpen) {
-        Column() {
-          if (this.dbSwitchStatus.length > 0) {
-            Text(this.dbSwitchStatus)
-              .fontSize(scaledFont(9, this.fontScale))
-              .fontColor($r('app.color.danger'))
-              .width('100%')
-              .height(20)
-              .padding({ left: 8, right: 8, top: 4, bottom: 4 })
-          }
-          Scroll() {
-            Column({ space: 2 }) {
-              ForEach(this.dbEntries, (entry: DbEntry) => {
-                Row({ space: 6 }) {
-                  Circle()
-                    .width(5)
-                    .height(5)
-                    .fill(entry.active
-                      ? $r('app.color.accent') : $r('app.color.text_tertiary'))
-                  Text(entry.label())
-                    .fontSize(scaledFont(10, this.fontScale))
-                    .fontColor(entry.active
-                      ? $r('app.color.accent') : $r('app.color.text_primary'))
-                    .layoutWeight(1)
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  if (entry.keys >= 0) {
-                    Text(entry.keys.toString())
-                      .fontSize(scaledFont(9, this.fontScale))
-                      .fontColor($r('app.color.text_tertiary'))
-                  }
-                }
-                .width('100%')
-                .height(26)
-                .padding({ left: 8, right: 8 })
-                .backgroundColor(entry.active
-                  ? $r('app.color.accent_soft') : Color.Transparent)
-                .borderRadius(5)
-                .onClick(() => this.onPickDb(entry.db))
-              }, (entry: DbEntry) => 'dbpick-' + entry.db.toString())
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .scrollBar(BarState.Auto)
-        }
-        .width(this.panelWidth())
-        .height(this.panelHeight())
-        .padding(6)
-        .backgroundColor($r('app.color.bg_surface'))
-        .border({ width: 1, color: $r('app.color.border_default') })
-        .borderRadius(8)
-        .shadow({ radius: 12, color: '#33000000', offsetY: 4 })
-        .clip(true)
-        .position({ x: this.panelX(), y: 42 })
-        .zIndex(40)
-      }
     }
     .width('100%')
     .height(48)
     .id('topbar-root')
-    .onAreaChange((_o: Area, nv: Area) => {
-      this.rootW = nv.width as number;
-    })
   }
 }
 
@@ -1115,8 +1009,8 @@ export struct FolderHeader {
           .fontSize(scaledFont(10, this.fontScale))
           .fontWeight(FontWeight.Medium)
           .fontColor($r('app.color.text_secondary'))
-          .width(18)
-          .textAlign(TextAlign.Center)
+          .width(COUNT_SLOT_W)
+          .textAlign(TextAlign.End)
         Chevron({
           open: this.expanded,
           color: this.expanded || this.dragOver
@@ -1142,7 +1036,7 @@ export struct FolderHeader {
       .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .height(38)
+    .height(ROW_H)
     .alignItems(VerticalAlign.Center)
     .padding({ left: 10 + this.depth * 16, right: 7 })
     .borderRadius(GlassTokens.radiusCard())
@@ -1260,9 +1154,11 @@ export struct ErrorBanner {
           .onClick(() => this.onAction())
       }
       if (this.dismissable) {
-        Text('×')
+        SymbolGlyph($r('sys.symbol.xmark'))
           .fontSize(scaledFont(13, this.fontScale))
-          .fontColor($r('app.color.danger'))
+          .fontColor([$r('app.color.danger')])
+          .width(CONTROL_H)
+          .height(CONTROL_H)
           .onClick(() => this.onDismiss())
       }
     }

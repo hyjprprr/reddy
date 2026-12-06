@@ -98,6 +98,65 @@ export function utf8Decode(bytes: Uint8Array): string {
   return parts.join('');
 }
 
+/**
+ * 字节序列中是否存在明确的非法 UTF-8 序列。
+ *
+ * 用途是给「这串字节能不能当文本看」提供硬证据：控制字节之外的另一类情况是
+ * 高位字节本身不合法，例如 SETBIT 写出的 0xDB 0x6D——0xDB 是双字节起始符，
+ * 但 0x6D 不是续字节。utf8Decode 会把它替换成 U+FFFD，界面因此显示乱码。
+ *
+ * 与 utf8Decode 的 WHATWG 容错不同，这里只回答「是否可能是合法 UTF-8」，
+ * 因此对越界编码（overlong）、代理区、超出 U+10FFFF 一律判非法。
+ * 唯一的例外是**末尾截断**：采样只取前 16 字节，可能恰好切在多字节字符中间，
+ * 这种不算非法证据，否则中文键会被误判成位图。
+ */
+export function hasInvalidUtf8(bytes: Uint8Array): boolean {
+  let i: number = 0;
+  while (i < bytes.length) {
+    const b0: number = bytes[i];
+    if (b0 < 0x80) {
+      i += 1;
+      continue;
+    }
+    let need: number = 0;
+    let lower: number = 0x80;
+    let upper: number = 0xBF;
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+      need = 1;
+    } else if (b0 >= 0xE0 && b0 <= 0xEF) {
+      need = 2;
+      if (b0 === 0xE0) {
+        lower = 0xA0; // 避免 overlong
+      } else if (b0 === 0xED) {
+        upper = 0x9F; // 排除 UTF-16 代理区
+      }
+    } else if (b0 >= 0xF0 && b0 <= 0xF4) {
+      need = 3;
+      if (b0 === 0xF0) {
+        lower = 0x90; // 避免 overlong
+      } else if (b0 === 0xF4) {
+        upper = 0x8F; // 不超过 U+10FFFF
+      }
+    } else {
+      // 0x80-0xC1 是孤立续字节或 overlong 起始；0xF5-0xFF 越界
+      return true;
+    }
+    for (let k: number = 1; k <= need; k++) {
+      if (i + k >= bytes.length) {
+        return false; // 末尾截断，交给采样策略，不算证据
+      }
+      const b: number = bytes[i + k];
+      const min: number = k === 1 ? lower : 0x80;
+      const max: number = k === 1 ? upper : 0xBF;
+      if (b < min || b > max) {
+        return true;
+      }
+    }
+    i += need + 1;
+  }
+  return false;
+}
+
 function pushCodePoint(out: number[], cp: number): void {
   if (cp < 0x80) {
     out.push(cp);

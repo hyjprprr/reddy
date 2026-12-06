@@ -20,10 +20,10 @@ import {
 } from './Magic';
 import { isBase64Text, base64Decode, Base64Result } from './Base64';
 import { parseJson, JsonParseResult, unwrapJsonString } from './JsonTree';
-import { utf8Decode } from '../protocol/resp/Utf8';
+import { utf8Decode, hasInvalidUtf8 } from '../protocol/resp/Utf8';
 import { hexPreview, printableRatio } from './Hex';
 
-/** 控制字符判定：与数据层的 `Detect.looksBinary` 同义，但本层不依赖 data/。 */
+/** 控制字符与非法 UTF-8 判定：与数据层的 `Detect.looksBinary` 同义，但本层不依赖 data/。 */
 export function looksBinary(bytes: Uint8Array): boolean {
   for (let i: number = 0; i < bytes.length; i++) {
     const b: number = bytes[i];
@@ -31,7 +31,7 @@ export function looksBinary(bytes: Uint8Array): boolean {
       return true;
     }
   }
-  return false;
+  return hasInvalidUtf8(bytes);
 }
 
 function rankOf(kind: string): number {

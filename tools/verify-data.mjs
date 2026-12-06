@@ -119,6 +119,11 @@ const joined = (commands) => commands.map((c) => c.join(' '));
     s.headBytes = new TextEncoder().encode(text);
     return s;
   };
+  const headBytes = (bytes) => {
+    const s = new regMod.TypeSample();
+    s.headBytes = new Uint8Array(bytes);
+    return s;
+  };
   eq('string', reg.resolve('string', 'embstr', head('hello'), '').id(), 'string');
   eq('hash', reg.resolve('hash', 'listpack', empty, '').id(), 'hash');
   eq('list', reg.resolve('list', 'quicklist', empty, '').id(), 'list');
@@ -127,14 +132,19 @@ const joined = (commands) => commands.map((c) => c.join(' '));
   eq('stream', reg.resolve('stream', 'stream', empty, '').id(), 'stream');
   eq('hll 认 HYLL 魔数', reg.resolve('string', 'raw', head('HYLLxxxx'), '').id(), 'hll');
   eq('bitmap 认控制字节', reg.resolve('string', 'raw', head('\u0000\u0001'), '').id(), 'bitmap');
-  eq('中文不算二进制', reg.resolve('string', 'raw', head('中文值'), '').id(), 'string');
+  eq('bitmap 认非法 UTF-8 起始续字节不匹配', reg.resolve('string', 'raw', headBytes([0xdb, 0x6d, 0x0d, 0x0a]), '').id(), 'bitmap');
+  eq('bitmap 认孤立续字节', reg.resolve('string', 'raw', headBytes([0x80, 0x41]), '').id(), 'bitmap');
+  eq('bitmap 认 overlong 编码', reg.resolve('string', 'raw', headBytes([0xc0, 0xaf]), '').id(), 'bitmap');
+  eq('合法中文不算二进制', reg.resolve('string', 'raw', head('中文值'), '').id(), 'string');
+  eq('合法 emoji 四字节不算二进制', reg.resolve('string', 'raw', head('🙂ok'), '').id(), 'string');
+  eq('末尾截断的多字节不算二进制', reg.resolve('string', 'raw', headBytes([0xe4, 0xb8]), '').id(), 'string');
   eq('geo 显式入口', reg.byId('geo').id(), 'geo');
   eq('json 模块存在', reg.resolve('ReJSON-RL', 'raw', empty, '').id(), 'json');
   eq('json 模块缺失降级', new regMod.HandlerRegistry(false).resolve('ReJSON-RL', 'raw', empty, '').id(), 'unknown');
   eq('手动覆盖优先于魔数', reg.resolve('string', 'raw', head('HYLLxxxx'), 'string').id(), 'string');
   eq('未知类型兜底', reg.resolve('mymodule-type', '', empty, '').id(), 'unknown');
   ok('空样本不误判为 HLL', reg.resolve('string', 'embstr', empty, '').id() === 'string');
-  g(16, 16);
+  g(22, 22);
 }
 
 // ---- 2. 体积命令 -----------------------------------------------------------
@@ -241,7 +251,13 @@ const joined = (commands) => commands.map((c) => c.join(' '));
   eq('游标归零', view.hasMore, false);
   eq('SADD', joined(h.writePlan(wo({ kind: 'add', key: 's', value: 'm' })))[0], 'SADD s m');
   eq('SREM', joined(h.writePlan(wo({ kind: 'remove', key: 's', value: 'm' })))[0], 'SREM s m');
-  g(6, 6);
+  eq('改成员先删旧再新增', joined(h.writePlan(wo({
+    kind: 'update', key: 's', field: 'old', value: 'new'
+  }))).join(' | '), 'SREM s old | SADD s new');
+  eq('同成员改名被拒', h.writePlan(wo({
+    kind: 'update', key: 's', field: 'm', value: 'm'
+  })).length, 0);
+  g(8, 8);
 }
 
 // ---- 7. zset / geo ---------------------------------------------------------
@@ -336,7 +352,9 @@ const joined = (commands) => commands.map((c) => c.join(' '));
   ok('置位总数来自 BITCOUNT', view.note.includes('置位总数 3'));
   eq('SETBIT 指定位', joined(h.writePlan(wo({ kind: 'update', key: 'b', index: 5, value: '1' })))[0], 'SETBIT b 5 1');
   eq('SETBIT 支持清零', joined(h.writePlan(wo({ kind: 'update', key: 'b', index: 5, value: '0' })))[0], 'SETBIT b 5 0');
-  g(7, 7);
+  eq('删除一位就是清零', joined(h.writePlan(wo({ kind: 'remove', key: 'b', index: 5 })))[0], 'SETBIT b 5 0');
+  eq('无位偏移的清除被拒', h.writePlan(wo({ kind: 'remove', key: 'b' })).length, 0);
+  g(9, 9);
 
   const g2 = group('HLL 只给估算');
   const hll = new bitmapMod.HllHandler();
@@ -464,7 +482,39 @@ const joined = (commands) => commands.map((c) => c.join(' '));
   eq('按 meta 逻辑类型取 handler', sent2[0].join(' | '), 'PFCOUNT h | STRLEN h');
   eq('HLL 视图文本', hv.text, '42');
   eq('HLL 视图类型', hv.type, 'hll');
-  g(8, 8);
+
+  // 回归：TYPE 是强证据，stale 的 override 若与底层冲突必须忽略，不能发 WRONGTYPE 命令。
+  const hashMeta = new types.KeyMeta();
+  hashMeta.key = 'hkey';
+  hashMeta.rawType = 'hash';
+  hashMeta.type = 'hash';
+  hashMeta.encoding = 'hashtable';
+  const sent3 = [];
+  const hashReader = new readerMod.ValueReader({
+    async executeBatch(commands) {
+      sent3.push(joined(commands));
+      return [I(2), B('field'), B('value')];
+    }
+  }, new regMod.HandlerRegistry(true));
+  const badOverride = await hashReader.read(hashMeta, page(10), 'string');
+  ok('hash 键的非法 override 不发 GETRANGE',
+    sent3[0].join(' | ').indexOf('GETRANGE') < 0);
+  ok('hash 键的非法 override 回退到 HSCAN',
+    sent3[0].join(' | ').indexOf('HSCAN') >= 0);
+  eq('hash 键回退后视图类型', badOverride.type, 'hash');
+  // string 底层的合法 override 必须照旧放行（手动纠正误判的安全阀）。
+  const sent4 = [];
+  const stringReader = new readerMod.ValueReader({
+    async executeBatch(commands) {
+      sent4.push(joined(commands));
+      return [I(7), B('abc')];
+    }
+  }, new regMod.HandlerRegistry(true));
+  const okOverride = await stringReader.read(meta, page(10), 'bitmap');
+  eq('string→bitmap 合法 override 仍生效', okOverride.type, 'bitmap');
+  ok('string→bitmap 走 BITCOUNT 而非 GETRANGE',
+    sent4[0].join(' | ').indexOf('BITCOUNT') >= 0);
+  g(14, 14);
 }
 
 // ---- 值视图行编辑：索引同源、排序、就地更新 --------------------------------
@@ -532,16 +582,21 @@ const joined = (commands) => commands.map((c) => c.join(' '));
   eq('hash 新增文案', addLabel('hash'), '字段');
   eq('list 新增文案', addLabel('list'), '元素');
   eq('set 新增文案', addLabel('set'), '成员');
+  eq('set 开放改成员', canEditRow('set', new types.ValueRow('m', ['m'], true)), true);
   eq('stream 新增文案', addLabel('stream'), '消息');
-  eq('zset 不开放一键新增', canAdd('zset'), false);
+  eq('zset 开放一键新增', canAdd('zset'), true);
+  eq('zset 新增文案', addLabel('zset'), '成员');
   eq('zset 行内改分值', canEditRow('zset', new types.ValueRow('m', ['1', 'm', '2.5'], true)), true);
   eq('zset 行内删除', canRemoveRow('zset', new types.ValueRow('m', ['1', 'm', '2.5'], true)), true);
-  eq('geo 不开放行内改坐标', canEditRow('geo', new types.ValueRow('m', ['m', '1', '2'], true)), false);
+  eq('geo 开放行内改坐标', canEditRow('geo', new types.ValueRow('m', ['m', '1', '2'], true)), true);
+  eq('geo 开放新增位置', canAdd('geo'), true);
   eq('geo 开放删除成员', canRemoveRow('geo', new types.ValueRow('m', ['m', '1', '2'], true)), true);
-  ok('bitmap 不能整值复制或行内编辑', !canCopyWhole('bitmap') &&
-    !actionsForType('bitmap').rowEdit && !actionsForType('bitmap').rowRemove);
-  ok('hll 只有基数估算，没有可写行', !canCopyWhole('hll') &&
-    !actionsForType('hll').rowEdit && !actionsForType('hll').rowRemove);
+  ok('bitmap 整值不可复制但位可写', !canCopyWhole('bitmap') &&
+    actionsForType('bitmap').rowEdit && actionsForType('bitmap').rowRemove &&
+    actionsForType('bitmap').add);
+  ok('hll 只能 PFADD，没有可写行', !canCopyWhole('hll') &&
+    !actionsForType('hll').rowEdit && !actionsForType('hll').rowRemove &&
+    actionsForType('hll').add);
   eq('stream 删除用消息 id', rowRemoveValue('stream', new types.ValueRow('id-1', ['id-1', 'f=v'], true)), 'id-1');
   eq('zset 删除用成员', rowRemoveValue('zset', new types.ValueRow('m', ['1', 'm', '2.5'], true)), 'm');
   eq('list 删除用行尾值', rowRemoveValue('list', new types.ValueRow('3', ['3', 'v'], true)), 'v');

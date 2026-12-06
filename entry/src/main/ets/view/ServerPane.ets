@@ -5,6 +5,7 @@ import {
 } from '../data/ServerInfo';
 import { ServerTrend, TrendSample } from '../data/ServerTrend';
 import { formatBytes } from '../format/Limits';
+import { CONTROL_H, RADIUS_MICRO, RADIUS_CONTROL, RADIUS_CARD } from './UiMetrics';
 
 /**
  * 指标卡：标签 / 大数字 / 来源三段式。
@@ -36,7 +37,7 @@ function metricCard(label: string, value: string, hint: string, scale: number) {
   .padding({ left: 12, right: 12, top: 10, bottom: 10 })
   .backgroundColor($r('app.color.bg_code'))
   .border({ width: 1, color: $r('app.color.border_default') })
-  .borderRadius(10)
+  .borderRadius(RADIUS_CARD)
 }
 
 /** 两列等分指标网格：四张卡永远 2×2，不会剩下半张挂单。 */
@@ -117,7 +118,7 @@ export struct ServerPane {
     .width('100%')
     .padding({ top: 5, bottom: 5, left: 4, right: 4 })
     .backgroundColor(dbNumber(stat.db) === this.activeDb ? $r('app.color.accent_soft') : Color.Transparent)
-    .borderRadius(5)
+    .borderRadius(RADIUS_MICRO)
   }
 
   /**
@@ -226,7 +227,7 @@ export struct ServerPane {
         .width('100%')
         .padding(8)
         .backgroundColor($r('app.color.bg_code'))
-        .borderRadius(6)
+        .borderRadius(RADIUS_CONTROL)
       }, (node: ClusterNodeView) => node.id)
     }
     .width('100%')
@@ -256,12 +257,12 @@ export struct ServerPane {
       }
       .width('100%')
       .constraintSize({ maxWidth: 720 })
-      .height(38)
+      .height(CONTROL_H)
       .padding({ left: 12, right: 12 })
 
       if (!this.connected && this.status.length === 0) {
         EmptyState({
-          glyph: '▤',
+          glyph: '库',
           title: '未连接',
           detail: '连接一个 Redis 实例后，这里会显示身份、内存、Keyspace 与复制信息。'
         })
@@ -296,7 +297,7 @@ export struct ServerPane {
               .width('100%')
               .padding({ left: 14, right: 14, top: 10, bottom: 10 })
               .backgroundColor($r('app.color.accent_soft'))
-              .borderRadius(10)
+              .borderRadius(RADIUS_CARD)
             }
             if (this.snapshot.version.length > 0) {
               Column({ space: 12 }) {
