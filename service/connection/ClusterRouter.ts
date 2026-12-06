@@ -1,0 +1,180 @@
+import { TOPO_CLUSTER } from './Router.ts';
+import type { CommandExecutor, CommandRouter } from './Router.ts';
+import { assertWritable } from '../../domain/policy/CommandPolicy.ts';
+import { RespValue } from '../../protocol/resp/RespValue.ts';
+import {
+  ClusterTable, NodeAddress, Redirect, parseClusterSlots, parseRedirect, routeKey, slotOf
+} from './ClusterTopology.ts';
+
+/**
+ * 集群路由。
+ *
+ * 一条命令的旅程：算出槽位 → 查表找到主节点 → 发过去。
+ * 没命中表、或者表过期时，服务端会回 `-MOVED`（槽已迁走）或 `-ASK`（正在迁），
+ * 两者的区别必须严格对待：
+ *
+ * - `MOVED`：这个槽永久改判，更新表后重试——不更新表的话，同一个键会一直多一跳。
+ * - `ASK`：只是一次性改道，**不能**更新表，而且要在这条临时连接上先发 `ASKING`，
+ *   否则目标节点会因为「槽不归我」而拒绝。
+ *
+ * 连接按需建立并缓存：集群里真正被访问到的主节点通常只有几个，
+ * 连接时就把 3 主 3 从全部连上是纯粹的启动延迟。
+ */
+
+export interface ClusterNodeConnector {
+  connect(host: string, port: number): Promise<CommandExecutor>;
+}
+
+export class ClusterRouter implements CommandRouter {
+  private readonly seed: CommandExecutor;
+  private readonly connector: ClusterNodeConnector;
+  private readonly table: ClusterTable = new ClusterTable();
+  private readonly nodes: Map<string, CommandExecutor> = new Map();
+  private loaded: boolean = false;
+  /** 入口地址：`CLUSTER SLOTS` 里 host 为空串时用它兜底（NAT 场景常见）。 */
+  private readonly seedHost: string;
+
+  constructor(seed: CommandExecutor, connector: ClusterNodeConnector, seedHost: string) {
+    this.seed = seed;
+    this.connector = connector;
+    this.seedHost = seedHost;
+  }
+
+  topology(): string {
+    return TOPO_CLUSTER;
+  }
+
+  /** 集群只支持 db0；界面上显示其它库号只会误导。 */
+  currentDb(): number {
+    return 0;
+  }
+
+  /** 连接重建后清缓存：旧节点可能已经不再是主节点。 */
+  reset(): void {
+    this.loaded = false;
+    this.table.clear();
+  }
+
+  /** 拉一次槽位表。连上之后必须先成功调用一次，否则所有带键命令都要多一跳 MOVED。 */
+  async open(): Promise<void> {
+    await this.refresh();
+    if (this.table.size() === 0) {
+      throw new Error('CLUSTER SLOTS 没有返回槽位：目标可能不是集群模式，或当前用户无权读取集群信息');
+    }
+  }
+
+  async refresh(): Promise<void> {
+    const reply: RespValue = await this.seed.execute(['CLUSTER', 'SLOTS'], 5000);
+    const ranges = parseClusterSlots(reply);
+    for (let i: number = 0; i < ranges.length; i++) {
+      if (ranges[i].host.length === 0) {
+        ranges[i].host = this.seedHost;
+      }
+    }
+    if (ranges.length > 0) {
+      this.table.replace(ranges);
+      this.loaded = true;
+    }
+  }
+
+  /** 已加载的槽位区间数；0 表示还没拿到表。 */
+  slotRangeCount(): number {
+    return this.table.size();
+  }
+
+  /** 已建立的节点连接数（含入口节点之外的所有按需连接）。 */
+  nodeCount(): number {
+    return this.nodes.size;
+  }
+
+  async execute(args: string[], timeoutMs: number): Promise<RespValue> {
+    assertWritable(args);
+    if (!this.loaded) {
+      await this.refresh();
+    }
+    const key: string | null = routeKey(args);
+    const slot: number = key === null ? -1 : slotOf(key);
+    const target: CommandExecutor = slot < 0 ? this.seed : await this.nodeForSlot(slot);
+
+    let reply: RespValue = await target.execute(args, timeoutMs);
+    // 最多两次改道：MOVED 之后又 ASK（迁移动态中）是合法序列，
+    // 但无限跟随意味着拓扑在两个节点之间来回抖，得让调用方看到错误。
+    for (let hop: number = 0; hop < 2; hop++) {
+      const redirect: Redirect | null = parseRedirect(reply);
+      if (redirect === null) {
+        return reply;
+      }
+      if (redirect.kind === 'MOVED') {
+        this.table.applyMoved(redirect.slot, redirect.host, redirect.port);
+        reply = await (await this.nodeFor(redirect.host, redirect.port)).execute(args, timeoutMs);
+      } else {
+        const askNode: CommandExecutor = await this.nodeFor(redirect.host, redirect.port);
+        // ASKING 只对紧随其后的一条命令生效，且不改表
+        await askNode.execute(['ASKING'], timeoutMs);
+        reply = await askNode.execute(args, timeoutMs);
+      }
+    }
+    return reply;
+  }
+
+  /** 关闭所有按需建立的节点连接；入口连接由会话负责。 */
+  async shutdown(): Promise<void> {
+    const keys: string[] = [];
+    this.nodes.forEach((_exec: CommandExecutor, key: string) => {
+      keys.push(key);
+    });
+    for (let i: number = 0; i < keys.length; i++) {
+      const exec: CommandExecutor | undefined = this.nodes.get(keys[i]);
+      if (exec !== undefined && exec instanceof CloseableExecutor) {
+        await (exec as CloseableExecutor).close();
+      }
+    }
+    this.nodes.clear();
+    this.loaded = false;
+    this.table.clear();
+  }
+
+  private async nodeForSlot(slot: number): Promise<CommandExecutor> {
+    const node: NodeAddress | null = this.table.masterFor(slot);
+    if (node === null) {
+      return this.seed;
+    }
+    return await this.nodeFor(node.host, node.port);
+  }
+
+  private async nodeFor(host: string, port: number): Promise<CommandExecutor> {
+    const key: string = host + ':' + port.toString();
+    const cached: CommandExecutor | undefined = this.nodes.get(key);
+    if (cached !== undefined) {
+      // 节点连接不开自动重连（主从切换后可能已经变成从节点），断了就是断了。
+      // 但缓存不能跟着烂：不在这里丢掉它，这个槽位上的每条命令都会一直失败，
+      // 而入口连接明明是好的——用户只会看到「键列表加载失败」。
+      if (cached instanceof CloseableExecutor && !(cached as CloseableExecutor).isAlive()) {
+        this.nodes.delete(key);
+        (cached as CloseableExecutor).close().catch(() => {
+          // 已经断了的连接关不关都无所谓
+        });
+      } else {
+        return cached;
+      }
+    }
+    const exec: CommandExecutor = await this.connector.connect(host, port);
+    this.nodes.set(key, exec);
+    return exec;
+  }
+}
+
+/**
+ * 可关闭的执行器。
+ *
+ * 路由只依赖 `CommandExecutor`（发命令），但关闭节点连接需要 `close()`。
+ * 用这个窄接口而不是直接依赖 `RedisConnection`，路由层仍然能在 Node 里用假对象测。
+ */
+export abstract class CloseableExecutor implements CommandExecutor {
+  abstract execute(args: string[], timeoutMs: number): Promise<RespValue>;
+
+  abstract close(): Promise<void>;
+
+  /** 底层连接是否还能用；路由据此决定是复用缓存还是重建。 */
+  abstract isAlive(): boolean;
+}

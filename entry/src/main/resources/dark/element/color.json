@@ -1,0 +1,64 @@
+{
+  "color": [
+    { "name": "start_window_background", "value": "#0E1014" },
+
+    { "name": "bg_page", "value": "#0E1014" },
+    { "name": "bg_surface", "value": "#171A20" },
+    { "name": "bg_surface_secondary", "value": "#13161B" },
+    { "name": "bg_surface_tertiary", "value": "#1E222A" },
+    { "name": "bg_code", "value": "#12151A" },
+
+    { "name": "border_default", "value": "#282D36" },
+    { "name": "border_strong", "value": "#373E4A" },
+
+    { "name": "text_primary", "value": "#E7EAEE" },
+    { "name": "text_secondary", "value": "#8D97A5" },
+    { "name": "text_tertiary", "value": "#68717E" },
+
+    { "name": "accent", "value": "#6B9BFF" },
+    { "name": "accent_soft", "value": "#1A2333" },
+    { "name": "accent_border", "value": "#2C3D5C" },
+    { "name": "accent_wash", "value": "#2E6B9BFF" },
+
+    { "name": "danger", "value": "#F07470" },
+    { "name": "text_on_danger", "value": "#3A0A0A" },
+    { "name": "warn", "value": "#F5A623" },
+    { "name": "success", "value": "#4ADE80" },
+    { "name": "warning", "value": "#F5B445" },
+    { "name": "warning_soft", "value": "#241D10" },
+    { "name": "warning_border", "value": "#4A3A1C" },
+
+    { "name": "type_string", "value": "#7AA2FF" },
+    { "name": "type_hash", "value": "#B18AFF" },
+    { "name": "type_list", "value": "#3DDAD0" },
+    { "name": "type_set", "value": "#F472B6" },
+    { "name": "type_zset", "value": "#E0A33E" },
+    { "name": "type_stream", "value": "#FB8B4D" },
+    { "name": "type_bitmap", "value": "#5CD37A" },
+    { "name": "type_hll", "value": "#9AA3AF" },
+    { "name": "type_geo", "value": "#34D399" },
+    { "name": "type_json", "value": "#4CC2EB" },
+
+    { "name": "code_key", "value": "#C792EA" },
+    { "name": "code_string", "value": "#F78C6C" },
+    { "name": "code_number", "value": "#C3E88D" },
+    { "name": "code_bool", "value": "#FFCB6B" },
+    { "name": "code_null", "value": "#FF5370" },
+    { "name": "code_index", "value": "#82AAFF" },
+    { "name": "code_brace", "value": "#89DDFF" },
+    { "name": "code_comment", "value": "#8D97A5" },
+    { "name": "code_punct", "value": "#A6ACCD" },
+    { "name": "code_text", "value": "#E7EAEE" },
+
+    { "name": "glass_bg", "value": "#4813171F" },
+    { "name": "glass_border", "value": "#7AFFFFFF" },
+    { "name": "glass_shadow", "value": "#99000000" },
+    { "name": "glass_glow", "value": "#6B6B9BFF" },
+    { "name": "glass_lume", "value": "#3DFFFFFF" },
+    { "name": "glass_shade", "value": "#2E000000" },
+
+    { "name": "folder_body", "value": "#6F9AF2" },
+    { "name": "folder_deep", "value": "#3E62B8" },
+    { "name": "rail_line", "value": "#31405F" }
+  ]
+}
