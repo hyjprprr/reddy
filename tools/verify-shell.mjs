@@ -2772,6 +2772,24 @@ const treeMod = await load('shell/KeyTree.ts');
     design.includes('P3 定稿：行内事件优先级表') &&
     ['快捷键', 'draggable', 'onMouse', 'LongPress', 'swipeAction', 'onClick']
       .every((event) => design.includes(event)));
+
+  // 签名材料不入库：build-profile.json5 保持空 signingConfigs，
+  // 由 hvigorfile.ts 从本机 local.properties 注入（local.properties 已被 .gitignore 排除）
+  const rootBuildProfile = await readFile(join(ROOT, 'build-profile.json5'), 'utf8');
+  const rootHvigor = await readFile(join(ROOT, 'hvigorfile.ts'), 'utf8');
+  const rootGitignore = await readFile(join(ROOT, '.gitignore'), 'utf8');
+  ok('签名配置不硬编码在 build-profile.json5',
+    /"signingConfigs": \[\]/.test(rootBuildProfile) &&
+    !/keyPassword|storePassword|certpath|storeFile/.test(rootBuildProfile));
+  ok('签名由 hvigorfile.ts 从 local.properties 读取并注入',
+    rootHvigor.includes("'local.properties'") &&
+    rootHvigor.includes('signingConfigs') &&
+    rootHvigor.includes('OHOS_APP_PLUGIN') &&
+    rootHvigor.includes('setBuildProfileOpt') &&
+    ['certpath', 'keyAlias', 'keyPassword', 'profile', 'signAlg', 'storeFile', 'storePassword']
+      .every((key) => rootHvigor.includes("'" + key + "'")));
+  ok('local.properties 被 gitignore 排除（签名材料不入库）',
+    rootGitignore.includes('/local.properties'));
   done();
 }
 
