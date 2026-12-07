@@ -76,6 +76,7 @@ const listMod = await load('shell/KeyListModel.ts');
 const themeMod = await load('theme/ThemeMode.ts');
 const scMod = await load('shell/Shortcuts.ts');
 const cmdMod = await load('shell/ConsoleCommand.ts');
+const shortcutMod = await load('shell/ConsoleShortcuts.ts');
 const groupMod = await load('shell/ConnGroup.ts');
 const entryMod = await load('shell/ConnEntry.ts');
 const profileMod = await load('storage/ConnectionProfile.ts');
@@ -907,6 +908,37 @@ const treeMod = await load('shell/KeyTree.ts');
   done();
 }
 
+// ---------------------------------------------------------------- 快捷指令统计
+{
+  const done = group('快捷指令频次统计');
+  const S = shortcutMod;
+  eq('指令名大写归一', S.normalizeCommandName('get user:1'), 'GET');
+  eq('多余空白不产生空 token', S.normalizeCommandName('  GET   user:2  '), 'GET');
+  eq('空输入归一为空串', S.normalizeCommandName('   '), '');
+
+  const stats = new S.ConsoleShortcuts();
+  stats.record('get user:1', 100);
+  stats.record('GET user:2', 200);
+  stats.record('get foo', 300);
+  eq('相同指令不同参数合并计数', stats.top(5)[0], 'GET');
+  const round = stats.toJson();
+  const restored = S.ConsoleShortcuts.fromJson(round);
+  eq('序列化往返后计数仍在', restored.top(5)[0], 'GET');
+
+  const tie = new S.ConsoleShortcuts();
+  tie.record('PING', 100);
+  tie.record('DBSIZE', 200);
+  tie.record('PING', 300);
+  tie.record('DBSIZE', 400);
+  eq('次数相同按最近使用排序', tie.top(5)[0], 'DBSIZE');
+  eq('top 上限生效', tie.top(1).length, 1);
+
+  const empty = new S.ConsoleShortcuts();
+  eq('冷启动无历史时 top 为空', empty.top(5).length, 0);
+  eq('损坏数据回退为空', S.ConsoleShortcuts.fromJson('garbage').top(5).length, 0);
+  done();
+}
+
 // ---------------------------------------------------------------- 文件夹标题栏视觉约定
 {
   const done = group('文件夹标题栏视觉约定');
@@ -918,8 +950,8 @@ const treeMod = await load('shell/KeyTree.ts');
     parts.indexOf('export struct FolderHeader'));
   ok('文件夹图标不再有辉光开关', !folderIconSeg.includes('@Prop glow'));
   ok('文件夹图标不再用径向渐变', !folderIconSeg.includes('radialGradient'));
-  ok('展开态纸片用主题色实心而非浅色高光',
-    /if \(this\.expanded\)[\s\S]{0,260}\.backgroundColor\(GlassTokens\.accent\(\)\)/.test(folderIconSeg));
+  ok('展开态露出浅蓝内页而非浅色高光',
+    /if \(this\.expanded\)[\s\S]{0,260}\.fill\(GlassTokens\.iconInner\(\)\)/.test(folderIconSeg));
   const folderSeg = parts.slice(parts.indexOf('export struct FolderHeader'), parts.indexOf('export struct EmptyState'));
   ok('文件夹头展开用扁平实底，不是渐变',
     /\.backgroundColor\(this\.expanded \|\| this\.dragOver[\s\S]{0,80}GlassTokens\.washSoft\(\)/.test(folderSeg) &&
@@ -946,8 +978,10 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('dock 底色走 token', /\[GlassTokens\.lume\(\), 0\],[\s\S]{0,120}GlassTokens\.body\(\)/.test(parts));
   ok('dock 圆角走 token', /\.borderRadius\(GlassTokens\.radiusPill\(\)\)/.test(parts));
   ok('文件夹头圆角与 dock 同组', /\.borderRadius\(GlassTokens\.radiusCard\(\)\)/.test(parts));
-  ok('文件夹图标纸片与整行底色都走 token',
-    /GlassTokens\.accent\(\)/.test(folderIconSeg) && /GlassTokens\.washSoft\(\)/.test(folderSeg));
+  ok('文件夹图标三层都用 Shape 绘制且走 token',
+    (folderIconSeg.match(/\.fill\(GlassTokens\./g) || []).length >= 3 &&
+    !folderIconSeg.includes('.backgroundColor(') &&
+    /GlassTokens\.washSoft\(\)/.test(folderSeg));
   ok('文件夹头描边走 token', /GlassTokens\.washRim\(\)/.test(parts));
   const tokens = await readFile(join(ROOT, 'entry/src/main/ets/view/GlassTokens.ets'), 'utf8');
   ok('token 只做语义归组不复制色值', !/#[0-9A-Fa-f]{6}/.test(tokens));
@@ -1161,9 +1195,11 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('设置栏目高亮滑块滑动+放大', settings.includes('syncIndicator(true)') &&
     settings.includes('indScale = 1.22') &&
     settings.includes('.position({ x: this.indX, y: this.indY })'));
-  ok('键|服务器高亮滑块滑动+放大', index.includes('syncSubIndicator(true)') &&
-    index.includes('subIndScale = 1.22') &&
-    index.includes('.position({ x: this.subIndX, y: 2 })'));
+  ok('键|服务器高亮滑块等高滑动+1px描边（无放大/单侧阴影）',
+    index.includes('syncSubIndicator(true)') &&
+    !index.includes('subIndScale') &&
+    !index.includes('subIndTimer') &&
+    /\.height\(CONTROL_H\)[\s\S]{0,220}\.border\(\{ width: 1, color: \$r\('app\.color\.border_default'\) \}\)[\s\S]{0,120}\.position\(\{ x: this\.subIndX, y: 0 \}\)/.test(index));
   ok('日志过滤档高亮滑块滑动+放大', logView.includes('syncFilterIndicator(true)') &&
     logView.includes('fIndScale = 1.22') &&
     logView.includes('chipW.set(f.key'));
@@ -1383,8 +1419,8 @@ const treeMod = await load('shell/KeyTree.ts');
     /onDeleteFolder\(row\.id, true\)/.test(connPaneSrc));
   ok('空文件夹删除不弹窗', /hasEntriesIn\(folderId: string\): boolean/.test(connPaneSrc) &&
     /if \(!this\.hasEntriesIn\(row\.id\)\) \{\s*this\.onDeleteFolder\(row\.id, false\);/.test(connPaneSrc));
-  ok('键列表仅平铺行保留左滑删除（树模式已摘除，修 9O.7）',
-    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 1 &&
+  ok('键列表平铺与树模式都能左滑删除',
+    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 2 &&
     /onDeleteKey: \(key: string\) => void/.test(keyPane));
   ok('键页默认树模式', index.includes('@State treeMode: boolean = true'));
   ok('删除键失败时行保留', /删除键失败/.test(index) && /removeKey\(key\)/.test(index));
@@ -1394,9 +1430,9 @@ const treeMod = await load('shell/KeyTree.ts');
     /subTabsWidth\(\): Length \{\s*return 200;/.test(index) &&
     /\.width\(this\.subTabsWidth\(\)\)/.test(index) &&
     /\.height\(40\)\s*\.justifyContent\(FlexAlign\.Center\)/.test(index) &&
-    // 连续轨道底色 + 白色滑块，不再是两枚游离胶囊
+    // 连续轨道底色 + 等高实色滑块/1px 描边，不再是两枚游离胶囊或带阴影的高光块
     /borderRadius\(RADIUS_CONTROL\)\s*\.backgroundColor\(\$r\('app\.color\.bg_surface_tertiary'\)\)/.test(index) &&
-    /backgroundColor\(\$r\('app\.color\.bg_surface'\)\)\s*\.shadow/.test(index) &&
+    /backgroundColor\(\$r\('app\.color\.bg_surface'\)\)\s*\.border\(\{ width: 1/.test(index) &&
     // 指示器按新内边距推算
     /const itemW: number = \(this\.subRowW - 8 - 6\) \/ 2/.test(index));
   done();
@@ -1461,13 +1497,32 @@ const treeMod = await load('shell/KeyTree.ts');
     model.includes('filteredBy(needle: string): KeyListModel'));
   ok('值页刷新保留旧正文直到新数据就绪',
     /private async openValue\(key: string, preserve: boolean = false\)/.test(index) &&
-    /if \(!preserve\) \{[\s\S]{0,320}this\.valueView = ValueView\.empty\(''\)/.test(index) &&
+    /if \(!preserve\) \{[\s\S]{0,320}this\.assignValueView\(ValueView\.empty\(''\)\)/.test(index) &&
     /return this\.openValue\(this\.selectedKey, true\)/.test(index) &&
     /this\.commitValue\(meta, ttl, stamp\)/.test(index) &&
     /private commitValue\(meta: KeyMeta, ttl: string, stamp: number\): void/.test(index));
   ok('刷新不清空也不误复位读取态',
-    /if \(seq === this\.valueSeq && !preserve\) \{\s*this\.valueLoading = false/.test(index) &&
-    !/if \(preserve\) \{[\s\S]{0,120}this\.valueView = ValueView\.empty/.test(index));
+    /if \(seq === this\.valueSeq\) \{\s*this\.valueLoading = false/.test(index) &&
+    /序号最新的那次加载才有权复位/.test(index) &&
+    !/if \(preserve\) \{[\s\S]{0,120}this\.assignValueView\(ValueView\.empty/.test(index));
+  ok('保存刷新后双层 ForEach 随 epoch 重建节点（行 key + cell key 都带版本戳）',
+    valuePane.includes('@Prop valueEpoch: number = 0') &&
+    valuePane.includes("this.valueEpoch.toString() + '-' + row.id)") &&
+    /this\.valueEpoch\.toString\(\) \+ '-' \+\s+row\.id \+ '-' \+ index\.toString\(\) \+ '-' \+/.test(valuePane) &&
+    valuePane.includes('(cellHasStructure(cell) ? cellSummary(cell) : cell))') &&
+    !valuePane.includes("row.id + '-' + index.toString())") &&
+    index.includes('valueEpoch: this.valueEpoch') &&
+    /private assignValueView\(view: ValueView\): void \{\s*this\.valueView = view;\s*this\.valueEpoch\+\+;\s*\}/.test(index));
+  ok('所有类型的值视图赋值都走统一入口递增 epoch（覆盖分页/搜索/演示/清空）',
+    /private assignValueView\(view: ValueView\): void \{\s*this\.valueView = view;\s*this\.valueEpoch\+\+;\s*\}/.test(index) &&
+    (index.match(/this\.assignValueView\(/g) || []).length >= 8 &&
+    (index.match(/this\.valueView = /g) || []).length === 1);
+  ok('单列类型（set）首列撑满把操作列顶到右边界，多列类型布局不变',
+    /private stretchFirstColumn\(\): boolean \{\s*return this\.valueView\.columns\.length <= 1;\s*\}/.test(valuePane) &&
+    (valuePane.match(/\.width\(index === 0 && !this\.stretchFirstColumn\(\) \? this\.firstColumnWidth\(\) : 0\)/g) || []).length === 2 &&
+    (valuePane.match(/\.layoutWeight\(index === 0 && !this\.stretchFirstColumn\(\) \? 0 : 1\)/g) || []).length === 2);
+  ok('写入后状态栏不残留 DBG 诊断文案',
+    !index.includes('DBG kind=') && !index.includes('dbgRows'));
   ok('值详情不再留占位文案',
     !valuePane.includes('值详情将在键浏览与值视图接入后显示') &&
     valuePane.includes('this.viewSwitcher()') &&
@@ -1948,7 +2003,9 @@ const treeMod = await load('shell/KeyTree.ts');
     consoleLine.includes("'(nil)'") && consoleLine.includes("'空列表'") &&
     consolePane.includes("Text('复制全部')") &&
     consolePane.includes('this.lineColor(line)') &&
-    /this\.pushConsole\(\[textLine\('› ' \+ text, 'cmd'\)\]\.concat\(replyLines\(reply\)\)\)/.test(index));
+    /this\.pushConsole\(\[textLine\(this\.consoleDbTag\(\) \+ text, 'cmd'\)\]\.concat\(replyLines\(reply\)\)\)/.test(index) &&
+    index.includes('consoleDbTag() + text, \'cmd\'') &&
+    index.includes('this.recordShortcut(text)'));
   ok('历史翻页与命令/键名补全',
     consolePane.includes('private handleHistory(up: boolean)') &&
     consolePane.includes('event.keyCode === KEY_UP') &&
@@ -1985,12 +2042,12 @@ const treeMod = await load('shell/KeyTree.ts');
     /if \(this\.kbPad > 0\) \{\s*return 0;/.test(index) &&
     /return this\.dockHidden \? this\.avoidBottom : DOCK_INSET \+ this\.avoidBottom/.test(index) &&
     /bottomInset: this\.consoleInset\(\)/.test(index) &&
-    /bottom: 6 \+ this\.bottomInset/.test(consolePane));
+    /bottom: 8 \+ this\.bottomInset/.test(consolePane));
   ok('进终端不抢焦点（否则键盘一进来就吃掉半屏）',
     !/aboutToAppear\(\): void \{\s*this\.requestFocus\(\)/.test(consolePane) &&
     !/\.onAppear\(\(\) => this\.requestFocus\(\)\)/.test(consolePane) &&
     !/consoleToken/.test(index) &&
-    /this\.applySuggestion\(candidate\)/.test(consolePane));
+    /this\.applySuggestion\(item\)/.test(consolePane));
 
   const diag = await readFile(join(ROOT, 'entry/src/main/ets/format/Diagnostics.ets'), 'utf8');
   const transfer = await readFile(join(ROOT, 'entry/src/main/ets/storage/ProfileTransfer.ets'), 'utf8');
@@ -2192,7 +2249,7 @@ const treeMod = await load('shell/KeyTree.ts');
     /this\.scanKeys\(true\)/.test(indexSrc) &&
     /this\.loadServerInfo\(false\)/.test(indexSrc));
   ok('普通命令执行后也同步库号（SELECT 命令走同一路径）',
-    /await session\.getRouter\(\)\.execute\(args, 8000\)[\s\S]{0,200}this\.syncCurrentDb\(\)/.test(indexSrc));
+    /await session\.getRouter\(\)\.execute\(args, 8000\)[\s\S]{0,400}this\.syncCurrentDb\(\)/.test(indexSrc));
   ok('切库失败保持原状并提示',
     /private async switchDatabase\(db: number\)/.test(indexSrc) &&
     /if \(!selectSucceeded\(textOf\(reply\), reply instanceof RespErrorReply\)\)/.test(indexSrc) &&
@@ -2206,8 +2263,10 @@ const treeMod = await load('shell/KeyTree.ts');
     /dbPickerOpen: this\.dbPickerOpen/.test(indexSrc) &&
     /dbPickerOpen: this\.consoleDbPickerOpen/.test(indexSrc) &&
     /onPickDb: \(db: number\) => this\.switchDatabase\(db\)/.test(indexSrc));
-  ok('终端提示符做成可点胶囊',
-    /Text\(this\.prompt \+ ' ›'\)[\s\S]{0,400}onClick\(\(\) => this\.onToggleDbPicker\(\)\)/.test(consoleSrc));
+  ok('终端提示符做成可点胶囊（dbN> 写法）',
+    /Text\(this\.prompt\)[\s\S]{0,400}onClick\(\(\) => this\.onToggleDbPicker\(\)\)/.test(consoleSrc) &&
+    /consoleDbTag\(\): string/.test(indexSrc) &&
+    /prompt: this\.consoleDbTag\(\)/.test(indexSrc));
   ok('库选择器展示别名与键数（面板上移到根页面共用）',
     /Text\(entry\.label\(\)\)/.test(indexSrc) &&
     /Text\(entry\.keys\.toString\(\)\)/.test(indexSrc) &&
@@ -2313,6 +2372,10 @@ const treeMod = await load('shell/KeyTree.ts');
     /if \(type === T_GEO\) \{\s*return columnIndex === 0;/.test(actionsSrc) &&
     /if \(type === T_BITMAP\) \{\s*return columnIndex === 1;/.test(actionsSrc) &&
     /if \(type === T_HLL\) \{\s*return false;/.test(actionsSrc));
+  ok('set 成员列（唯一首列）给查看入口，由浮层预判值类型',
+    /if \(type === T_SET\) \{\s*return columnIndex === 0;/.test(actionsSrc) &&
+    actionsSrc.includes('成员本身就是值且类型不固定'));
+
   done();
 }
 
@@ -2392,6 +2455,16 @@ const treeMod = await load('shell/KeyTree.ts');
     /export function formatForEdit\(text: string, target: string\): EditorFormatResult/.test(editorSrc) &&
     /function fail\(original: string, message: string\)/.test(editorSrc) &&
     !/reader|executor|session|Command/.test(editorSrc));
+  ok('格式化视图保存必须转回原格式，失败拒绝落库（防格式漂移）',
+    /export function serializeForSaveStrict\(\s*draft: string, base: string, format: string\): EditorFormatResult/.test(editorSrc) &&
+    /function prettyJson\(root: JsonNode, indent: number\): string/.test(editorSrc) &&
+    editorSrc.includes('return done(compactJson(parsed.node), \'\')') &&
+    editorSrc.includes('return done(prettyJson(parsed.node, 0), \'\')') &&
+    editorSrc.includes("return fail(draft, 'YAML 格式有误，无法还原为原格式保存')") &&
+    /canCommit\(\): boolean/.test(modelSrc) &&
+    /serializeForSaveStrict\(this\.editDraft, this\.editBase, this\.editFormat\)/.test(modelSrc) &&
+    /if \(!this\.model\.canCommit\(\)\) \{\s*return;\s*\}/.test(overlaySrc) &&
+    !/DBG base=/.test(overlaySrc));
   ok('格式化只改草稿，保存才经外壳写回',
     indexSrc.includes('this.editValue = text') &&
     indexSrc.includes('this.commitEdit()') &&
@@ -2413,9 +2486,20 @@ const treeMod = await load('shell/KeyTree.ts');
     /private resetEditorStyledText\(\): void/.test(overlaySrc) &&
     /private onEditorContentChanged\(\): void/.test(overlaySrc) &&
     /setStyledString\(styled\)/.test(overlaySrc) &&
-    /\.onReady\(\(\) => this\.resetEditorStyledText\(\)\)/.test(overlaySrc) &&
+    /\.onReady\(\(\) => \{[\s\S]{0,120}this\.registerEditorListener\(\);[\s\S]{0,80}this\.resetEditorStyledText\(\);/.test(overlaySrc) &&
     /export function editorHighlightSegments\(text: string, format: string\): RichSegment\[\]/.test(editorSrc) &&
     !/editorRichLines/.test(overlaySrc));
+  ok('键盘输入走 onWillChange 同步草稿（StyledString 模式 onDidChange 不响应键盘）',
+    !/import \{ promptAction, LengthMetrics, LengthUnit, StyledStringChangeValue \}/.test(overlaySrc) &&
+    /onWillChange: \(value: StyledStringChangeValue\): boolean => \{/.test(overlaySrc) &&
+    /private onEditorWillChange\(value: StyledStringChangeValue\): void/.test(overlaySrc) &&
+    /value\.replacementString\.getString\(\)/.test(overlaySrc) &&
+    /oldText\.substring\(0, start\) \+ incoming \+ oldText\.substring\(end\)/.test(overlaySrc) &&
+    /private programmaticEditorWrite: boolean = false/.test(overlaySrc) &&
+    /if \(text !== this\.model\.editDraft\) \{\s*this\.model\.editDraft = text;/.test(overlaySrc) &&
+    /const formattedDraft: string = this\.model\.editDraft;[\s\S]{0,240}this\.model\.editDraft = formattedDraft;/.test(overlaySrc) &&
+    /if \(this\.model\.editStructured && !this\.model\.editRemove\) \{\s*this\.model\.editDraft = this\.editorText\(\);\s*\}/.test(overlaySrc) &&
+    /this\.onSaveEdit\(this\.model\.editRemove \? this\.model\.editValue : this\.model\.commitText\(\)\)/.test(overlaySrc));
   ok('所有类型的编辑请求都带齐维度字段',
     /private openRowEdit\(kind: string, field: string, value: string,/.test(indexSrc) &&
     indexSrc.includes('req.needsField = kind === W_ADD') &&
@@ -2502,6 +2586,7 @@ const treeMod = await load('shell/KeyTree.ts');
     /capMenuHeight\(/.test(vpSrc) &&
     /\.height\(MENU_ROW_H\)/.test(vpSrc) &&
     /id\('refresh-menu-trigger'\)/.test(vpSrc) &&
+    /\.id\('refresh-menu-trigger'\)[\s\S]{0,120}\.width\(20\)/.test(vpSrc) &&
     !vpSrc.includes('.width(154)'));
   ok('连接 tooltip 统一 280/72/12 并走主题阴影 token',
     /\.width\(W_FLOATING_CARD\)/.test(cpSrc) &&
@@ -2661,9 +2746,9 @@ const treeMod = await load('shell/KeyTree.ts');
     /CONTROL_H/.test(server) && /RADIUS_MICRO/.test(server) &&
     /CONTROL_H/.test(logs) && /RADIUS_PANEL/.test(logs));
 
-  ok('9O.7：树模式摘除 swipe，平铺保留唯一左滑',
-    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 1 &&
-    keyPane.includes('树模式挂 swipeAction 会吞掉单击'));
+  ok('树模式左滑删除与单击进详情共存（触屏验证）',
+    (keyPane.match(/\.swipeAction\(\{ end: /g) || []).length === 2 &&
+    /触屏上左滑删除要和点行进详情共存/.test(keyPane));
   ok('树模式删除有长按与右键两条路径',
     /this\.keyMenu\(row\.row!\)/.test(keyPane) &&
     /@Builder\s+topMenu\(\)/.test(keyPane) && /'删除键'/.test(keyPane));

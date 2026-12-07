@@ -585,9 +585,11 @@ export struct KeyPane {
           ListItem() {
             this.rowOf(row.row!, row.label)
           }
-          // 9O.7：树模式挂 swipeAction 会吞掉单击，导致点键行进不了值详情。
-          // 这里不挂 swipe；删除走长按菜单与 PC 右键菜单（同一份 keyMenu）。
+          // 触屏上左滑删除要和点行进详情共存。9O.7 的单击被吞只在 PC 模拟器
+          // 上复现过（PC 本来就不靠 swipe 删，删除走 onMouse 右键菜单），
+          // 手机端实测两者可并存，因此把 swipe 加回来，传完整 key。
           .onClick(() => this.onSelect(row.fullKey))
+          .swipeAction({ end: this.deleteSwipe(row.fullKey) })
           .bindContextMenu(() => {
             this.keyMenu(row.row!);
           }, ResponseType.LongPress)

@@ -49,9 +49,27 @@ export struct ValueOverlay {
   private editorController: RichEditorStyledStringController = new RichEditorStyledStringController();
   @State private copyPressed: string = '';
   private copyPressTimer: number = -1;
+  /**
+   * 程序性重建 StyledString 期间置真，阻止格式化切换时的程序性回调误改草稿。
+   *
+   * 关键（华为 FAQ faqs-arkui-959）：RichEditorStyledStringController 的
+   * onContentChanged「仅在后端程序导致文本内容变更时触发，调用 setStyledString
+   * 时不会触发」；软键盘输入必须靠 onWillChange 监听。只挂 onDidChange 会漏掉
+   * 用户敲击——草稿停在打开时的原文，保存就把原文写回去，看起来像「没入库」。
+   */
+  private programmaticEditorWrite: boolean = false;
 
-  aboutToAppear(): void {
+  /** 内容变化监听必须在 RichEditor onReady 后注册：aboutToAppear 时控制器尚未绑定组件。 */
+  private registerEditorListener(): void {
     this.editorController.onContentChanged({
+      // 键盘输入主路径：变更发生前拿到 range + 替换文本，自己拼出结果写草稿。
+      onWillChange: (value: StyledStringChangeValue): boolean => {
+        if (!this.programmaticEditorWrite) {
+          this.onEditorWillChange(value);
+        }
+        return true;
+      },
+      // 后端程序改写内容的补充路径，保留幂等同步。
       onDidChange: (rangeBefore: TextRange, rangeAfter: TextRange): void => {
         this.onEditorContentChanged();
       }
@@ -134,25 +152,65 @@ export struct ValueOverlay {
   }
 
   private resetEditorStyledText(): void {
-    const styled: MutableStyledString = new MutableStyledString(this.model.editDraft);
-    this.applyEditorStyles(styled, this.model.editDraft);
-    this.editorController.setStyledString(styled);
+    this.programmaticEditorWrite = true;
+    try {
+      const styled: MutableStyledString = new MutableStyledString(this.model.editDraft);
+      this.applyEditorStyles(styled, this.model.editDraft);
+      this.editorController.setStyledString(styled);
+    } finally {
+      // setStyledString 不触发 onContentChanged，闸门外放不影响键盘输入路径。
+      this.programmaticEditorWrite = false;
+    }
+  }
+
+  /**
+   * 软键盘输入的主同步路径。onWillChange 发生在内容提交前，控制器里还是旧
+   * 文本，因此用回调给的替换范围与替换串拼出提交后的完整文本。
+   * 返回 true 由 onWillChange 回调自身完成（见 aboutToAppear）。
+   */
+  private onEditorWillChange(value: StyledStringChangeValue): void {
+    const oldText: string = this.editorText();
+    const rangeStart: number = value.range.start ?? oldText.length;
+    const rangeEnd: number = value.range.end ?? rangeStart;
+    const start: number = Math.max(0, Math.min(rangeStart, oldText.length));
+    const end: number = Math.max(start, Math.min(rangeEnd, oldText.length));
+    const incoming: string = value.replacementString.getString();
+    const next: string = oldText.substring(0, start) + incoming + oldText.substring(end);
+    this.model.editDraft = next;
+    this.onPlainValueChange(next);
   }
 
   private onEditorContentChanged(): void {
+    // 程序性重建控制器文本时，控制器里可能还是上一段内容；这期间不允许
+    // 反向覆盖草稿，否则格式化后一保存就是旧值（JSON/YAML 交叉切换尤其明显）。
+    if (this.programmaticEditorWrite) {
+      return;
+    }
     const text: string = this.editorText();
-    this.model.editDraft = text;
+    // 键盘输入已由 onWillChange 同步过草稿；这里文本一致就只补着色，不重复
+    // 回写，避免控制器在提交瞬间的滞后文本把刚拼好的草稿盖回旧值。
+    if (text !== this.model.editDraft) {
+      this.model.editDraft = text;
+      this.onPlainValueChange(text);
+    }
     const styled: MutableStyledString = this.editorController.getStyledString();
     if (styled !== undefined && styled !== null) {
-      this.applyEditorStyles(styled, text);
+      this.programmaticEditorWrite = true;
+      try {
+        this.applyEditorStyles(styled, text);
+      } finally {
+        this.programmaticEditorWrite = false;
+      }
     }
-    this.onPlainValueChange(text);
   }
 
   private applyFormat(target: string): void {
     this.model.applyEditFormat(target);
+    // 固定格式化结果：即便控制器回调时序异常，草稿也以 model 的结果为准。
+    const formattedDraft: string = this.model.editDraft;
     this.resetEditorStyledText();
-    this.onPlainValueChange(this.model.editDraft);
+    this.model.editDraft = formattedDraft;
+    this.onPlainValueChange(formattedDraft);
   }
 
   // ---------------------------------------------------------------- 复制反馈
@@ -324,20 +382,28 @@ export struct ValueOverlay {
             }
             .width('100%')
           }
-          Row({ space: 6 }) {
-            ForEach(CELL_VIEWS, (id: string) => {
-              Text(cellViewLabel(id))
-                .fontSize(scaledFont(10, this.fontScale))
-                .fontColor(id === this.model.inspectFormat.format
-                  ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                .padding({ left: 7, right: 7, top: 4, bottom: 4 })
-                .borderRadius(5)
-                .backgroundColor(id === this.model.inspectFormat.format
-                  ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-                .onClick(() => this.model.switchInspectFormat(id))
-            }, (id: string) => 'ovview-' + id)
+          // 视图标签比弹窗宽度多，横向可滚动才能选到 Hex/Base64。
+          // Row 不设宽度（由内容撑开）+ 每个标签不收缩，Scroll 才能滚到底。
+          Scroll() {
+            Row({ space: 6 }) {
+              ForEach(CELL_VIEWS, (id: string) => {
+                Text(cellViewLabel(id))
+                  .fontSize(scaledFont(10, this.fontScale))
+                  .fontColor(id === this.model.inspectFormat.format
+                    ? $r('app.color.accent') : $r('app.color.text_secondary'))
+                  .padding({ left: 7, right: 7, top: 4, bottom: 4 })
+                  .borderRadius(5)
+                  .flexShrink(0)
+                  .backgroundColor(id === this.model.inspectFormat.format
+                    ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
+                  .onClick(() => this.model.switchInspectFormat(id))
+              }, (id: string) => 'ovview-' + id)
+            }
           }
           .width('100%')
+          .scrollable(ScrollDirection.Horizontal)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
 
           if (this.model.inspectFormat.note.length > 0) {
             Text(this.model.inspectFormat.note)
@@ -375,7 +441,10 @@ export struct ValueOverlay {
           .padding({ top: 2 })
         }
         .width('100%')
-        .padding({ left: 12, right: 12, top: 10, bottom: 12 })
+        // 内层不再加左右 padding：标题与角标行在外层 Column（只有 ModalCard
+        // 的 PAD_MODAL），这里再 padding 12 会让 tab/内容/复制整体右缩一截，
+        // 和标题角标对不齐。保持 0 才能让四层共用同一条左边缘。
+        .padding({ top: 10, bottom: 12 })
         .alignItems(HorizontalAlign.Start)
       }
       .scrollBar(BarState.Auto)
@@ -506,7 +575,10 @@ export struct ValueOverlay {
           .borderRadius(7)
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .copyOptions(CopyOptions.LocalDevice)
-          .onReady(() => this.resetEditorStyledText())
+          .onReady(() => {
+            this.registerEditorListener();
+            this.resetEditorStyledText();
+          })
 
         if (this.model.editFormatHint.length > 0) {
           Text(this.model.editFormatHint)
@@ -552,9 +624,17 @@ export struct ValueOverlay {
         .fontSize(scaledFont(11.5, this.fontScale))
         .layoutWeight(1.6)
         .onClick(() => {
-          const finalText: string = this.model.editStructured && !this.model.editRemove
-            ? this.editorText() : this.model.editDraft;
-          this.model.editDraft = finalText;
+          // 保存以编辑器当前可见文本为准：StyledString 控制器的内容变化回调
+          // 在真机上不覆盖软键盘输入，草稿可能停留在打开时的原文，只信草稿
+          // 会把原文写回去。控制器里的文本就是用户看到的，最可靠。
+          if (this.model.editStructured && !this.model.editRemove) {
+            this.model.editDraft = this.editorText();
+          }
+          // 格式化视图下的草稿必须能还原成打开时的原格式；解析失败就留在
+          // 浮层提示用户，绝不把 YAML/JSON 视图文本原样写进库造成格式漂移。
+          if (!this.model.canCommit()) {
+            return;
+          }
           this.onSaveEdit(this.model.editRemove ? this.model.editValue : this.model.commitText());
         })
     }

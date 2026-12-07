@@ -66,6 +66,11 @@ export class GlassTokens {
     return $r('app.color.folder_body');
   }
 
+  /** 展开时露出的内页：比主体浅一档，跟页面背景也拉得开。 */
+  static iconInner(): Resource {
+    return $r('app.color.folder_inner');
+  }
+
   static iconDeep(): Resource {
     return $r('app.color.folder_deep');
   }

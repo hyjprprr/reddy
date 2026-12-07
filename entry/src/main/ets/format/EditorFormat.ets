@@ -81,6 +81,84 @@ function compactJson(root: JsonNode): string {
   return root.text;
 }
 
+/** 把解析树序列化成缩进 JSON（两空格），用于还原缩进基线。 */
+function prettyJson(root: JsonNode, indent: number): string {
+  const pad: string = ' '.repeat(indent);
+  const padInner: string = ' '.repeat(indent + 2);
+  if (root.kind === J_OBJECT) {
+    if (root.children.length === 0) {
+      return '{}';
+    }
+    const parts: string[] = [];
+    for (let i: number = 0; i < root.children.length; i++) {
+      parts.push(padInner + JSON.stringify(root.keys[i]) + ': ' +
+        prettyJson(root.children[i], indent + 2));
+    }
+    return '{\n' + parts.join(',\n') + '\n' + pad + '}';
+  }
+  if (root.kind === J_ARRAY) {
+    if (root.children.length === 0) {
+      return '[]';
+    }
+    const parts: string[] = [];
+    for (let i: number = 0; i < root.children.length; i++) {
+      parts.push(padInner + prettyJson(root.children[i], indent + 2));
+    }
+    return '[\n' + parts.join(',\n') + '\n' + pad + ']';
+  }
+  if (root.kind === J_STRING) {
+    return JSON.stringify(root.text);
+  }
+  return root.text;
+}
+
+/**
+ * 严格保存归一化：格式化视图下，草稿必须能转回打开时的基线格式。
+ *
+ * 与 serializeForSave 的关键差异：宽松版转换失败时 `return draft` 兜底，
+ * 一旦用户在 YAML 视图里的输入没通过 YAML 解析，草稿就会被原样落库——
+ * 表现为「用 YAML 格式化编辑，保存后值也变成了 YAML」。严格版在转换失败时
+ * 返回 ok=false，由浮层拒绝保存并提示，绝不把视图格式写成库的格式。
+ *
+ * 原文视图（EF_RAW）没有格式约束，草稿就是基线文本，原样通过。
+ */
+export function serializeForSaveStrict(
+  draft: string, base: string, format: string): EditorFormatResult {
+  if (format === EF_RAW || base === BASE_RAW) {
+    return done(draft, '');
+  }
+  const trimmed: string = draft.trim();
+  if (trimmed.length === 0) {
+    return fail(draft, '内容为空，无法按原格式保存');
+  }
+  // 视图格式 → 解析树：YAML 视图先转成 JSON 文本，JSON 视图直接严格解析。
+  let source: string = trimmed;
+  if (format === EF_YAML) {
+    source = yamlTextToJson(trimmed);
+    if (source.length === 0) {
+      return fail(draft, 'YAML 格式有误，无法还原为原格式保存');
+    }
+  }
+  const parsed: JsonParseResult = parseJson(source);
+  if (!parsed.ok || (parsed.top !== J_OBJECT && parsed.top !== J_ARRAY)) {
+    return fail(draft, format === EF_YAML
+      ? 'YAML 内容不是有效的键值结构，无法还原为原格式保存'
+      : 'JSON 格式有误，无法按原格式保存');
+  }
+  // 解析树 → 基线格式：格式化只是编辑视图，落库永远是打开时的格式。
+  if (base === BASE_COMPACT_JSON) {
+    return done(compactJson(parsed.node), '');
+  }
+  if (base === BASE_PRETTY_JSON) {
+    return done(prettyJson(parsed.node, 0), '');
+  }
+  if (base === BASE_YAML) {
+    const yaml: string = jsonNodeToYaml(parsed.node);
+    return yaml.length > 0 ? done(yaml, '') : fail(draft, 'YAML 转换失败');
+  }
+  return done(draft, '');
+}
+
 /**
  * 保存归一化：把草稿按打开时的基线结构输出，格式化只是编辑期的视图。
  *

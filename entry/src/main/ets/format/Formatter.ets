@@ -23,7 +23,7 @@ import { DecodeChain, ChainResult } from './DecodeChain';
 import { ValueSourceReader, SourceChunk, LoadProgress } from './SourceReader';
 import { FormatLimits, planLoad, LoadPolicy, depthHint, formatBytes } from './Limits';
 import { ViewPreferences } from './ViewPreferences';
-import { hexDump } from './Hex';
+import { binaryDump, hexDump } from './Hex';
 import { parseJson, flattenJson, JsonParseResult, JsonNode, J_OBJECT, J_ARRAY, unwrapJsonString } from './JsonTree';
 import { base64Encode } from './Base64';
 import { inspectJwt, JwtParts } from './Magic';
@@ -368,13 +368,18 @@ export class FormatController {
     const viewLimit: number = this.limits.viewBytes;
     const limitedBytes: Uint8Array = bytes.length > viewLimit ? bytes.subarray(0, viewLimit) : bytes;
 
-    if (state.format === F_HEX || state.format === F_BINARY ||
+    if (state.format === F_HEX ||
       state.format === F_PNG || state.format === F_JPEG || state.format === F_PDF ||
       state.format === F_GZIP || state.format === F_ZLIB) {
       state.text = hexDump(limitedBytes, viewLimit);
       if (state.format === F_PNG || state.format === F_JPEG || state.format === F_PDF) {
         state.note = appendNote(state.note, '图片/文档不在客户端解码，按字节展示');
       }
+      return state;
+    }
+
+    if (state.format === F_BINARY) {
+      state.text = binaryDump(limitedBytes, viewLimit);
       return state;
     }
 

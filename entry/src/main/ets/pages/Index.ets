@@ -56,6 +56,8 @@ import {
 } from '../shell/Shortcuts';
 import { splitCommand, completeInput, SplitResult } from '../shell/ConsoleCommand';
 import { ConsoleLine, replyLines, textLine } from '../shell/ConsoleLine';
+import { ConsoleShortcuts } from '../shell/ConsoleShortcuts';
+import { ConsoleShortcutStore } from '../format/ConsoleShortcutStore';
 import { THEME_SYSTEM, resolveDark, themeModeLabel, THEME_DARK, THEME_LIGHT, normalizeThemeMode } from '../theme/ThemeMode';
 import { ThemeStore, applyTheme } from '../theme/ThemeStore';
 import { SettingsStore } from '../service/settings/SettingsStore';
@@ -243,12 +245,9 @@ struct Index {
   /** 键|服务器子页签的滑动高亮滑块：切换时从原页签滑到新页签。 */
   @State private subIndX: number = 0;
   @State private subIndW: number = 0;
-  @State private subIndScale: number = 1;
   @State private subIndVisible: boolean = false;
   /** 分段容器实测宽度（onAreaChange 量得）：页签 layoutWeight 等宽，几何由此推算。 */
   @State private subRowW: number = 0;
-  /** 「先鼓后收」第二段动画句柄；连点时先清旧的再起新的。 */
-  private subIndTimer: number = -1;
   /**
    * 底部导航胶囊的隐藏态：内容区上滑隐藏、下滑唤出。
    * 全局手势，给单手浏览键列表时让出屏幕底部。
@@ -336,6 +335,18 @@ struct Index {
   /** 键详情：元信息、结构化值页与字符串格式探测链路三份状态互不覆盖。 */
   @State keyMeta: KeyMeta = new KeyMeta();
   @State valueView: ValueView = ValueView.empty('');
+  /** 值视图版本号：ValueView 非 @Observed，@Prop 深拷贝后 ForEach 靠它重建行节点。 */
+  @State valueEpoch: number = 0;
+
+  /**
+   * 值视图唯一赋值口：所有写入都必须递增 epoch，否则 ValuePane 的 @Prop
+   * 深拷贝 + ForEach 固定 key 会让表格停在旧内容。首次加载、刷新、分页、
+   * 搜索重读、演示数据、清空全部走这里，保证每种类型的行更新都能被看见。
+   */
+  private assignValueView(view: ValueView): void {
+    this.valueView = view;
+    this.valueEpoch++;
+  }
   @State formatState: FormatState = new FormatState();
   @State valueStatus: string = '';
   @State valueLoading: boolean = false;
@@ -374,6 +385,9 @@ struct Index {
   /** 本次会话的命令历史：上/下键翻页，不落盘。 */
   private consoleHistory: string[] = [];
   @State consoleBusy: boolean = false;
+  /** 快捷指令：按执行频次统计，跨会话持久化，只存指令名不存参数。 */
+  @State consoleShortcuts: string[] = [];
+  private shortcutStats: ConsoleShortcuts = new ConsoleShortcuts();
 
   private nav: ShellNav = new ShellNav();
   private pathStack: NavPathStack = new NavPathStack();
@@ -482,6 +496,7 @@ struct Index {
     this.initTheme();
     this.loadProfiles();
     this.loadViewPrefs();
+    this.loadShortcuts();
     this.nowMs = systemDateTime.getTime();
   }
 
@@ -1638,7 +1653,7 @@ struct Index {
     this.keyScrollIndex = 0;
     this.expandedPaths = [];
     this.keyMeta = new KeyMeta();
-    this.valueView = ValueView.empty('');
+    this.assignValueView(ValueView.empty(''));
     this.formatState = new FormatState();
     this.formatController = null;
     this.valueStatus = '';
@@ -1764,7 +1779,7 @@ struct Index {
       this.formatOverride = '';
       this.ttlText = '';
       this.keyMeta = new KeyMeta();
-      this.valueView = ValueView.empty('');
+      this.assignValueView(ValueView.empty(''));
       this.formatState = new FormatState();
       this.valueStatus = '已删除 ' + key;
     }
@@ -1965,14 +1980,14 @@ struct Index {
       this.valuePage.match = prevMatch;
       this.formatController = null;
       this.formatState = new FormatState();
-      this.valueView = ValueView.empty('');
+      this.assignValueView(ValueView.empty(''));
       this.nowMs = systemDateTime.getTime();
     }
     if (this.demo) {
       const row: KeyRow | null = this.rowOf(key);
       const demoView: ValueView = ValueView.empty(row === null ? 'string' : row.type);
       demoView.text = '演示数据：' + key + '\n（本地生成，不访问服务端）';
-      this.valueView = demoView;
+      this.assignValueView(demoView);
       this.keyMeta = new KeyMeta();
       this.keyMeta.key = key;
       this.keyMeta.type = row === null ? 'string' : row.type;
@@ -2013,6 +2028,9 @@ struct Index {
         // 先落 formatState，commitValue 才能据此算出顶部 chip 的逻辑类型
         this.formatController = controller;
         this.formatState = next;
+        // 格式化分支不走 ValueReader，valueView 必须同步成当前有效类型：
+        // 否则从 bitmap 切到 string 后它仍是 bitmap，切回去会被「已是该视图」早退拦住。
+        this.assignValueView(ValueView.empty(viewType));
         this.commitValue(meta, ttl, stamp);
       } else {
         const reader: ValueReader = new ValueReader(
@@ -2022,7 +2040,7 @@ struct Index {
           return;
         }
         this.commitValue(meta, ttl, stamp);
-        this.valueView = view;
+        this.assignValueView(view);
         // note 已经在值页正文里出现一次，不要再写进顶部状态栏复读一遍。
       }
     } catch (err) {
@@ -2030,7 +2048,9 @@ struct Index {
         this.valueStatus = '读取值失败：' + (err as Error).message;
       }
     } finally {
-      if (seq === this.valueSeq && !preserve) {
+      // 只有序号最新的那次加载才有权复位：进值页的 !preserve 加载可能被随后
+      // 的 preserve 刷新抢占序号，若只在 !preserve 分支复位，「读取中…」会永久卡住。
+      if (seq === this.valueSeq) {
         this.valueLoading = false;
       }
     }
@@ -2101,6 +2121,10 @@ struct Index {
     if (id === this.valueView.type) {
       return;
     }
+    // 基础类型视图必须清掉格式化链路：正文按 formatState.steps 决定渲染
+    // formatContent 还是 valueContent，残留的链路会让 bitmap/hll「切过去了却还在看文本」。
+    this.formatController = null;
+    this.formatState = new FormatState();
     this.valueOverride = id;
     // 切视图同样属于重载：旧视图留到新格式就绪，避免中间闪一下空白。
     await this.openValue(this.selectedKey, true);
@@ -2149,7 +2173,7 @@ struct Index {
     const reader: ValueReader = new ValueReader(new SessionBatchExecutor(session), this.registry);
     try {
       const next: ValueView = await reader.read(this.keyMeta, this.valuePage, this.viewOverride());
-      this.valueView = this.appendView(this.valueView, next);
+      this.assignValueView(this.appendView(this.valueView, next));
     } catch (err) {
       this.valueStatus = '加载更多失败：' + (err as Error).message;
     }
@@ -2177,7 +2201,7 @@ struct Index {
     const reader: ValueReader = new ValueReader(new SessionBatchExecutor(session), this.registry);
     try {
       const view: ValueView = await reader.read(this.keyMeta, this.valuePage, this.viewOverride());
-      this.valueView = view;
+      this.assignValueView(view);
     } catch (err) {
       this.valueStatus = '读取失败：' + (err as Error).message;
     }
@@ -2419,15 +2443,11 @@ struct Index {
       if (outcome.ok) {
         this.editing = false;
         if (wasOp) {
-          // set 改成员、geo 改坐标、bitmap 清位都会改写行身份或完整字节，
-          // 就地拼 row 只会得到「看起来对」的假数据，统一重读最稳。
-          const type: string = this.valueView.type;
-          if (type === T_SET || type === T_GEO || type === T_BITMAP) {
-            await this.refreshValue(true);
-          } else {
-            this.valueView = applyWriteToView(
-              this.valueView, kind, op.field, op.value, op.index, this.editRowId);
-          }
+          // 行编辑成功后统一重读：ValueView/ValueRow 不是 @Observed，就地改
+          // cells 再赋回 @State，ValuePane 的 @Prop 深拷贝与 ForEach 节点复用
+          // 都不会重建行文本，界面停在旧值（写入其实已成功）。重读拿到全新
+          // 数组最稳，set/geo/bitmap 这些会改写行身份的类型更是必须重读。
+          await this.refreshValue(true);
           this.editKind = '';
           this.valueStatus = outcome.effect.length > 0 ? outcome.effect : '已更新';
         } else {
@@ -2466,7 +2486,8 @@ struct Index {
   private async runConsole(text: string): Promise<void> {
     const split: SplitResult = splitCommand(text);
     if (split.error.length > 0) {
-      this.pushConsole([textLine('ERR ' + split.error, 'err'), textLine('  ' + text, 'note')]);
+      this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
+        textLine('ERR ' + split.error, 'err')]);
       return;
     }
     if (split.args.length === 0) {
@@ -2480,13 +2501,14 @@ struct Index {
     }
     const session: RedisSession | null = this.session;
     if (session === null || !this.connected) {
-      this.pushConsole([textLine('ERR 未连接：先在连接列表里连上一个实例', 'err'), textLine('  ' + text, 'note')]);
+      this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
+        textLine('ERR 未连接：先在连接列表里连上一个实例', 'err')]);
       return;
     }
     // 只读连接：写命令连确认框都不弹——弹了再拒绝，用户会以为确认一下就能执行。
     // 协议层出口还有一道 assertWritable，这里是第一道也是体验更好的一道。
     if (this.currentReadOnly && isWriteCommand(split.args)) {
-      this.pushConsole([textLine('› ' + text, 'cmd'),
+      this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
         textLine('已拦截：当前连接处于只读模式，写命令未发送', 'err')]);
       return;
     }
@@ -2513,7 +2535,8 @@ struct Index {
         primaryButton: {
           value: '取消',
           action: () => {
-            this.pushConsole([textLine('› ' + text, 'cmd'), textLine('已取消：命令未发送', 'note')]);
+            this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
+              textLine('已取消：命令未发送', 'note')]);
           }
         },
         secondaryButton: {
@@ -2536,12 +2559,16 @@ struct Index {
     this.consoleBusy = true;
     try {
       const reply: RespValue = await session.getRouter().execute(args, 8000);
-      this.pushConsole([textLine('› ' + text, 'cmd')].concat(replyLines(reply)));
+      this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd')].concat(replyLines(reply)));
+      // 走到这里说明命令确实下发到连接了，才计入快捷指令；解析失败、
+      // 未连接、取消确认、只读拦截都在更早的分支返回，不会执行到这一行。
+      this.recordShortcut(text);
       // Router 已在 execute 内部跟踪 SELECT 的库号；这里把它同步到 UI 事实源，
       // 提示符/键列表/概览/选择器才会跟着变。普通命令库号不变，不会重扫。
       this.syncCurrentDb();
     } catch (err) {
-      this.pushConsole([textLine('› ' + text, 'cmd'), textLine('ERR ' + (err as Error).message, 'err')]);
+      this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
+        textLine('ERR ' + (err as Error).message, 'err')]);
     }
     this.consoleBusy = false;
   }
@@ -2740,10 +2767,12 @@ struct Index {
         this.dbSwitchStatus = '切换失败：服务端未确认 SELECT ' + db.toString();
         return;
       }
+      // 回显提示符取切换前的库（命令是在旧库下发的），先抓再推进事实源
+      const fromTag: string = this.consoleDbTag();
       // 显式推进事实源：不依赖 execute 内部的隐式 observe（会话包装会吃掉它）
       session.getRouter().setCurrentDb(db);
       this.syncCurrentDb(true, db);
-      this.pushConsole([textLine('› SELECT ' + db.toString(), 'cmd'),
+      this.pushConsole([textLine(fromTag + 'SELECT ' + db.toString(), 'cmd'),
         textLine('已切换到 db' + this.currentDb.toString(), 'note')]);
     } catch (err) {
       this.dbSwitchStatus = '切换失败：' + (err as Error).message;
@@ -2751,6 +2780,36 @@ struct Index {
   }
 
   // ---------------------------------------------------------------- 文案
+
+  /**
+   * 终端回显与输入胶囊专用的提示符：固定 `dbN>`，不受连接别名影响。
+   * consolePrompt() 保留给顶栏库选择器——那里别名能帮用户认出是哪个库。
+   * 两处语义不同，不要合并。
+   */
+  private consoleDbTag(): string {
+    return 'db' + this.currentDb.toString() + '>';
+  }
+
+  /** 启动加载快捷指令频次；失败不影响终端可用。 */
+  private async loadShortcuts(): Promise<void> {
+    try {
+      const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+      this.shortcutStats = await ConsoleShortcutStore.load(context);
+      this.consoleShortcuts = this.shortcutStats.top(5);
+    } catch (err) {
+      Logger.warn('快捷指令统计加载失败：' + (err as Error).message, 'data');
+    }
+  }
+
+  /** 命令真正下发后累计频次；只记指令名，参数由模块内部归一丢弃。 */
+  private recordShortcut(text: string): void {
+    this.shortcutStats.record(text, systemDateTime.getTime());
+    this.consoleShortcuts = this.shortcutStats.top(5);
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    ConsoleShortcutStore.save(context, this.shortcutStats).catch((err: Error) => {
+      Logger.warn('快捷指令统计保存失败：' + err.message, 'data');
+    });
+  }
 
   private consolePrompt(): string {
     if (!this.connected) {
@@ -2989,6 +3048,7 @@ struct Index {
       refreshPulse: this.refreshPulse,
       meta: this.keyMeta,
       valueView: this.valueView,
+      valueEpoch: this.valueEpoch,
       formatState: this.formatState,
       status: this.valueLoading ? '读取中…' : this.valueStatus,
       monoSize: this.activeMonoSize,
@@ -3107,25 +3167,15 @@ struct Index {
     if (!animate || !this.subIndVisible) {
       this.subIndX = x;
       this.subIndW = itemW;
-      this.subIndScale = 1;
       this.subIndVisible = true;
       return;
     }
-    if (this.subIndTimer >= 0) {
-      clearTimeout(this.subIndTimer);
-      this.subIndTimer = -1;
-    }
+    // 滑块只做位移与定宽滑动：高亮块与轨道等高，靠实色差和 1px 描边区分，
+    // 不再放大回弹——放大时盖住相邻页签、阴影又偏向一侧，看着像高光跑偏。
     this.getUIContext().animateTo({ curve: curves.springMotion(0.30, 0.62) }, () => {
       this.subIndX = x;
       this.subIndW = itemW;
-      this.subIndScale = 1.22;
     });
-    this.subIndTimer = setTimeout(() => {
-      this.getUIContext().animateTo({ curve: curves.springMotion(0.34, 0.68) }, () => {
-        this.subIndScale = 1;
-      });
-      this.subIndTimer = -1;
-    }, 170);
   }
 
   @Builder
@@ -3174,17 +3224,16 @@ struct Index {
           .borderRadius(RADIUS_CONTROL)
           .backgroundColor($r('app.color.bg_surface_tertiary'))
 
-        // 滑动高亮垫在页签下面：切换时从原页签滑到新页签，途中先鼓一下
-        // 再收回（放大镜手感）。不参与布局、不接收事件。
+        // 滑动高亮垫在页签下面：与轨道等高、左右居中，靠实色差和 1px
+        // 描边表达选中，不用放大回弹和单侧阴影。不参与布局、不接收事件。
         if (this.subIndVisible) {
           Column()
             .width(this.subIndW)
-            .height(CONTROL_H - GAP_TIGHT)
+            .height(CONTROL_H)
             .borderRadius(RADIUS_MICRO)
             .backgroundColor($r('app.color.bg_surface'))
-            .shadow({ radius: 4, color: '#1A000000', offsetY: 1 })
-            .position({ x: this.subIndX, y: 2 })
-            .scale({ x: this.subIndScale, y: this.subIndScale })
+            .border({ width: 1, color: $r('app.color.border_default') })
+            .position({ x: this.subIndX, y: 0 })
             .hitTestBehavior(HitTestMode.None)
         }
         Row({ space: 6 }) {
@@ -3548,7 +3597,8 @@ struct Index {
         ConsolePane({
           lines: this.consoleLines,
           connected: this.connected,
-          prompt: this.consolePrompt(),
+          prompt: this.consoleDbTag(),
+          shortcuts: this.consoleShortcuts,
           busy: this.consoleBusy,
           history: this.consoleHistory,
           bottomInset: this.consoleInset(),
