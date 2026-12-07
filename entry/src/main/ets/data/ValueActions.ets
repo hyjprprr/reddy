@@ -134,6 +134,11 @@ export function canInspectCell(type: string, columnIndex: number, cell: string):
   if (type === T_GEO) {
     return columnIndex === 0;
   }
+  // set 只有一列，成员本身就是值且类型不固定（可能是 JSON / YAML / hex …），
+  // 首列不能像 hash/list 那样按「序号或身份」跳过，必须给查看入口让浮层预判格式。
+  if (type === T_SET) {
+    return columnIndex === 0;
+  }
   // bitmap 只有字节内容可能带结构；置位数与字节偏移都是数字。
   if (type === T_BITMAP) {
     return columnIndex === 1;

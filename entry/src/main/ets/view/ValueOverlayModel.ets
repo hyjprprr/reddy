@@ -11,7 +11,7 @@ import { renderCellValue } from '../format/CellFormat';
 import { ValueProfile, profileValue } from '../format/ValueProfile';
 import {
   EF_RAW, EditorFormatResult, formatForEdit, detectBaseFormat, serializeForSave,
-  BASE_COMPACT_JSON
+  serializeForSaveStrict, BASE_COMPACT_JSON
 } from '../format/EditorFormat';
 
 export const OVERLAY_NONE: string = '';
@@ -160,8 +160,27 @@ export class ValueOverlayModel {
     }
   }
 
+  /**
+   * 校验草稿能否按打开时的基线格式还原。格式化视图下若草稿解析失败，
+   * 严格归一化会返回失败——此时拒绝保存，避免把 YAML 视图原样写进库。
+   */
+  canCommit(): boolean {
+    if (this.editRemove) {
+      return true;
+    }
+    const result: EditorFormatResult =
+      serializeForSaveStrict(this.editDraft, this.editBase, this.editFormat);
+    if (!result.ok) {
+      this.editFormatHint = result.message;
+      return false;
+    }
+    return true;
+  }
+
   /** 保存时只提交纯文本，并按打开时探测的基线还原成原结构。 */
   commitText(): string {
-    return serializeForSave(this.editDraft, this.editBase);
+    const result: EditorFormatResult =
+      serializeForSaveStrict(this.editDraft, this.editBase, this.editFormat);
+    return result.ok ? result.text : serializeForSave(this.editDraft, this.editBase);
   }
 }

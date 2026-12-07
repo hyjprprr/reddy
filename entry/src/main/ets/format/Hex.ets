@@ -1,6 +1,6 @@
 /**
- * 十六进制视图：每行 16 字节，每字节两位大写十六进制，不附 ASCII 字符列。
- * 用户要的是纯十六进制值，字符解读交给 ASCII 视图，避免一列里混两种信息。
+ * 字节转储视图：十六进制每行 16 字节，二进制每行 8 字节。
+ * 不附 ASCII 字符列——字符解读交给 ASCII 视图，避免一列里混两种信息。
  * 偏移量不再显示：查看浮层已有行号槽，再摆一列 8 位偏移只是重复脚手架。
  * 超过 `maxBytes` 就停止，不生成整片文本——一个 64 MB 的值渲染成字符串会直接
  * 把客户端拖死。
@@ -36,6 +36,34 @@ export function hexDump(bytes: Uint8Array, maxBytes: number): string {
     const count: number = Math.min(BYTES_PER_LINE, limit - offset);
     lines.push(hexLine(bytes, offset, count));
     offset += BYTES_PER_LINE;
+  }
+  if (limit < bytes.length) {
+    lines.push('… 已省略 ' + (bytes.length - limit).toString() + ' 字节');
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 二进制视图：每字节 8 位，高位在前，按 8 字节断行。
+ * 位序与单元格浮层的 `binaryRichLines` 保持一致，避免两处看到相反的字节序。
+ */
+export function binaryDump(bytes: Uint8Array, maxBytes: number): string {
+  const limit: number = Math.min(bytes.length, maxBytes > 0 ? maxBytes : bytes.length);
+  const lines: string[] = [];
+  let offset: number = 0;
+  while (offset < limit) {
+    const count: number = Math.min(8, limit - offset);
+    const parts: string[] = [];
+    for (let i: number = 0; i < count; i++) {
+      const value: number = bytes[offset + i];
+      let bits: string = '';
+      for (let bit: number = 7; bit >= 0; bit--) {
+        bits += ((value >> bit) & 1).toString();
+      }
+      parts.push(bits);
+    }
+    lines.push(parts.join(' '));
+    offset += 8;
   }
   if (limit < bytes.length) {
     lines.push('… 已省略 ' + (bytes.length - limit).toString() + ' 字节');

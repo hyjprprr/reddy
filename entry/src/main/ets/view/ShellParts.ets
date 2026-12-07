@@ -908,9 +908,10 @@ export struct Chevron {
 /**
  * 绘制的文件夹图标（替换字符「▣」）。
  *
- * 三层叠出立体感：展开时中间露出一截「纸」表示打开，闭合时只有
- * 标签 + 渐变盒体。字符图标在不同字体下形状不可控，画出来的形状
- * 深浅主题都稳定。
+ * 一块连续的文件夹剪影：标签与主体同色相接，开合只改轮廓——
+ * 闭合时是完整盒体，展开时前脸下移让出一条缩进的深色内页。
+ * 不用字符图标在不同字体下形状不可控；三层均用 Shape 绘制，
+ * 规避 Column + backgroundColor 在 ListItem 复用时的绘制溢出。
  */
 @Component
 export struct FolderIcon {
@@ -918,46 +919,45 @@ export struct FolderIcon {
   @Prop expanded: boolean = false;
 
   build() {
-    // 扁平化：图标只用实色造型，展开态靠「纸片」换成主题色表达状态。
-    // 不再叠径向辉光—— chrome 保持安静，亮点留给值内容。
-    Stack({ alignContent: Alignment.Center }) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        // 标签
-        Column()
-          .width(8.5)
-          .height(5)
-          .borderRadius({ topLeft: 2.5, topRight: 1.5 })
-          .backgroundColor(GlassTokens.iconDeep())
-        // 盒体
-        Column()
-          .width(19)
-          .height(10)
-          .borderRadius({ topRight: 2.5, bottomLeft: 2.5, bottomRight: 2.5 })
-          .linearGradient({
-            angle: 180,
-            colors: [
-              [GlassTokens.iconBody(), 0],
-              [GlassTokens.iconDeep(), 1]
-            ]
-          })
-          .offset({ y: 5 })
-        // 展开时的开口：一条主题色横带，像抽屉拉开露出的内衬。
-        // 用扁实心色而不是发光——展开状态一眼可读，又不给 chrome 加高光。
-        if (this.expanded) {
-          Column()
-            .width(13)
-            .height(3)
-            .borderRadius(1.5)
-            .backgroundColor(GlassTokens.accent())
-            .offset({ x: 3, y: 6.5 })
-        }
+    // 三层都用 Shape 绘制，不用 Column + backgroundColor：
+    // 后者在 ListItem 复用 + 展开动画重绘时，标签会被拉伸成贯穿多行的
+    // 深蓝色楔形残影（键树和连接列表都复现过）。Shape 是独立绘制节点，
+    // 由组件边界约束，不会漏绘到行外。
+    // 文件夹是安静的 chrome：开合只改轮廓，不换配色。
+    // 标签与主体同色相接，拼成一块连续的文件夹剪影；展开时只露出
+    // 一条缩进的深色内页，表示前脸被拉开。三层都用 Shape 绘制，
+    // 避开 Column + backgroundColor 在 ListItem 复用时的绘制溢出。
+    Stack({ alignContent: Alignment.TopStart }) {
+      // 标签：与主体同色，向下重叠 1vp 消掉接缝，读起来是一个整体
+      Rect()
+        .width(9)
+        .height(4)
+        .radius(1)
+        .fill(GlassTokens.iconBody())
+        .offset({ y: 2 })
+      // 展开时露出的内页：比主体浅一档、缩进两侧，像前脸拉开后露出的纸。
+      // 颜色必须夹在主体和页面背景之间——近白会融进背景变成断裂的两块砖，
+      // 深蓝又会变成一块盖上去的砖，两者都破坏连续剪影。
+      if (this.expanded) {
+        Rect()
+          .width(15)
+          .height(4)
+          .radius(1)
+          .fill(GlassTokens.iconInner())
+          .offset({ x: 2, y: 5 })
       }
-      .width(19)
-      .height(15)
+      // 主体：折叠时是完整 10vp 高；展开时下移变矮让出内页，
+      // 颜色两态一致，不再靠反色翻转制造状态差异
+      Rect()
+        .width(19)
+        .height(this.expanded ? 6 : 10)
+        .radius(1.5)
+        .fill(GlassTokens.iconBody())
+        .offset({ y: this.expanded ? 9 : 5 })
     }
     .width(19)
     .height(15)
-    .clip(false)
+    .clip(true)
   }
 }
 

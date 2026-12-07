@@ -57,6 +57,8 @@ export struct ValuePane {
   @Prop readOnly: boolean = false;
   @Prop meta: KeyMeta = new KeyMeta();
   @Prop valueView: ValueView = ValueView.empty('');
+  /** 值视图版本号：ValueView 非 @Observed，靠它强制重建行节点。 */
+  @Prop valueEpoch: number = 0;
   @Prop formatState: FormatState = new FormatState();
   @Prop status: string = '';
   @Prop monoSize: number = 11.5;
@@ -235,6 +237,15 @@ export struct ValuePane {
 
   private firstColumnWidth(): number {
     return this.valueView.type === 'list' ? 44 : 96;
+  }
+
+  /**
+   * 只有一列时没有非首列去 layoutWeight 撑满，固定宽首列会把「操作」挤到表格左边。
+   * set 就是这种单列且带行操作的类型：让首列也吃满剩余空间，把操作列顶到右边界。
+   * 多列类型保持原布局（首列固定、其余撑满），不受影响。
+   */
+  private stretchFirstColumn(): boolean {
+    return this.valueView.columns.length <= 1;
   }
 
   private displayRows(): ValueRow[] {
@@ -498,6 +509,33 @@ export struct ValuePane {
   @Builder
   viewSwitcher() {
     Column({ space: 6 }) {
+      // 基础类型行常驻：string 底层的 bitmap / HLL 在格式化视图里也必须能切回去。
+      // 早期用 formatState.steps 二选一，切到 string 后类型行被格式候选替换，
+      // 用户就再也找不到 bitmap 入口。
+      Row({ space: 6 }) {
+        ForEach(this.allowedTypeViews(), (id: string) => {
+          Text(id)
+            .fontSize(scaledFont(10, this.fontScale))
+            .fontColor(id === this.valueView.type
+              ? $r('app.color.accent') : $r('app.color.text_secondary'))
+            .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+            .borderRadius(4)
+            .backgroundColor(id === this.valueView.type
+              ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
+            .onClick(() => {
+              if (id !== this.valueView.type) {
+                this.onSwitchView(id);
+              }
+            })
+        }, (id: string) => 'view-' + id)
+      }
+      .width('100%')
+      if (this.formatState.steps.length === 0 && this.allowedTypeViews().length === 1) {
+        Text('类型由 Redis TYPE 判定，仅支持此视图')
+          .fontSize(scaledFont(10, this.fontScale))
+          .fontColor($r('app.color.text_tertiary'))
+      }
+
       if (this.formatState.steps.length > 0) {
         // 单段文本没有「解码链」：steps[0] 就是原值。此前把 chainText「文本」
         // 和候选胶囊「文本」同时画出来，等于让用户看两遍同一个词。
@@ -538,33 +576,6 @@ export struct ValuePane {
           }, (candidate: Candidate) => 'fmt-' + candidate.id)
         }
         .width('100%')
-      } else {
-        // 底层类型由 TYPE 命令确定时只开放同族视图：hash 键不该能切到 string，
-        // 否则 GETRANGE 打在 hash 上会收到 WRONGTYPE，解码层拆错误回复还会闪退。
-        // 只有一种可选项时它是「类型标签」而非按钮——点自己没有意义。
-        Row({ space: 6 }) {
-          ForEach(this.allowedTypeViews(), (id: string) => {
-            Text(id)
-              .fontSize(scaledFont(10, this.fontScale))
-              .fontColor(id === this.valueView.type
-                ? $r('app.color.accent') : $r('app.color.text_secondary'))
-              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-              .borderRadius(4)
-              .backgroundColor(id === this.valueView.type
-                ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-              .onClick(() => {
-                if (id !== this.valueView.type) {
-                  this.onSwitchView(id);
-                }
-              })
-          }, (id: string) => 'view-' + id)
-        }
-        .width('100%')
-        if (this.allowedTypeViews().length === 1) {
-          Text('类型由 Redis TYPE 判定，仅支持此视图')
-            .fontSize(scaledFont(10, this.fontScale))
-            .fontColor($r('app.color.text_tertiary'))
-        }
       }
     }
     .width('100%')
@@ -710,8 +721,8 @@ export struct ValuePane {
             .fontSize(scaledFont(10, this.fontScale))
             .fontWeight(FontWeight.Medium)
             .fontColor($r('app.color.text_secondary'))
-            .width(index === 0 ? this.firstColumnWidth() : 0)
-            .layoutWeight(index === 0 ? 0 : 1)
+            .width(index === 0 && !this.stretchFirstColumn() ? this.firstColumnWidth() : 0)
+            .layoutWeight(index === 0 && !this.stretchFirstColumn() ? 0 : 1)
             .maxLines(1)
         }, (col: string, index: number) => 'head-' + index.toString())
         if (this.hasRowOps()) {
@@ -727,6 +738,9 @@ export struct ValuePane {
       .backgroundColor($r('app.color.bg_code'))
         ForEach(this.displayRows(), (row: ValueRow) => {
         Row({ space: 8 }) {
+          // 单元格 key 必须带上真正渲染的文本：ValueRow 不是 @Observed，行内 cell
+          // 改动时 ArkUI 按 key 复用旧 Text 节点，保存后会停在旧值。key 用摘要后的
+          // 显示文本，短且与所见一致，显示变化才重建节点。
           ForEach(row.cells, (cell: string, index: number) => {
             Row({ space: 3 }) {
               Text(cellHasStructure(cell) ? cellSummary(cell) : cell)
@@ -748,9 +762,11 @@ export struct ValuePane {
                     (this.valueView.columns[index] || '值') + ' · ' + row.id, cell))
               }
             }
-            .width(index === 0 ? this.firstColumnWidth() : 0)
-            .layoutWeight(index === 0 ? 0 : 1)
-          }, (cell: string, index: number) => row.id + '-' + index.toString())
+            .width(index === 0 && !this.stretchFirstColumn() ? this.firstColumnWidth() : 0)
+            .layoutWeight(index === 0 && !this.stretchFirstColumn() ? 0 : 1)
+          }, (cell: string, index: number) => this.valueEpoch.toString() + '-' +
+            row.id + '-' + index.toString() + '-' +
+            (cellHasStructure(cell) ? cellSummary(cell) : cell))
           if (!this.readOnly &&
             (canEditRow(this.valueView.type, row) || canRemoveRow(this.valueView.type, row))) {
             Row({ space: 6 }) {
@@ -777,7 +793,9 @@ export struct ValuePane {
         .width('100%')
         .padding({ left: 6, right: 6, top: 4, bottom: 4 })
         .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
-      }, (row: ValueRow) => row.id)
+      // 外层 key 也要带 valueEpoch：行 id 不变时 ArkUI 会整行复用子树，
+      // 内层 ForEach 的 key 根本没机会重算，保存后仍显示旧值。
+      }, (row: ValueRow) => this.valueEpoch.toString() + '-' + row.id)
       if (this.valueView.type === 'list') {
         Row({ space: 12 }) {
           SymbolGlyph($r('sys.symbol.chevron_left'))
@@ -1009,13 +1027,19 @@ export struct ValuePane {
                   this.dismissRefreshMenu();
                   this.onRefresh();
                 })
-                SymbolGlyph($r('sys.symbol.chevron_down'))
-                  .id('refresh-menu-trigger')
-                  .fontSize(scaledFont(8, this.fontScale))
-                  .fontColor([$r('app.color.text_secondary')])
-                  .padding({ right: 5, left: 1 })
-                  .accessibilityText('自动刷新设置')
-                  .onClick(() => this.toggleRefreshMenu())
+                // 整个右半胶囊都是下拉触控区：先前只有 8fp 箭头本体可点，
+                // 手指稍偏就落空。id 挂在容器上，菜单锚点也跟着胶囊底边走。
+                Row() {
+                  SymbolGlyph($r('sys.symbol.chevron_down'))
+                    .fontSize(scaledFont(8, this.fontScale))
+                    .fontColor([$r('app.color.text_secondary')])
+                }
+                .id('refresh-menu-trigger')
+                .width(20)
+                .height(24)
+                .justifyContent(FlexAlign.Center)
+                .accessibilityText('自动刷新设置')
+                .onClick(() => this.toggleRefreshMenu())
               }
               .height(24)
               .borderRadius(6)
