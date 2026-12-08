@@ -2564,8 +2564,16 @@ struct Index {
       // 未连接、取消确认、只读拦截都在更早的分支返回，不会执行到这一行。
       this.recordShortcut(text);
       // Router 已在 execute 内部跟踪 SELECT 的库号；这里把它同步到 UI 事实源，
-      // 提示符/键列表/概览/选择器才会跟着变。普通命令库号不变，不会重扫。
+      // 提示符/键列表/概览/选择器才会跟着变。
+      const dbBefore: number = this.currentDb;
       this.syncCurrentDb();
+      // 写命令会改变键集合（SET 新增、DEL 删除、FLUSHDB 清空），若只靠库号变化
+      // 判断重扫就会漏掉这一路：用户在终端写完键，键列表停在写之前的快照，
+      // 非要退出重进才看得见。库号已变时 syncCurrentDb 已经扫过一趟（SELECT/
+      // SWAPDB），这里跳过，避免同一条命令发两遍 SCAN。
+      if (isWriteCommand(args) && this.currentDb === dbBefore) {
+        this.scanKeys(true);
+      }
     } catch (err) {
       this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
         textLine('ERR ' + (err as Error).message, 'err')]);

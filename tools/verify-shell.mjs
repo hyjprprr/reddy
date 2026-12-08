@@ -2250,6 +2250,10 @@ const treeMod = await load('shell/KeyTree.ts');
     /this\.loadServerInfo\(false\)/.test(indexSrc));
   ok('普通命令执行后也同步库号（SELECT 命令走同一路径）',
     /await session\.getRouter\(\)\.execute\(args, 8000\)[\s\S]{0,400}this\.syncCurrentDb\(\)/.test(indexSrc));
+  ok('终端写命令后重扫键列表（写完的键不再停在旧快照）',
+    /const dbBefore: number = this\.currentDb;[\s\S]{0,120}this\.syncCurrentDb\(\);[\s\S]{0,500}if \(isWriteCommand\(args\) && this\.currentDb === dbBefore\) \{[\s\S]{0,80}this\.scanKeys\(true\);/.test(indexSrc));
+  ok('诊断日志不残留在发布代码里',
+    !/DIAG scan/.test(indexSrc));
   ok('切库失败保持原状并提示',
     /private async switchDatabase\(db: number\)/.test(indexSrc) &&
     /if \(!selectSucceeded\(textOf\(reply\), reply instanceof RespErrorReply\)\)/.test(indexSrc) &&
@@ -2679,6 +2683,21 @@ const treeMod = await load('shell/KeyTree.ts');
     /\$r\('app\.color\.type_bitmap'\)/.test(overlay) &&
     /constraintSize\(\{ minHeight: CONTENT_MIN_H, maxHeight: CONTENT_MAX_H \}\)/.test(overlay) &&
     !/'#0284C7'|'#7C3AED'|'#15803D'|'#667085'|\.height\(216\)/.test(overlay));
+  // 值查看浮层曾套一层无高度的垂直 Scroll：内容被撑开且手势被吞，外层
+  // ModalCard 的 Scroll 收不到 PanGesture，表现为内容越界后滚不动。
+  // 现在 inspectContent 只保留视图 tab 的横向 Scroll，垂直滚动交给外壳。
+  {
+    const inspectFrom = overlay.search(/@Builder\s+inspectContent\(\)/);
+    const inspectBody = overlay.slice(
+      inspectFrom,
+      overlay.search(/@Builder\s+editContent\(\)/));
+    ok('值查看浮层不嵌套垂直 Scroll（滚动统一交给 ModalCard）',
+      inspectBody.length > 0 &&
+      (inspectBody.match(/Scroll\(\)/g) || []).length === 1 &&
+      /\.scrollable\(ScrollDirection\.Horizontal\)/.test(inspectBody) &&
+      !/\.scrollBar\(BarState\.Auto\)/.test(inspectBody) &&
+      /垂直滚动统一由 ModalCard 的 Scroll 负责/.test(overlay));
+  }
   ok('日志详情卡改共享宽度阶且去掉钉死高度与字符关闭',
     /desiredWidth: W_LOG_DETAIL/.test(logs) &&
     /ModalCard\(\{/.test(logs) &&

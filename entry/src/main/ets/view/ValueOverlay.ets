@@ -364,91 +364,90 @@ export struct ValueOverlay {
       }
       .width('100%')
 
-      Scroll() {
-        Column({ space: 10 }) {
-          if (this.model.inspectFormat.steps.length > 1) {
-            Row({ space: 6 }) {
-              ForEach(this.model.inspectFormat.steps, (step: ChainStep, index: number) => {
-                Text(step.label)
-                  .fontSize(scaledFont(10, this.fontScale))
-                  .fontColor(index === this.model.inspectFormat.layer
-                    ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                  .padding({ left: 7, right: 7, top: 4, bottom: 4 })
-                  .borderRadius(5)
-                  .backgroundColor(index === this.model.inspectFormat.layer
-                    ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-                  .onClick(() => this.model.selectInspectLayer(index))
-              }, (step: ChainStep, index: number) => 'ovlayer-' + index.toString())
-            }
-            .width('100%')
-          }
-          // 视图标签比弹窗宽度多，横向可滚动才能选到 Hex/Base64。
-          // Row 不设宽度（由内容撑开）+ 每个标签不收缩，Scroll 才能滚到底。
-          Scroll() {
-            Row({ space: 6 }) {
-              ForEach(CELL_VIEWS, (id: string) => {
-                Text(cellViewLabel(id))
-                  .fontSize(scaledFont(10, this.fontScale))
-                  .fontColor(id === this.model.inspectFormat.format
-                    ? $r('app.color.accent') : $r('app.color.text_secondary'))
-                  .padding({ left: 7, right: 7, top: 4, bottom: 4 })
-                  .borderRadius(5)
-                  .flexShrink(0)
-                  .backgroundColor(id === this.model.inspectFormat.format
-                    ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
-                  .onClick(() => this.model.switchInspectFormat(id))
-              }, (id: string) => 'ovview-' + id)
-            }
+      // 垂直滚动统一由 ModalCard 的 Scroll 负责。这里曾套一层无高度的 Scroll，
+      // 它把内容完整撑开并吞掉 PanGesture，外层 ModalCard 的 Scroll 反而收不到
+      // 滑动手势，表现为内容越界后滚不动。只有视图 tab 的横向 Scroll 需要保留。
+      Column({ space: 10 }) {
+        if (this.model.inspectFormat.steps.length > 1) {
+          Row({ space: 6 }) {
+            ForEach(this.model.inspectFormat.steps, (step: ChainStep, index: number) => {
+              Text(step.label)
+                .fontSize(scaledFont(10, this.fontScale))
+                .fontColor(index === this.model.inspectFormat.layer
+                  ? $r('app.color.accent') : $r('app.color.text_secondary'))
+                .padding({ left: 7, right: 7, top: 4, bottom: 4 })
+                .borderRadius(5)
+                .backgroundColor(index === this.model.inspectFormat.layer
+                  ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
+                .onClick(() => this.model.selectInspectLayer(index))
+            }, (step: ChainStep, index: number) => 'ovlayer-' + index.toString())
           }
           .width('100%')
-          .scrollable(ScrollDirection.Horizontal)
-          .scrollBar(BarState.Off)
-          .edgeEffect(EdgeEffect.Spring)
-
-          if (this.model.inspectFormat.note.length > 0) {
-            Text(this.model.inspectFormat.note)
-              .fontSize(scaledFont(10, this.fontScale))
-              .fontColor($r('app.color.text_tertiary'))
-              .lineHeight(14)
-              .width('100%')
+        }
+        // 视图标签比弹窗宽度多，横向可滚动才能选到 Hex/Base64。
+        // Row 不设宽度（由内容撑开）+ 每个标签不收缩，Scroll 才能滚到底。
+        Scroll() {
+          Row({ space: 6 }) {
+            ForEach(CELL_VIEWS, (id: string) => {
+              Text(cellViewLabel(id))
+                .fontSize(scaledFont(10, this.fontScale))
+                .fontColor(id === this.model.inspectFormat.format
+                  ? $r('app.color.accent') : $r('app.color.text_secondary'))
+                .padding({ left: 7, right: 7, top: 4, bottom: 4 })
+                .borderRadius(5)
+                .flexShrink(0)
+                .backgroundColor(id === this.model.inspectFormat.format
+                  ? $r('app.color.accent_soft') : $r('app.color.bg_code'))
+                .onClick(() => this.model.switchInspectFormat(id))
+            }, (id: string) => 'ovview-' + id)
           }
-          Column() {
-            if (this.model.inspectFormat.lines.length > 0) {
-              this.richContent()
-            } else {
-              Text(this.model.inspectFormat.text)
-                .fontSize(scaledFont(this.monoSize, this.fontScale))
-                .fontFamily('HarmonyOS Sans Mono')
-                .fontColor($r('app.color.text_primary'))
-                .copyOption(CopyOptions.LocalDevice)
-                .width('100%')
-            }
-          }
-          .width('100%')
-          .padding(6)
-          .backgroundColor($r('app.color.bg_code'))
-          .border({ width: 1, color: $r('app.color.border_strong') })
-          .borderRadius(8)
-
-          Row({ space: 10 }) {
-            this.copyLink('ov-copy-render',
-              this.model.inspectFormat.text.length > 0
-                ? this.model.inspectFormat.text : this.model.inspectRaw,
-              '复制内容', '内容', true)
-            this.copyLink('ov-copy-raw', this.model.inspectRaw, '复制文本', '文本', false)
-          }
-          .width('100%')
-          .padding({ top: 2 })
         }
         .width('100%')
-        // 内层不再加左右 padding：标题与角标行在外层 Column（只有 ModalCard
-        // 的 PAD_MODAL），这里再 padding 12 会让 tab/内容/复制整体右缩一截，
-        // 和标题角标对不齐。保持 0 才能让四层共用同一条左边缘。
-        .padding({ top: 10, bottom: 12 })
-        .alignItems(HorizontalAlign.Start)
+        .scrollable(ScrollDirection.Horizontal)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+
+        if (this.model.inspectFormat.note.length > 0) {
+          Text(this.model.inspectFormat.note)
+            .fontSize(scaledFont(10, this.fontScale))
+            .fontColor($r('app.color.text_tertiary'))
+            .lineHeight(14)
+            .width('100%')
+        }
+        Column() {
+          if (this.model.inspectFormat.lines.length > 0) {
+            this.richContent()
+          } else {
+            Text(this.model.inspectFormat.text)
+              .fontSize(scaledFont(this.monoSize, this.fontScale))
+              .fontFamily('HarmonyOS Sans Mono')
+              .fontColor($r('app.color.text_primary'))
+              .copyOption(CopyOptions.LocalDevice)
+              .width('100%')
+          }
+        }
+        .width('100%')
+        .padding(6)
+        .backgroundColor($r('app.color.bg_code'))
+        .border({ width: 1, color: $r('app.color.border_strong') })
+        .borderRadius(8)
+
+        Row({ space: 10 }) {
+          this.copyLink('ov-copy-render',
+            this.model.inspectFormat.text.length > 0
+              ? this.model.inspectFormat.text : this.model.inspectRaw,
+            '复制内容', '内容', true)
+          this.copyLink('ov-copy-raw', this.model.inspectRaw, '复制文本', '文本', false)
+        }
+        .width('100%')
+        .padding({ top: 2 })
       }
-      .scrollBar(BarState.Auto)
-      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
+      // 内层不再加左右 padding：标题与角标行在外层 Column（只有 ModalCard
+      // 的 PAD_MODAL），这里再 padding 12 会让 tab/内容/复制整体右缩一截，
+      // 和标题角标对不齐。保持 0 才能让四层共用同一条左边缘。
+      .padding({ top: 10, bottom: 12 })
+      .alignItems(HorizontalAlign.Start)
     }
     .width('100%')
   }
