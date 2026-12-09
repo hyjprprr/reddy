@@ -20,6 +20,7 @@ import { DataSelfCheck } from '../data/DataSelfCheck';
 import { FormatSelfCheck } from '../format/FormatSelfCheck';
 import { RespValue, RespBulk, RespErrorReply } from '../protocol/resp/RespValue';
 import common from '@ohos.app.ability.common';
+import { toastDone, toastFail } from './ActionToast';
 
 /**
  * 诊断页。
@@ -243,8 +244,10 @@ export struct DiagPane {
       const profile: ConnectionProfile = ConnectionProfile.fromOptions(options, id);
       await ProfileStore.save(context, profile, options.password);
       this.savedHint = '已保存连接配置（密码写入安全存储）';
+      toastDone(this.savedHint);
     } catch (err) {
       this.savedHint = '保存连接配置失败：' + (err as Error).message;
+      toastFail(this.savedHint);
     }
   }
 
@@ -254,6 +257,7 @@ export struct DiagPane {
       this.exclusive = null;
       this.subActive = false;
       this.subState = '已取消订阅（独占连接已关闭）';
+      toastDone(this.subState);
       return;
     }
     const options: ConnectionOptions = new ConnectionOptions(this.host, Number(this.port));
@@ -279,9 +283,11 @@ export struct DiagPane {
       this.exclusive = session;
       this.subActive = true;
       this.subState = '已订阅 reddy:demo（独立连接，主连接可继续执行命令）';
+      toastDone('已订阅 reddy:demo');
     } catch (err) {
       await session.close();
       this.subState = '订阅失败：' + (err as Error).message;
+      toastFail(this.subState);
     }
   }
 

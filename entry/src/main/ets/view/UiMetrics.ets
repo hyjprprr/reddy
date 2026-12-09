@@ -31,6 +31,8 @@ export const CONTENT_MAX_H: number = 280;
 export const MODAL_MAX_H: number = 640;
 /** 视口到弹窗的垂直留白（上下合计）。 */
 export const VIEWPORT_INSET_V: number = 48;
+/** 居中弹窗的顶部留白：与底部 dock 让位共同限定可用区域。 */
+export const OVERLAY_TOP_INSET: number = 24;
 
 // ---------------------------------------------------------------- 间距
 /** 组内间距：徽章与文字、图标与标题。 */
@@ -72,6 +74,8 @@ export const ICON_SLOT_W: number = 16;
 export const OVERLAY_MAX_RATIO: number = 0.92;
 /** 根页面写入的视口宽度（vp）：弹窗在打开前据此夹宽度。 */
 export const VIEWPORT_WIDTH_KEY: string = 'ui.viewportWidth';
+/** 根页面写入的底部让位（vp）：dock 显隐、键盘与安全区由此统一传给弹窗。 */
+export const BOTTOM_INSET_KEY: string = 'ui.bottomInset';
 
 // ---------------------------------------------------------------- 层级
 export const Z_INLINE_MENU: number = 10;
@@ -101,6 +105,26 @@ export function capOverlayHeight(viewportHeight: number): number {
     return 0;
   }
   return Math.min(viewportHeight - VIEWPORT_INSET_V, MODAL_MAX_H);
+}
+
+/**
+ * 居中弹窗的高度上限：视口减底部让位与顶部留白，再压到全局上限。
+ *
+ * bottomInset 已包含 dock、安全区与键盘分支；弹窗只在可用区域内居中，
+ * 不因为 dock 出现而下移贴底。
+ */
+export function capCenteredOverlayHeight(viewportHeight: number, bottomInset: number): number {
+  const available: number = viewportHeight - Math.max(0, bottomInset) - OVERLAY_TOP_INSET;
+  return available > 0 ? Math.min(available, MODAL_MAX_H) : 0;
+}
+
+/**
+ * 居中弹窗的上移边距：把卡片中心从视口中心挪到可用区域中心。
+ *
+ * 结果 = bottomInset − 顶部留白；dock 隐藏时为 0，卡片回到视口正中。
+ */
+export function centeredOverlayBottomMargin(bottomInset: number): number {
+  return Math.max(0, bottomInset - OVERLAY_TOP_INSET);
 }
 
 /**

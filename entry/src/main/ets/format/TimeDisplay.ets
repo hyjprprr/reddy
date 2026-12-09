@@ -54,6 +54,29 @@ export function formatTimestamp(epochMs: number, mode: string, localOffsetMinute
     (mode === TIME_UTC ? ' UTC' : ' 本地');
 }
 
+/**
+ * 消息时间码 `HH:mm:ss.SSS`（本地时区）。
+ *
+ * 调用方用 `systemDateTime.getTime()` 提供毫秒、用 `new Date().getTimezoneOffset()` 提供偏移；
+ * 这里只做换算，便于在 Node 单测里逐条断言，也让消息流与终端回显共用一套时间源。
+ */
+export function formatClockMs(epochMs: number, localOffsetMinutes: number): string {
+  // getTimezoneOffset() 东八区返回 -480：本地时间 = UTC + (-offset) 分钟
+  const shifted: number = epochMs - localOffsetMinutes * 60000;
+  const seconds: number = Math.floor(shifted / 1000);
+  let days: number = Math.floor(seconds / 86400);
+  let rem: number = seconds - days * 86400;
+  if (rem < 0) {
+    rem += 86400;
+    days -= 1;
+  }
+  const millis: number = ((shifted % 1000) + 1000) % 1000;
+  const hour: number = Math.floor(rem / 3600);
+  const minute: number = Math.floor((rem % 3600) / 60);
+  const second: number = rem % 60;
+  return pad(hour, 2) + ':' + pad(minute, 2) + ':' + pad(second, 2) + '.' + pad(millis, 3);
+}
+
 /** TTL 展示：相对时间保留秒数，绝对时间换算成到期时刻。 */
 export function formatTtl(ttl: number, nowMs: number, mode: string, offsetMinutes: number): string {
   if (ttl === -1) {

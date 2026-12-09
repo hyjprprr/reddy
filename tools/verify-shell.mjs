@@ -67,6 +67,11 @@ await copyTree('entry/src/main/ets/theme', 'theme');
 // 它只依赖同样纯 TS 的 ConnectionOptions，不会碰到 @kit 模块。
 await copyTree('entry/src/main/ets/storage', 'storage');
 await copyTree('entry/src/main/ets/service/connection', 'service/connection');
+// 格式层的时间换算为纯逻辑，发布/订阅消息时间码要逐条断言
+await copyTree('entry/src/main/ets/format', 'format');
+// 弹窗几何纯函数与共享 bottomInset 常量来自 view/UiMetrics：本组只加载该文件，
+// 其余 ArkUI 组件不会被 Node 引入。
+await copyTree('entry/src/main/ets/view', 'view');
 
 const load = (rel) => import(pathToFileURL(join(OUT, rel)).href);
 
@@ -82,6 +87,10 @@ const entryMod = await load('shell/ConnEntry.ts');
 const profileMod = await load('storage/ConnectionProfile.ts');
 const dbSwitchMod = await load('service/connection/DbSwitch.ts');
 const treeMod = await load('shell/KeyTree.ts');
+const pubSubMod = await load('shell/PubSubModel.ts');
+const streamMod = await load('shell/StreamModel.ts');
+const timeDisplayMod = await load('format/TimeDisplay.ts');
+const syntaxMod = await load('format/MessageSyntax.ts');
 
 // ---------------------------------------------------------------- 断点
 {
@@ -114,6 +123,11 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('PC 侧边轨带文字', pc.railLabels);
 
   eq('断点文案', bp.breakpointLabel(bp.BP_EXPANDED), '三栏');
+  const phonePubsub = bp.planFor(430, bp.SCREEN_PUBSUB);
+  eq('手机工作台仍按单栏算', phonePubsub.columns, 1);
+  eq('工作台屏幕标识独立', bp.SCREEN_PUBSUB, 'pubsub');
+  eq('频道分段标识', bp.PUBSUB_SEG_CHANNEL, 'channel');
+  eq('Stream 分段标识', bp.PUBSUB_SEG_STREAM, 'stream');
 
   // 拖拽夹紧：值栏必须留够 320
   eq('连接栏下限', bp.clampConnsWidth(100, 1280, 320), bp.PANE_CONNS_MIN);
@@ -172,6 +186,15 @@ const treeMod = await load('shell/KeyTree.ts');
   eq('面包屑', crumb.describe('prod-cache'), 'prod-cache › 键 › order:9');
   const bare = new navMod.ShellNav();
   eq('未选连接的面包屑', bare.describe(''), '未选择连接');
+
+  const workbench = new navMod.ShellNav();
+  eq('进入工作台落在 pubsub 层', workbench.openWorkbench(), 'pubsub');
+  eq('进入工作台深度 2', workbench.depth(), 2);
+  eq('重复进入工作台不叠层', workbench.openWorkbench(), 'pubsub');
+  eq('重复进入后仍深度 2', workbench.depth(), 2);
+  eq('工作台面包屑', workbench.describe('prod'), 'prod › 订阅 / 发布');
+  eq('离开工作台回到根', workbench.closeWorkbench(), 'conns');
+  eq('离开后深度 1', workbench.depth(), 1);
   done();
 }
 
@@ -1178,7 +1201,8 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('设置栏目高亮平滑过渡', /sectionItem\(label[\s\S]{0,700}\.animation\(\{ duration: 200/.test(settings));
   ok('外观三选高亮平滑过渡', /themeMode === mode[\s\S]{0,300}\.animation\(\{ duration: 200/.test(settings));
   ok('顶层导航切换带内容动效', (index.match(/\.transition\(this\.paneTransition\(\)\)/g) || []).length >= 8);
-  ok('键|服务器子页签高亮过渡', /connSubTab\(label[\s\S]{0,900}\.animation\(\{ duration: 200/.test(index));
+  ok('键|服务器子页签为铺满 pill 选中态（实色+描边）',
+    /connSubTab\(label[\s\S]{0,400}\.backgroundColor\(this\.connTab === target\s*\? \$r\('app\.color\.bg_surface'\) : Color\.Transparent\)/.test(index));
   // 栏目高亮是滑动滑块：从原位置滑向新位置，途中先鼓再收（放大镜手感）
   const railSeg = parts.slice(parts.indexOf('export struct AppRail'), parts.indexOf('export struct AppTabBar'));
   const dockSeg = parts.slice(parts.indexOf('export struct AppTabBar'), parts.indexOf('export struct Chevron'));
@@ -1195,11 +1219,13 @@ const treeMod = await load('shell/KeyTree.ts');
   ok('设置栏目高亮滑块滑动+放大', settings.includes('syncIndicator(true)') &&
     settings.includes('indScale = 1.22') &&
     settings.includes('.position({ x: this.indX, y: this.indY })'));
-  ok('键|服务器高亮滑块等高滑动+1px描边（无放大/单侧阴影）',
-    index.includes('syncSubIndicator(true)') &&
-    !index.includes('subIndScale') &&
-    !index.includes('subIndTimer') &&
-    /\.height\(CONTROL_H\)[\s\S]{0,220}\.border\(\{ width: 1, color: \$r\('app\.color\.border_default'\) \}\)[\s\S]{0,120}\.position\(\{ x: this\.subIndX, y: 0 \}\)/.test(index));
+  ok('键|服务器分段控件改为铺满双 pill（与订阅页一致）',
+    !index.includes('syncSubIndicator') && !index.includes('subIndX') &&
+    !index.includes('subTabsWidth') &&
+    /connSubTab\(label: string, target: string\)[\s\S]{0,400}\.borderRadius\(RADIUS_CONTROL\)[\s\S]{0,160}\.border\(\{ width: this\.connTab === target \? 1 : 0,/
+      .test(index) &&
+    /connSubTabs\(\)[\s\S]{0,320}\.backgroundColor\(\$r\('app\.color\.bg_surface_tertiary'\)\)/
+      .test(index));
   ok('日志过滤档高亮滑块滑动+放大', logView.includes('syncFilterIndicator(true)') &&
     logView.includes('fIndScale = 1.22') &&
     logView.includes('chipW.set(f.key'));
@@ -1424,17 +1450,14 @@ const treeMod = await load('shell/KeyTree.ts');
     /onDeleteKey: \(key: string\) => void/.test(keyPane));
   ok('键页默认树模式', index.includes('@State treeMode: boolean = true'));
   ok('删除键失败时行保留', /删除键失败/.test(index) && /removeKey\(key\)/.test(index));
-  ok('概览子页签在第一位', /connSubTab\('概览', 'server'\)\s*\n\s*this\.connSubTab\('键', 'keys'\)/.test(index) &&
-    /this\.connTab === 'keys' \? itemW \+ 6 : 0/.test(index));
-  ok('子页签统一为 200vp 居中的分段轨道',
-    /subTabsWidth\(\): Length \{\s*return 200;/.test(index) &&
-    /\.width\(this\.subTabsWidth\(\)\)/.test(index) &&
-    /\.height\(40\)\s*\.justifyContent\(FlexAlign\.Center\)/.test(index) &&
-    // 连续轨道底色 + 等高实色滑块/1px 描边，不再是两枚游离胶囊或带阴影的高光块
-    /borderRadius\(RADIUS_CONTROL\)\s*\.backgroundColor\(\$r\('app\.color\.bg_surface_tertiary'\)\)/.test(index) &&
-    /backgroundColor\(\$r\('app\.color\.bg_surface'\)\)\s*\.border\(\{ width: 1/.test(index) &&
-    // 指示器按新内边距推算
-    /const itemW: number = \(this\.subRowW - 8 - 6\) \/ 2/.test(index));
+  ok('概览子页签在第一位', /connSubTab\('概览', 'server'\)/.test(index) &&
+    index.indexOf("connSubTab('概览', 'server')") < index.indexOf("connSubTab('键', 'keys')"));
+  ok('子页签统一为订阅页铺满双 pill（无 200vp 轨道/滑动垫）',
+    !index.includes('subTabsWidth') && !index.includes('subRowW') &&
+    // 铺满整行 + 底色容器 + 两枚带 1px 选中描边的 pill
+    /connSubTabs\(\)[\s\S]{0,260}\.width\('100%'\)\s*\.padding\(\{ left: 12, right: 12, top: 8, bottom: 8 \}\)\s*\.backgroundColor\(\$r\('app\.color\.bg_surface_tertiary'\)\)/.test(index) &&
+    /\.borderRadius\(RADIUS_CONTROL\)/.test(index) &&
+    /this\.connTab === target \? 1 : 0/.test(index));
   done();
 }
 
@@ -1745,10 +1768,10 @@ const treeMod = await load('shell/KeyTree.ts');
     !settingsPane.includes('默认刷新频率（下次连接生效）') &&
     !settingsPane.includes("['0', '1', '3', '5', '10', '30']"));
   ok('复制写入剪贴板后明确 toast 成功或失败',
-    /import \{ promptAction(?:, [A-Za-z]+)* \} from '@kit\.ArkUI'/.test(valuePane) &&
+    /import \{ toastDone, toastFail \} from '\.\/ActionToast'/.test(valuePane) &&
     valuePane.includes(" pasteboard.getSystemPasteboard().setDataSync(") &&
-    /promptAction\.showToast\(\{ message: label \+ '已复制', duration: 1800 \}\)/.test(valuePane) &&
-    /promptAction\.showToast\(\{ message: label \+ '复制失败：' \+ reason, duration: 3000 \}\)/.test(valuePane) &&
+    /toastDone\(label \+ '已复制'\)/.test(valuePane) &&
+    /toastFail\(label \+ '复制失败：' \+ reason\)/.test(valuePane) &&
     valuePane.includes("this.copyText(text, '值')"));
   ok('复制入口按下时有高光阴影与缩放反馈',
     valuePane.includes("@State private copyPressed: string = ''") &&
@@ -2193,7 +2216,8 @@ const treeMod = await load('shell/KeyTree.ts');
     /this\.focused \|\| this\.value\.length > 0 \? -5 : 7/.test(floatSrc) &&
     /\.hitTestBehavior\(HitTestMode\.None\)/.test(floatSrc) &&
     /\.clip\(false\)/.test(floatSrc) &&
-    /\.height\(30\)/.test(floatSrc));
+    /private singleHeight\(\): number/.test(floatSrc) &&
+    /\.height\(this\.singleHeight\(\)\)/.test(floatSrc));
   ok('证书配置项暂不引入，避免安全降级开关',
     !/跳过证书验证|rejectUnauthorized|caCert|clientCert|clientKey/.test(connSrc));
   ok('新建重置、编辑回显两条路径均覆盖 TLS 选择',
@@ -2656,7 +2680,8 @@ const treeMod = await load('shell/KeyTree.ts');
     !/'#33000000'|'#66000000'/.test(frame));
   ok('模态卡宽度 92% 封顶、高度取共享封顶函数',
     /maxWidth: '92%'/.test(frame) &&
-    /capOverlayHeight\(this\.viewportH\)/.test(frame) &&
+    /capCenteredOverlayHeight\(this\.viewportH, this\.bottomInset\)/.test(frame) &&
+    /margin\(\{ bottom: centeredOverlayBottomMargin\(this\.bottomInset\) \}\)/.test(frame) &&
     /contentMaxH\(\)/.test(frame));
   ok('模态卡入场取焦点、退出归还根容器',
     /focusControl\.requestFocus\(this\.closeButtonId\)/.test(frame) &&
@@ -2809,6 +2834,771 @@ const treeMod = await load('shell/KeyTree.ts');
       .every((key) => rootHvigor.includes("'" + key + "'")));
   ok('local.properties 被 gitignore 排除（签名材料不入库）',
     rootGitignore.includes('/local.properties'));
+  done();
+}
+
+// ---------------------------------------------------------------- 发布/订阅订阅模型
+{
+  const done = group('发布/订阅订阅模型');
+  const SS = pubSubMod.SubscriptionSet;
+  const set = new SS();
+  eq('初始为空', set.size(), 0);
+  eq('新增精确频道成功', set.add(pubSubMod.SUB_EXACT, 'orders:paid'), true);
+  eq('重复订阅同一频道被去重', set.add(pubSubMod.SUB_EXACT, 'orders:paid'), false);
+  eq('去重后仍只有一条', set.size(), 1);
+  eq('同名模式可与频道共存', set.add(pubSubMod.SUB_PATTERN, 'orders:paid'), true);
+  eq('精确与模式共存共两条', set.size(), 2);
+  eq('精确退订成功', set.remove(pubSubMod.SUB_EXACT, 'orders:paid'), true);
+  eq('重复退订返回 false', set.remove(pubSubMod.SUB_EXACT, 'orders:paid'), false);
+  eq('退订模式后清空', set.remove(pubSubMod.SUB_PATTERN, 'orders:paid'), true);
+  eq('全部退订后为空', set.size(), 0);
+
+  set.add(pubSubMod.SUB_EXACT, 'a');
+  set.add(pubSubMod.SUB_PATTERN, 'b:*');
+  const cmds = set.subscribeCommands();
+  eq('订阅命令两条', cmds.length, 2);
+  eq('精确订阅命令', JSON.stringify(cmds[0]), JSON.stringify(['SUBSCRIBE', 'a']));
+  eq('模式订阅命令', JSON.stringify(cmds[1]), JSON.stringify(['PSUBSCRIBE', 'b:*']));
+  const snap = set.all();
+  snap.pop();
+  eq('all() 返回副本，外部改动不影响内部', set.size(), 2);
+  set.clear();
+  eq('clear 后为空', set.size(), 0);
+
+  // 消息构造：确认帧不进消息流，pmessage 展示真实频道并保留命中模式
+  eq('subscribe 确认帧被忽略', pubSubMod.messageFromFrame(['subscribe', 'x', '1'], 't'), null);
+  eq('pong 被忽略', pubSubMod.messageFromFrame(['pong'], 't'), null);
+  const exact = pubSubMod.messageFromFrame(['message', 'orders:paid', 'hello'], '10:00:00.000');
+  ok('精确消息构造成功', exact !== null);
+  eq('精确消息频道', exact.channel, 'orders:paid');
+  eq('精确消息无模式', exact.pattern, '');
+  eq('精确消息非模式命中', exact.isPatternHit(), false);
+  eq('精确消息展示频道', exact.displayChannel(), 'orders:paid');
+  const pat = pubSubMod.messageFromFrame(['pmessage', 'sensor:*', 'sensor:temp', '26'], 't');
+  ok('模式消息构造成功', pat !== null);
+  eq('模式消息展示真实频道而非模式', pat.channel, 'sensor:temp');
+  eq('模式消息保留命中模式', pat.pattern, 'sensor:*');
+  eq('模式消息标记命中', pat.isPatternHit(), true);
+  eq('模式消息展示频道', pat.displayChannel(), 'sensor:temp');
+
+  // 组合过滤：频道与关键词同时满足，原始数组不变
+  const msgs = [
+    new pubSubMod.PubMessage('message', 'orders:paid', '', 'refund ok', 't1'),
+    new pubSubMod.PubMessage('message', 'orders:paid', '', 'paid only', 't2'),
+    new pubSubMod.PubMessage('message', 'cache:invalidate', '', 'refund all', 't3')
+  ];
+  eq('空过滤返回全部', pubSubMod.filterMessages(msgs, '', '').length, 3);
+  eq('仅频道过滤', pubSubMod.filterMessages(msgs, 'orders', '').length, 2);
+  eq('频道+关键词组合过滤', pubSubMod.filterMessages(msgs, 'orders', 'refund').length, 1);
+  eq('过滤不改原数组', msgs.length, 3);
+  eq('大小写不敏感', pubSubMod.filterMessages(msgs, 'ORDERS', 'REFUND').length, 1);
+  eq('确认帧判定 subscribe', pubSubMod.isAcknowledgement(['subscribe', 'x', '1']), true);
+  eq('确认帧判定 message 为 false', pubSubMod.isAcknowledgement(['message', 'x', 'y']), false);
+
+  eq('发布频道为空校验', pubSubMod.validatePublish('', 'hi'), '请填写目标频道');
+  eq('发布内容为空校验', pubSubMod.validatePublish('c', ''), '请填写消息内容');
+  eq('发布内容合法', pubSubMod.validatePublish('c', 'hi'), '');
+
+  const receipt = new pubSubMod.PublishReceipt('orders:paid', 'paid', 2, '10:00:00.000');
+  eq('回执文案', receipt.detail(), '已送达 2 个订阅端 · 10:00:00.000');
+  eq('近期发布摘要', receipt.summary(), 'orders:paid · paid');
+  const longReceipt = new pubSubMod.PublishReceipt('c', 'x'.repeat(100), 1, 't');
+  eq('近期发布摘要截断', longReceipt.summary().endsWith('…'), true);
+  const recent = pubSubMod.rememberPublish([receipt], longReceipt, 5);
+  eq('新回执插在最前', recent[0], longReceipt);
+  eq('旧回执保留', recent[1], receipt);
+  eq('近期发布上限', pubSubMod.rememberPublish(recent, receipt, 2).length, 2);
+
+  // 时间码：东八区偏移 -480，毫秒位保留
+  eq('时间码格式', timeDisplayMod.formatClockMs(0, -480), '08:00:00.000');
+  eq('时间码毫秒位', timeDisplayMod.formatClockMs(1234, 0), '00:00:01.234');
+  // parsePushFrame 必须保留 pmessage 的命中模式（源码契约，模块依赖 @kit 无法在 Node 直接加载）
+  const ecSrc = await readFile(
+    join(ROOT, 'entry/src/main/ets/service/connection/ExclusiveCommand.ets'), 'utf8');
+  ok('parsePushFrame 保留 pmessage 模式字段',
+    ecSrc.includes('message.pattern = textOf(items[1])'));
+  done();
+}
+
+// ---------------------------------------------------------------- Stream 工作台模型
+{
+  const done = group('Stream 工作台模型');
+  const e1 = new streamMod.StreamEntry('1712345600000-0', [['event', 'created']]);
+  const e2 = new streamMod.StreamEntry('1712345600001-0', [['event', 'paid'], ['amount', '128']]);
+  eq('entry 字段数', e1.fieldCount(), 1);
+  eq('entry 字段数两条', e2.fieldCount(), 2);
+  eq('计数同源：两条 entry', streamMod.countEntries([e1, e2]), 2);
+  eq('计数同源：空列表', streamMod.countEntries([]), 0);
+
+  const xadd = streamMod.xaddCommand('stream:orders', [['event', 'created'], ['id', 'S1']]);
+  eq('XADD 用服务端 ID', JSON.stringify(xadd),
+    JSON.stringify(['XADD', 'stream:orders', '*', 'event', 'created', 'id', 'S1']));
+  eq('XADD key 为空校验', streamMod.validateXadd('', [['a', 'b']]), '请填写 stream key');
+  eq('XADD 无字段校验', streamMod.validateXadd('k', []), '请填写至少一个字段');
+  eq('XADD 字段名为空校验', streamMod.validateXadd('k', [['', 'b']]), '字段名不能为空');
+  eq('XADD 字段值为空校验', streamMod.validateXadd('k', [['a', '']]), '字段值不能为空');
+  eq('XADD 合法', streamMod.validateXadd('k', [['a', 'b']]), '');
+  eq('XACK 命令', JSON.stringify(streamMod.xackCommand('k', 'g', '1-0')),
+    JSON.stringify(['XACK', 'k', 'g', '1-0']));
+
+  const g = streamMod.groupFromPairs([['name', 'billing'], ['consumers', '2'], ['pending', '3'], ['lag', '5']]);
+  eq('消费组名', g.name, 'billing');
+  eq('消费组消费者数', g.consumers, 2);
+  eq('消费组 pending', g.pending, 3);
+  eq('消费组 lag', g.lag, 5);
+  eq('消费组 lag 文本', g.lagText(), '5');
+  const gNoLag = streamMod.groupFromPairs([['name', 'notify'], ['consumers', '1'], ['pending', '0']]);
+  eq('lag 缺失记 -1', gNoLag.lag, -1);
+  eq('lag 缺失展示未知而非零', gNoLag.lagText(), '未知');
+
+  const pending = [e1, e2];
+  const gAck = new streamMod.ConsumerGroup('g', 1, 2, 0);
+  eq('确认存在条目', streamMod.ackPending(pending, gAck, '1712345600000-0'), true);
+  eq('确认后 pending 列表剩一条', pending.length, 1);
+  eq('确认后计数减一', gAck.pending, 1);
+  eq('重复确认返回 false', streamMod.ackPending(pending, gAck, '1712345600000-0'), false);
+  eq('重复确认计数不变', gAck.pending, 1);
+
+  const p1 = new streamMod.PendingEntry('1712345600000-0', 'c1', 4200, 3);
+  eq('pending 消费者', p1.consumer, 'c1');
+  eq('pending 投递次数', p1.deliveries, 3);
+  eq('pending 空闲秒', p1.idleText(), '4.2s');
+  eq('pending 空闲分钟', new streamMod.PendingEntry('1-0', 'c1', 125000, 1).idleText(), '2m');
+  eq('pending 空闲小时', new streamMod.PendingEntry('1-0', 'c1', 7200000, 1).idleText(), '2h');
+  eq('pending 可被 XACK 移除', streamMod.ackPending([p1], gAck, p1.id), true);
+
+  // 消费侧：命令生成、校验、轮询合并与认领
+  eq('XGROUP CREATE 命令', JSON.stringify(streamMod.xgroupCreateCommand('k', 'g')),
+    JSON.stringify(['XGROUP', 'CREATE', 'k', 'g', '0', 'MKSTREAM']));
+  eq('XGROUP DESTROY 命令', JSON.stringify(streamMod.xgroupDestroyCommand('k', 'g')),
+    JSON.stringify(['XGROUP', 'DESTROY', 'k', 'g']));
+  eq('XREADGROUP 读新消息', JSON.stringify(
+    streamMod.xreadGroupCommand('k', 'g', 'c1', 5, true)),
+    JSON.stringify(['XREADGROUP', 'GROUP', 'g', 'c1', 'COUNT', '5', 'STREAMS', 'k', '>']));
+  eq('XREADGROUP 读自身 pending', JSON.stringify(
+    streamMod.xreadGroupCommand('k', 'g', 'c1', 0, false)),
+    JSON.stringify(['XREADGROUP', 'GROUP', 'g', 'c1', 'COUNT',
+      streamMod.STREAM_CONSUME_COUNT.toString(), 'STREAMS', 'k', '0']));
+  eq('XCLAIM 命令', JSON.stringify(
+    streamMod.xclaimCommand('k', 'g', 'c2', 10000, ['1-0', '2-0'])),
+    JSON.stringify(['XCLAIM', 'k', 'g', 'c2', '10000', '1-0', '2-0']));
+  eq('消费者名为空校验', streamMod.validateConsumerName('  '), '请填写消费者名称');
+  eq('消费者名合法', streamMod.validateConsumerName('worker-1'), '');
+
+  const oldE = new streamMod.StreamEntry('100-0', [['event', 'old']]);
+  const mergeFresh = [new streamMod.StreamEntry('102-0', []), new streamMod.StreamEntry('101-0', [])];
+  const merged = streamMod.mergeNewEntries([oldE], mergeFresh);
+  eq('轮询合并新条目三条', merged.length, 3);
+  eq('轮询合并保持 ID 倒序', merged[0].id + ',' + merged[1].id + ',' + merged[2].id,
+    '102-0,101-0,100-0');
+  eq('重复轮询不产生重复条目',
+    streamMod.mergeNewEntries(merged, mergeFresh).length, 3);
+  eq('无新条目时返回原数组引用',
+    streamMod.mergeNewEntries(merged, []) === merged, true);
+  const claimP = new streamMod.PendingEntry('102-0', 'c1', 30000, 1);
+  eq('认领存在条目', streamMod.claimPending([claimP], '102-0', 'c2'), true);
+  eq('认领后消费者更新', claimP.consumer, 'c2');
+  eq('认领后投递次数加一', claimP.deliveries, 2);
+  eq('认领后空闲归零', claimP.idleText(), '0ms');
+  eq('认领不存在条目返回 false', streamMod.claimPending([claimP], '999-0', 'c2'), false);
+  done();
+}
+
+// ---------------------------------------------------------------- 消息工作台接入契约
+{
+  const done = group('消息工作台接入契约');
+  const indexSrc = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubPane.ets'), 'utf8');
+  const detail = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubDetail.ets'), 'utf8');
+  const floatSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/FloatingInput.ets'), 'utf8');
+  const exclusive = await readFile(
+    join(ROOT, 'entry/src/main/ets/service/connection/ExclusiveSession.ets'), 'utf8');
+  const icon = await readFile(join(ROOT, 'entry/src/main/ets/view/BroadcastIcon.ets'), 'utf8');
+
+  ok('dock 顺序为连接→终端→订阅→设置',
+    /new RailItem\('conns'[\s\S]{0,240}new RailItem\('terminal'[\s\S]{0,360}new RailItem\('pubsub'[\s\S]{0,360}new RailItem\('settings'/.test(indexSrc));
+  ok('dock 入口由自绘广播图标渲染',
+    /item\.id === 'pubsub'[\s\S]{0,160}BroadcastIcon\(\{ iconSize: size, active:/.test(
+      await readFile(join(ROOT, 'entry/src/main/ets/view/ShellParts.ets'), 'utf8')));
+  ok('订阅入口接好窄屏导航层',
+    /id === 'pubsub'[\s\S]{0,320}this\.nav\.openWorkbench\(\)/.test(indexSrc) &&
+    indexSrc.includes('this.nav.closeWorkbench()'));
+  ok('结构化执行器传给工作台',
+    /executeRaw: \(args: string\[\]\): Promise<RespValue> => this\.pubsubExecuteRaw\(args\)/.test(indexSrc));
+  ok('主题与字号在工作台通用',
+    /@StorageLink\(FONT_SCALE_KEY\)/.test(pane) && /scaledFont\(/.test(pane));
+
+  ok('工作台按 3/2/1 栏分支渲染',
+    /this\.columns === 3/.test(pane) && /this\.columns === 2/.test(pane) &&
+    pane.includes('compactPublishBar()') && pane.includes('compactXaddBar()'));
+
+  // 方案 C：key 选择器 + 工作区，key 总览进弹层
+  ok('Stream 用顶部 key 选择器取代常驻 key 列',
+    pane.includes('@Builder\n  keySelectorBar()') &&
+    pane.includes('this.keySelectorBar()') &&
+    /@State private keyPickerOpen: boolean = false/.test(pane) &&
+    !pane.includes("Text('清单')"));
+  ok('PC 并排时间线与消费组，手机/平板分段切换',
+    /this\.timelineColumn\('100%'\)[\s\S]{0,120}this\.consumerGroupsColumn\('100%'\)/.test(pane) &&
+    /this\.streamPane === 'timeline'/.test(pane) &&
+    /this\.streamPane === 'groups'/.test(pane) &&
+    /@State private streamPane: string = 'timeline'/.test(pane));
+  ok('key 总览是按需打开的浮层且关闭时不拦截底层',
+    pane.includes('@Builder\n  keyPickerOverlay()') &&
+    pane.includes('this.keyPickerOverlay()') &&
+    /if \(this\.keyPickerOpen\)/.test(pane) &&
+    /\.hitTestBehavior\(HitTestMode\.Transparent\)/.test(pane) &&
+    pane.includes("'stream key'") &&
+    pane.includes('countEntries(this.entries) : info.len'));
+  ok('消费组管理动作收进可展开面板',
+    /@State private manageOpen: boolean = false/.test(pane) &&
+    pane.includes('@Builder\n  consumerGroupsColumn(width: string)') &&
+    /this\.manageOpen \? '收起' : '管理'/.test(pane) &&
+    /onClick\(\(\) => this\.manageOpen = !this\.manageOpen\)/.test(pane));
+  ok('pending 只在选中的组卡内就近展开',
+    /this\.selectedGroup === g\.name && this\.pending\.length > 0/.test(pane) &&
+    /ForEach\(this\.pending, \(p: PendingEntry\)/.test(pane));
+  ok('频道状态跨模式切换保留',
+    pane.includes('this.mode = MODE_CHANNEL') && pane.includes('this.mode = MODE_STREAM') &&
+    /@State private mode: string = MODE_CHANNEL/.test(pane));
+  ok('订阅集合与消息过滤走纯模型',
+    pane.includes('filterMessages(this.msgs') &&
+    /private readonly subs: SubscriptionSet = new SubscriptionSet\(\)/.test(exclusive));
+  ok('消息流按最新位置自动跟随',
+    pane.includes('this.messageScroller.scrollToIndex(0, false)') &&
+    pane.includes('private resumeFollow()'));
+  ok('近期发布与回执落地',
+    pane.includes('rememberPublish(this.recentPublishes') &&
+    pane.includes('this.publishedColumn(\'100%\')'));
+  ok('详情按原始下标定位',
+    /this\.msgs\.indexOf\(m\)/.test(pane) && /DetailTarget\.forMessage\(m, index\)/.test(pane));
+
+  // 未读角标：计数判定、累加、两处清零、文案与 PC 不显示
+  {
+    const doneUnread = group('消息未读角标');
+    const scu = pubSubMod.shouldCountUnread;
+    const MSG = pubSubMod.CHANNEL_PANE_MESSAGES;
+    const CH = pubSubMod.WORKBENCH_MODE_CHANNEL;
+    const ST = 'stream';
+    eq('PC 三栏不计数', scu(3, 'subs', CH), false);
+    eq('PC 三栏消息分段也不计数', scu(3, MSG, CH), false);
+    eq('双栏订阅分段计数', scu(2, 'subs', CH), true);
+    eq('单栏订阅分段计数', scu(1, 'subs', CH), true);
+    eq('频道消息分段不计数', scu(2, MSG, CH), false);
+    eq('Stream 模式订阅分段计数', scu(2, 'subs', ST), true);
+    eq('Stream 模式消息分段计数', scu(2, MSG, ST), true);
+    eq('未读为零无角标', pubSubMod.unreadTabLabel(0), '消息');
+    eq('未读大于零带数字', pubSubMod.unreadTabLabel(3), '消息 (3)');
+    ok('工作台持有未读状态', /@State private unreadCount: number = 0/.test(pane));
+    ok('收消息按判定累加未读',
+      /shouldCountUnread\(this\.columns, this\.channelPane, this\.mode\)\) \{\s*this\.unreadCount \+= 1/.test(pane));
+    ok('切到消息分段清零未读',
+      /private openMessages\(\): void \{\s*this\.channelPane = CHANNEL_PANE_MESSAGES;\s*this\.unreadCount = 0;/.test(pane));
+    ok('两处分段都走 openMessages',
+      (pane.match(/\.onClick\(\(\) => this\.openMessages\(\)\)/g) || []).length === 2);
+    ok('清空消息流同时清零未读',
+      /private clearMessages\(\): void \{[\s\S]{0,120}this\.msgs = \[\];\s*this\.unreadCount = 0/.test(pane));
+    ok('两处分段用角标文案',
+      (pane.match(/Text\(unreadTabLabel\(this\.unreadCount\)\)/g) || []).length === 2);
+    doneUnread();
+  }
+
+  // 工作台修复：浮层自适应/dock 避让、切库 Stream 重扫、换连接重建、图标定稿
+  {
+    const doneRefine = group('工作台浮层与刷新边界');
+    const indexSrc = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+    const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubPane.ets'), 'utf8');
+    const detail = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubDetail.ets'), 'utf8');
+    const icon = await readFile(join(ROOT, 'entry/src/main/ets/view/BroadcastIcon.ets'), 'utf8');
+
+    // 纯判定函数：抽屉高度与两个刷新边界
+    eq('抽屉高度按视口减 dock 让位减留白',
+      pubSubMod.capDrawerHeight(800, 60), 800 - 60 - pubSubMod.DRAWER_TOP_INSET);
+    eq('抽屉高度 dock 让位归零时抬满',
+      pubSubMod.capDrawerHeight(800, 0), 800 - pubSubMod.DRAWER_TOP_INSET);
+    eq('抽屉高度不为负', pubSubMod.capDrawerHeight(40, 60), 0);
+    eq('同库不重扫', pubSubMod.shouldRescanStream(2, 2), false);
+    eq('异库才重扫', pubSubMod.shouldRescanStream(0, 3), true);
+    eq('同连接不重建', pubSubMod.shouldRebuildSession('tcp|h|6379', 'tcp|h|6379'), false);
+    eq('异连接重建', pubSubMod.shouldRebuildSession('tcp|h|6379', 'tcp|h2|6379'), true);
+    eq('空连接键不重建', pubSubMod.shouldRebuildSession('', 'tcp|h|6379'), false);
+    eq('新键为空不重建', pubSubMod.shouldRebuildSession('tcp|h|6379', ''), false);
+
+    // 浮层：内容自适应 + bottomInset 避让，不再固定百分比
+    ok('详情卡按 capDrawerHeight 封顶不再写死 92%',
+      /constraintSize\(\{[\s\S]{0,120}maxHeight: this\.drawerMaxH\(\)/.test(detail) &&
+      !detail.includes("maxHeight: '92%'") &&
+      /drawerMaxH\(\): number \{\s*return capDrawerHeight\(this\.viewportH, this\.bottomInset\)/.test(detail));
+    ok('详情内容区去 layoutWeight 改滚动封顶',
+      /\.constraintSize\(\{ maxHeight: Math\.max\(DETAIL_CONTENT_MIN_H,[\s\S]{0,120}drawerMaxH\(\) - DETAIL_CHROME_H\) \}\)/.test(detail) &&
+      !/\.layoutWeight\(1\)\s*\.width\('100%'\)\s*\.backgroundColor\(\$r\('app\.color\.bg_code'\)\)/.test(detail));
+    ok('详情水平居中、底边由 bottomInset 封顶而非贴底',
+      /Stack\(\{ alignContent: Alignment\.Center \}\)/.test(detail) &&
+      /\.margin\(\{ bottom: centeredOverlayBottomMargin\(this\.bottomInset\) \}\)/.test(detail) &&
+      /@Prop bottomInset: number = 0/.test(detail));
+    ok('key 选择浮层封顶且水平居中（让位由 capDrawerHeight 内算）',
+      /\.constraintSize\(\{ maxWidth: 'calc\(100% - 32vp\)', maxHeight: this\.drawerMaxH\(\) \}\)/.test(pane) &&
+      /keyPickerOverlay\(\)[\s\S]{0,80}Stack\(\{ alignContent: Alignment\.Center \}\)/.test(pane) &&
+      /drawerMaxH\(\): number \{\s*return capDrawerHeight\(this\.viewportH, this\.bottomInset\)/.test(pane));
+
+    // 切库：Stream 重扫、消息不碰
+    ok('库号与连接键经 @Watch 绑定',
+      /@Prop @Watch\('onDbChanged'\) private currentDb/.test(pane) &&
+      /@Prop @Watch\('onConnectionChanged'\) private connectionKey/.test(pane));
+    ok('Index 传入当前库与连接键',
+      /currentDb: this\.currentDb,/.test(indexSrc) &&
+      /connectionKey: this\.pubsubConnectionKey\(\),/.test(indexSrc));
+    ok('切库判定走纯函数且清空全部 Stream 状态',
+      /private onDbChanged\(\): void \{[\s\S]{0,200}shouldRescanStream\(this\.appliedDb, this\.currentDb\)/.test(pane) &&
+      /this\.streamKeys = \[\];[\s\S]{0,200}this\.entries = \[\];[\s\S]{0,120}this\.groups = \[\];[\s\S]{0,120}this\.pending = \[\];/.test(pane) &&
+      /this\.currentKey = '';[\s\S]{0,80}this\.selectedGroup = '';/.test(pane));
+    ok('切库回调不触碰消息与未读',
+      /private onDbChanged\(\): void \{[\s\S]{0,700}\n  \}/.test(pane) &&
+      !/private onDbChanged\(\): void \{[\s\S]{0,700}this\.msgs\s*=/.test(pane) &&
+      !/private onDbChanged\(\): void \{[\s\S]{0,700}this\.unreadCount\s*=/.test(pane));
+
+    // 换连接：顺序、在途推送拦截、重建
+    ok('换连接判定走纯函数',
+      /private onConnectionChanged\(\): void \{[\s\S]{0,200}shouldRebuildSession\(this\.appliedConn, this\.connectionKey\)/.test(pane));
+    ok('换连接先停轮询再关会话再清数据',
+      /this\.stopPolling\(\);\s*this\.listening = false;[\s\S]{0,220}this\.session\.close\(\);/.test(pane));
+    ok('换连接清空消息未读与 Stream',
+      /this\.msgs = \[\];\s*this\.subs = \[\];\s*this\.unreadCount = 0;\s*this\.streamKeys = \[\]/.test(pane));
+    ok('换连接挡住在途推送后恢复订阅',
+      /private onRichMessage = \(m: PubMessage\): void => \{\s*if \(!this\.listening\) \{\s*return;\s*\}/.test(pane) &&
+      /this\.listening = true;\s*if \(this\.connected\) \{\s*\/\/[\s\S]{0,120}this\.maybeRestore\(\)/.test(pane));
+    ok('连接键由拓扑与 host port 组成且不含库号',
+      /private pubsubConnectionKey\(\): string \{[\s\S]{0,240}profile\.topology \+ '\|' \+ profile\.host \+ '\|' \+ profile\.port\.toString\(\)/.test(indexSrc) &&
+      !/private pubsubConnectionKey\(\): string \{[\s\S]{0,240}currentDb/.test(indexSrc));
+
+    // 图标：自绘 Shape/Path 在 17vp 画布糊成小点，改用系统矢量符号
+    ok('图标用系统符号 dot_radiowaves_left_and_right（中心点+双侧波纹）',
+      /SymbolGlyph\(\$r\('sys\.symbol\.dot_radiowaves_left_and_right'\)\)/.test(icon) &&
+      !icon.includes('.commands(') && !icon.includes('Shape()'));
+    ok('图标字号按传入尺寸加 2vp 并随全局倍率微调（与齿轮同款视觉重量）',
+      /\.fontSize\(scaledFont\(this\.iconSize \+ 2, this\.fontScale\)\)/.test(icon) &&
+      /@StorageLink\(FONT_SCALE_KEY\)/.test(icon));
+    doneRefine();
+  }
+
+  // ---------------------------------------------------------------- 订阅持久化与恢复
+  {
+    const donePersist = group('订阅持久化与恢复');
+    const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubPane.ets'), 'utf8');
+    const store = await readFile(join(ROOT, 'entry/src/main/ets/storage/SubscriptionStore.ets'), 'utf8');
+    const model = await readFile(join(ROOT, 'entry/src/main/ets/shell/PubSubModel.ets'), 'utf8');
+
+    // 纯逻辑：序列化往返、两类订阅、去重、含特殊字符、损坏回退
+    const exact = new pubSubMod.Subscription('exact', 'news');
+    const pattern = new pubSubMod.Subscription('pattern', 'order:*');
+    const roundTrip = pubSubMod.parseSubscriptions(pubSubMod.serializeSubscriptions([exact, pattern]));
+    eq('订阅序列化往返条数', roundTrip.length, 2);
+    eq('订阅往返保留精确频道', roundTrip[0].name, 'news');
+    eq('订阅往返保留 kind', roundTrip[0].kind, 'exact');
+    eq('订阅往返保留模式', roundTrip[1].name, 'order:*');
+    eq('订阅往返保留模式 kind', roundTrip[1].kind, 'pattern');
+    const dup = pubSubMod.parseSubscriptions(
+      pubSubMod.serializeSubscriptions([exact, exact, pattern]));
+    eq('订阅序列化去重', dup.length, 2);
+    const tricky = new pubSubMod.Subscription('exact', 'a"b\\c:d,e');
+    eq('特殊字符频道名往返', pubSubMod.parseSubscriptions(
+      pubSubMod.serializeSubscriptions([tricky]))[0].name, 'a"b\\c:d,e');
+    eq('坏 kind 被过滤', pubSubMod.parseSubscriptions(
+      pubSubMod.serializeSubscriptions([new pubSubMod.Subscription('bogus', 'x')])).length, 0);
+    eq('空名被过滤', pubSubMod.parseSubscriptions(
+      pubSubMod.serializeSubscriptions([new pubSubMod.Subscription('exact', '')])).length, 0);
+    eq('空串回退空集合', pubSubMod.parseSubscriptions('').length, 0);
+    eq('坏 JSON 回退空集合', pubSubMod.parseSubscriptions('{not json').length, 0);
+    eq('版本不符回退空集合', pubSubMod.parseSubscriptions('{"version":99,"items":[]}').length, 0);
+    eq('缺字段回退空集合', pubSubMod.parseSubscriptions('{"version":1}').length, 0);
+
+    // 存储层：独立文档、按连接键、单例、容错
+    ok('订阅存储用独立 preferences 文档',
+      /const STORE_NAME: string = 'redis_easy_pubsub_subs'/.test(store));
+    ok('订阅存储按连接键读写',
+      /static async load\(context: common\.UIAbilityContext, key: string\)/.test(store) &&
+      /static async save\(context: common\.UIAbilityContext, key: string,\s*subs: Subscription\[\]\)/.test(store) &&
+      /store\.getSync\(key, ''\)/.test(store) && /store\.putSync\(key, serializeSubscriptions\(subs\)\)/.test(store));
+    ok('订阅存储单例 Preferences 实例',
+      /private static instance: preferences\.Preferences \| null = null/.test(store) &&
+      /if \(SubscriptionStore\.instance === null\)/.test(store));
+    ok('订阅存储读取失败回退空',
+      /catch \(err\) \{[\s\S]{0,160}return \[\];/.test(store));
+    ok('空连接键不读写',
+      /if \(key\.length === 0\) \{\s*return \[\];/.test(store) &&
+      /if \(key\.length === 0\) \{\s*return;\s*\}/.test(store));
+
+    // 落盘时机：订阅成功后、退订成功后
+    ok('订阅成功后立即落盘',
+      /this\.subs = this\.session!\.subscriptions\(\);\s*if \(added\) \{\s*this\.persistSubs\(\);\s*\}/.test(pane));
+    ok('退订成功后立即落盘',
+      /this\.subs = this\.session\.subscriptions\(\);\s*this\.persistSubs\(\);/.test(pane));
+    ok('落盘写失败不影响内存订阅',
+      /SubscriptionStore\.save\(context, this\.connectionKey, this\.subs\)\s*\.catch\(/.test(pane));
+
+    // 恢复入口：connected @Watch + 判重 + 两个入口 + 首次键到达兜底
+    ok('connected 加 Watch 监听',
+      /@Prop @Watch\('onConnectedChanged'\) private connected: boolean = false/.test(pane));
+    ok('恢复入口判重并防重入',
+      /private maybeRestore\(\): void \{[\s\S]{0,300}this\.restoredForConn === this\.connectionKey \|\| this\.restoring/.test(pane));
+    ok('两个恢复入口都接 maybeRestore',
+      /this\.measureViewport\(\);[\s\S]{0,300}this\.maybeRestore\(\);/.test(pane) &&
+      /private onConnectedChanged\(\): void \{[\s\S]{0,120}if \(this\.connected\) \{\s*this\.maybeRestore\(\);/.test(pane));
+    ok('首次连接键晚到也触发恢复',
+      /this\.appliedConn\.length === 0 && this\.connectionKey\.length > 0[\s\S]{0,120}this\.maybeRestore\(\)/.test(pane));
+
+    // 恢复顺序：读意图 → 建会话 → 批量订阅 → 刷新列表 → 置状态
+    ok('恢复先读持久化意图',
+      /private async restoreSubscriptions\(\): Promise<void> \{[\s\S]{0,320}SubscriptionStore\.load\(context, key\)/.test(pane));
+    ok('恢复按集合逐条重发订阅命令',
+      /await this\.ensureSession\(\);[\s\S]{0,400}this\.session!\.addPattern\(s\.name\)[\s\S]{0,160}this\.session!\.addChannel\(s\.name\)/.test(pane));
+    ok('恢复完成后刷新列表置状态',
+      /this\.subs = this\.session!\.subscriptions\(\);\s*this\.restoredForConn = key;\s*this\.subStatus = '已恢复 '/.test(pane));
+    ok('恢复期间挡在途推送',
+      /this\.listening = false;\s*this\.subStatus = '正在恢复订阅…'/.test(pane));
+    ok('换连接作废旧恢复任务',
+      /this\.restoreSeq \+= 1;\s*this\.restoring = false;\s*this\.restoredForConn = ''/.test(pane));
+    ok('恢复任务用序号丢弃在途结果',
+      /if \(seq !== this\.restoreSeq\) \{\s*return;\s*\}/.test(pane));
+    ok('恢复失败可见且保留意图可重试',
+      /this\.subStatus = '订阅恢复失败：' \+ \(err as Error\)\.message/.test(pane) &&
+      /失败不置 restoredForConn、不清持久化集合/.test(pane));
+    ok('恢复期间不声称已连接',
+      /this\.subStatus = '正在恢复订阅…'/.test(pane) &&
+      !/restoreSubscriptions[\s\S]{0,200}subStatus = '订阅连接已建立'/.test(pane));
+    ok('持久化函数定义于 shell 层可测',
+      /export function serializeSubscriptions/.test(model) &&
+      /export function parseSubscriptions/.test(model) &&
+      typeof pubSubMod.serializeSubscriptions === 'function' &&
+      typeof pubSubMod.parseSubscriptions === 'function');
+
+    // 切库不干预订阅存储
+    ok('切库回调不触发订阅落盘或恢复',
+      /private onDbChanged\(\): void \{[\s\S]{0,700}\n  \}/.test(pane) &&
+      !/private onDbChanged\(\): void \{[\s\S]{0,700}this\.persistSubs\(\)/.test(pane) &&
+      !/private onDbChanged\(\): void \{[\s\S]{0,700}maybeRestore\(\)/.test(pane));
+    donePersist();
+  }
+
+  ok('Stream key 列表与同源计数',
+    pane.includes('this.loadStreamKeys()') && pane.includes('this.syncKeyInfo(name') &&
+    /info\.name === this\.currentKey[\s\S]{0,80}countEntries\(this\.entries\)/.test(pane));
+  ok('Stream 时间线支持历史回放',
+    /XREVRANGE[\s\S]{0,40}'\(' \+ lastId/.test(pane) && pane.includes('private async loadOlder()'));
+  ok('Stream 命令链完整',
+    pane.includes("'XINFO', 'GROUPS'") && pane.includes("'XPENDING'") &&
+    pane.includes('xaddCommand(') && pane.includes('xackCommand(') &&
+    streamMod.xaddCommand('k', [['a', 'b']])[0] === 'XADD' &&
+    streamMod.xackCommand('k', 'g', '1-0')[0] === 'XACK');
+  ok('pending 显示消费者与空闲时长',
+    /new PendingEntry\(textOf\(cells\[0\]\), textOf\(cells\[1\]\)/.test(pane) &&
+    pane.includes('p.idleText()'));
+  ok('XACK 成功后刷新两处状态',
+    pane.includes('ackPending(this.pending, group, id)') &&
+    pane.includes('this.pending = this.pending.slice()') &&
+    pane.includes('this.groups = this.groups.slice()'));
+  ok('XACK 替换消费组对象以触发计数重渲染',
+    /ackPending\(this\.pending, group, id\)\)[\s\S]{0,400}this\.groups\[groupIndex\] = new ConsumerGroup\(/.test(pane));
+  ok('消费组卡 key 覆盖计数变化',
+    /\(g: ConsumerGroup\) => g\.name \+ ':' \+ g\.consumers\.toString\(\) \+ ':' \+\s*g\.pending\.toString\(\)/.test(pane));
+
+  ok('详情目标变化即重置展开状态',
+    /@Prop @Watch\('onTargetChanged'\) target/.test(detail) &&
+    detail.includes('this.expandedFields = []'));
+  ok('详情有 JSON/YAML 词法着色',
+    detail.includes('syntaxTokens(this.bodyText()') &&
+    detail.includes('@Builder\n  fieldTable()'));
+  ok('详情支持复制、Escape 与遮罩关闭',
+    detail.includes('pasteboard.createData') &&
+    detail.includes('event.keyCode === KEY_ESCAPE') &&
+    detail.includes('overlay_mask'));
+  ok('手机抽屉按视口封顶且无淡入动画',
+    /maxHeight: this\.drawerMaxH\(\)/.test(detail) && !detail.includes('opacity('));
+  ok('浮层关闭时不拦截底层点击',
+    /\.hitTestBehavior\(HitTestMode\.Transparent\)/.test(detail));
+
+  // 风格统一：浮动标签与标准控件（与其他界面同一套 FloatingInput / UiMetrics）
+  ok('工作台输入全部使用浮动标签',
+    /import \{ FloatingInput \} from '\.\/FloatingInput'/.test(pane) &&
+    !/TextInput\(\{/.test(pane) && !/TextArea\(\{/.test(pane) &&
+    (pane.match(/FloatingInput\(\{/g) || []).length >= 9 &&
+    /label: '目标频道'/.test(pane) && /label: '消息内容', multiline: true/.test(pane));
+  ok('多行浮动标签沿用单行同一套标签动画与描边',
+    /@Prop multiline: boolean = false/.test(floatSrc) &&
+    /@Prop fieldHeight: number = 120/.test(floatSrc) &&
+    /if \(this\.multiline\) \{[\s\S]{0,80}TextArea\(\{ text: this\.value, placeholder: '' \}\)/.test(floatSrc));
+  ok('按钮用标准 Button 与 UiMetrics 度量',
+    !/Text\('发布'\)[\s\S]{0,200}backgroundColor/.test(pane) &&
+    /Button\('发布'\)/.test(pane) && /Button\('追加'\)/.test(pane) &&
+    /\.height\(CONTROL_H\)/.test(pane) && /\.borderRadius\(RADIUS_CONTROL\)/.test(pane));
+  ok('XADD 主按钮与发布按钮共用同一强调色',
+    (pane.match(/\.backgroundColor\(\$r\('app\.color\.accent'\)\)/g) || []).length >= 2 &&
+    !/Button\('追加'\)[\s\S]{0,220}backgroundColor\(\$r\('app\.color\.type_stream'\)\)/.test(pane));
+  ok('模式切换为方形 surface step 而非胶囊',
+    !/borderRadius\(GlassTokens\.radiusPill\(\)\)/.test(pane) &&
+    /\.borderRadius\(RADIUS_CONTROL\)/.test(pane) &&
+    /mode === MODE_CHANNEL \? 1 : 0/.test(pane));
+
+  // 定时跟随：轮询定时器、合并去重、离开时释放
+  ok('实时跟随用定时轮询而非手动重载',
+    /private pollTimer: number = -1/.test(pane) &&
+    /setInterval\(/.test(pane) && /STREAM_POLL_MS/.test(pane) &&
+    pane.includes('private async pollNewEntries()') &&
+    pane.includes('mergeNewEntries(this.entries, incoming)'));
+  ok('跟随状态显式标注为定时跟随而不是实时',
+    pane.includes("this.streamLive ? '定时跟随' : '回放'") &&
+    !pane.includes("this.streamLive ? '实时' : '回放'"));
+  ok('轮询在回放/切模式/离开页面时释放',
+    pane.includes('private stopPolling()') &&
+    pane.includes('clearInterval(this.pollTimer)') &&
+    /toggleStreamLive\(\)[\s\S]{0,320}this\.stopPolling\(\)/.test(pane) &&
+    /aboutToDisappear\(\): void \{[\s\S]{0,60}this\.stopPolling\(\)/.test(pane));
+  ok('轮询跳过 busy 与未连接以免抢主会话',
+    /this\.mode !== MODE_STREAM \|\| !this\.streamLive \|\| this\.busy/.test(pane));
+
+  // 消费侧：建组/删组/读消息/认领都接到 UI
+  ok('消费组管理命令接入工作台',
+    pane.includes('xgroupCreateCommand(') && pane.includes('xgroupDestroyCommand(') &&
+    pane.includes('private async createGroup()') && pane.includes('private async destroyGroup('));
+  ok('XREADGROUP 消费与 XCLAIM 认领接入工作台',
+    pane.includes('xreadGroupCommand(') && pane.includes('xclaimCommand(') &&
+    pane.includes('private async consume(') && pane.includes('private async claim(') &&
+    /label: '消费者'/.test(pane) && /onClick\(\(\) => this\.consume\(true\)\)/.test(pane));
+  ok('XREADGROUP 兼容 RESP3 map 回复',
+    pane.includes('private streamReadPairs(') &&
+    /reply instanceof RespMap \? mapEntriesOf\(reply\) : itemsOf\(reply\)/.test(pane) &&
+    pane.includes('return pairsOf(flat);') &&
+    pane.includes('this.streamReadPairs(reply)'));
+  ok('消费侧命令名与参数正确',
+    streamMod.xgroupCreateCommand('k', 'g')[0] === 'XGROUP' &&
+    streamMod.xreadGroupCommand('k', 'g', 'c', 5, true)[0] === 'XREADGROUP' &&
+    streamMod.xclaimCommand('k', 'g', 'c', 10000, ['1-0'])[0] === 'XCLAIM');
+
+  ok('工作台无硬编码色值', !/#[0-9A-Fa-f]{3,8}/.test(pane + detail));
+
+  ok('订阅连接不自动重连且关闭时清空',
+    exclusive.includes('target.autoReconnect = false') &&
+    exclusive.includes('this.subs.clear()') && exclusive.includes('await this.conn.close()'));
+  ok('广播图标是系统矢量符号（中心点+双侧波纹，无自绘 Path）',
+    icon.includes("sys.symbol.dot_radiowaves_left_and_right") &&
+    (icon.match(/\.commands\('/g) || []).length === 0 &&
+    !icon.includes('RSS'));
+  done();
+}
+
+// ---------------------------------------------------------------- UI 一致性（图标/面板/分段/XADD 表单）
+{
+  const done = group('订阅工作台 UI 一致性');
+  const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubPane.ets'), 'utf8');
+  const icon = await readFile(join(ROOT, 'entry/src/main/ets/view/BroadcastIcon.ets'), 'utf8');
+  const indexSrc = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
+  const sheet = await readFile(join(ROOT, 'entry/src/main/ets/view/XaddSheet.ets'), 'utf8');
+
+  // ---- 纯函数：多对字段组装 ----
+  eq('新增字段对为空',
+    JSON.stringify(streamMod.nextFieldPair()), JSON.stringify({ field: '', value: '' }));
+  eq('多对字段按输入顺序组装',
+    JSON.stringify(streamMod.fieldPairsToArgs([
+      { field: 'event', value: 'shipped' },
+      { field: 'amount', value: '126.00' },
+      { field: 'tag', value: 'fast' }
+    ])),
+    JSON.stringify([['event', 'shipped'], ['amount', '126.00'], ['tag', 'fast']]));
+  eq('空行被过滤',
+    JSON.stringify(streamMod.fieldPairsToArgs([
+      { field: 'a', value: '1' },
+      { field: '', value: '' },
+      { field: 'b', value: '2' }
+    ])),
+    JSON.stringify([['a', '1'], ['b', '2']]));
+  eq('半空行保留交给校验',
+    JSON.stringify(streamMod.fieldPairsToArgs([{ field: 'a', value: '' }])),
+    JSON.stringify([['a', '']]));
+  eq('删除指定下标的字段对',
+    JSON.stringify(streamMod.filterFieldPairs([
+      { field: 'a', value: '1' }, { field: 'b', value: '2' }, { field: 'c', value: '3' }
+    ], 1)),
+    JSON.stringify([{ field: 'a', value: '1' }, { field: 'c', value: '3' }]));
+  eq('删除越界下标原样返回',
+    JSON.stringify(streamMod.filterFieldPairs([{ field: 'a', value: '1' }], 5)),
+    JSON.stringify([{ field: 'a', value: '1' }]));
+  eq('XADD 命令含多对字段与服务端 ID',
+    JSON.stringify(streamMod.xaddCommand('orders', [['f1', 'v1'], ['f2', 'v2'], ['f3', 'v3']])),
+    JSON.stringify(['XADD', 'orders', '*', 'f1', 'v1', 'f2', 'v2', 'f3', 'v3']));
+
+  // ---- 图标：系统矢量符号，任意尺寸清晰 ----
+  ok('图标改用系统符号（不再自绘描边弧线）',
+    icon.includes('SymbolGlyph') && icon.includes('sys.symbol.dot_radiowaves_left_and_right') &&
+    !icon.includes('.strokeWidth('));
+  ok('图标默认尺寸对齐 dock 的 17vp',
+    /@Prop iconSize: number = 17/.test(icon));
+  ok('图标颜色随激活态切 accent / text_secondary',
+    /this\.active \? \$r\('app\.color\.accent'\) : \$r\('app\.color\.text_secondary'\)/.test(icon) &&
+    /text_tertiary/.test(icon) === false);
+
+  // ---- key 面板：居中、封顶滚动、避让 dock ----
+  ok('key 面板改水平居中（不再贴底）',
+    /keyPickerOverlay\(\)[\s\S]{0,80}Stack\(\{ alignContent: Alignment\.Center \}\)/.test(pane));
+  ok('key 面板宽度封顶且圆角统一',
+    /\.constraintSize\(\{ maxWidth: 'calc\(100% - 32vp\)', maxHeight: this\.drawerMaxH\(\) \}\)/.test(pane) &&
+    /\.borderRadius\(12\)/.test(pane));
+  ok('key 列表封顶滚动',
+    /\.constraintSize\(\{ maxHeight: Math\.max\(80, this\.drawerMaxH\(\) - 160\) \}\)[\s\S]{0,60}\.scrollBar\(BarState\.Auto\)/.test(pane));
+
+  // ---- 分段控件：连接页与订阅页一致 ----
+  ok('连接页分段控件无滑动垫/200vp 轨道',
+    !indexSrc.includes('syncSubIndicator') && !indexSrc.includes('subIndX') &&
+    !indexSrc.includes('subTabsWidth') && !indexSrc.includes('subRowW'));
+  ok('连接页 pill 选中态对齐订阅页 token',
+    /\.borderRadius\(RADIUS_CONTROL\)/.test(indexSrc) &&
+    /this\.connTab === target \? 1 : 0/.test(indexSrc) &&
+    /\$r\('app\.color\.bg_surface_tertiary'\)/.test(indexSrc));
+
+  // ---- XADD 弹层：三端统一、无单对残留 ----
+  ok('追加入口改为拉起弹层，无单对字段状态',
+    !/xaddField|xaddValue/.test(pane) &&
+    /openXaddSheet\(\)/.test(pane) &&
+    /xaddSheetOpen/.test(pane));
+  ok('弹层提交把多对字段交给 xadd 下发',
+    /onSubmit: \(key: string, fields: string\[\]\[\]\): void => \{[\s\S]{0,80}this\.xadd\(key, fields\)/.test(pane));
+  ok('XaddSheet 用 ModalCard 外壳并支持增删字段对',
+    /ModalCard\(\{/.test(sheet) &&
+    /addField\(\)/.test(sheet) && /removeField\(index/.test(sheet) &&
+    /FloatingInput/.test(sheet));
+  ok('XaddSheet 显式写回字段对并回传 fields（不在 ForEach 里用数组下标双向绑定）',
+    !/\$fieldNames|\$fieldValues/.test(sheet) &&
+    /updateField\(index/.test(sheet) &&
+    /TextInput\(\{ text: this\.fieldNames\[index\]/.test(sheet) &&
+    /TextInput\(\{ text: this\.fieldValues\[index\]/.test(sheet) &&
+    /this\.onSubmit\(this\.keyText, fields\)/.test(sheet));
+  done();
+}
+
+// ---------------------------------------------------------------- 消息详情词法着色
+{
+  const done = group('消息详情词法着色');
+  const plain = syntaxMod.syntaxTokens('hello world', 'raw');
+  eq('普通文本只有一段', plain.length, 1);
+  eq('普通文本类型', plain[0].kind, syntaxMod.SYN_PLAIN);
+  eq('普通文本不丢字', plain.map((t) => t.text).join(''), 'hello world');
+
+  const jsonText = JSON.stringify({ name: 'reddy', count: 2, ok: true }, null, 2);
+  const jsonTokens = syntaxMod.tokenizeJson(jsonText);
+  ok('JSON 分出键', jsonTokens.some((t) => t.kind === syntaxMod.SYN_KEY));
+  ok('JSON 分出字符串', jsonTokens.some((t) => t.kind === syntaxMod.SYN_STRING));
+  ok('JSON 分出数字', jsonTokens.some((t) => t.kind === syntaxMod.SYN_NUMBER));
+  ok('JSON 分出布尔', jsonTokens.some((t) => t.kind === syntaxMod.SYN_BOOLEAN));
+  eq('JSON 分段拼回原文', jsonTokens.map((t) => t.text).join(''), jsonText);
+
+  const yamlText = 'name: reddy\nreplicas: 2\nenabled: true\nhosts:\n  - node-a\n  - node-b\n';
+  const yamlTokens = syntaxMod.tokenizeYaml(yamlText);
+  ok('YAML 分出键', yamlTokens.some((t) => t.kind === syntaxMod.SYN_KEY));
+  ok('YAML 分出数字', yamlTokens.some((t) => t.kind === syntaxMod.SYN_NUMBER));
+  ok('YAML 分出布尔', yamlTokens.some((t) => t.kind === syntaxMod.SYN_BOOLEAN));
+  ok('YAML 分出列表项', yamlTokens.some((t) => t.kind === syntaxMod.SYN_LIST));
+  eq('YAML 分段拼回原文', yamlTokens.map((t) => t.text).join(''), yamlText);
+  eq('未知格式不误着色', syntaxMod.syntaxTokens('a: 1', 'raw')[0].kind, syntaxMod.SYN_PLAIN);
+  done();
+}
+
+// ---------------------------------------------------------------- 全局操作反馈与弹窗居中
+{
+  const done = group('全局操作反馈与弹窗居中');
+  const etsDir = join(ROOT, 'entry/src/main/ets');
+  const readEts = (rel) => readFile(join(etsDir, rel), 'utf8');
+  const indexSrc = await readEts('pages/Index.ets');
+  const connSrc = await readEts('view/ConnPane.ets');
+  const keySrc = await readEts('view/KeyPane.ets');
+  const valuePaneSrc = await readEts('view/ValuePane.ets');
+  const valueOverlaySrc = await readEts('view/ValueOverlay.ets');
+  const settingsSrc = await readEts('view/SettingsPane.ets');
+  const logSrc = await readEts('view/LogView.ets');
+  const diagSrc = await readEts('view/DiagPane.ets');
+  const detailSrc = await readEts('view/PubSubDetail.ets');
+  const paneSrc = await readEts('view/PubSubPane.ets');
+  const consoleSrc = await readEts('view/ConsolePane.ets');
+  const frameSrc = await readEts('view/OverlayFrame.ets');
+  const toastSrc = await readEts('view/ActionToast.ets');
+  const metricsSrc = await readEts('view/UiMetrics.ets');
+
+  for (const fn of ['toastDone', 'toastFail', 'notifyAction']) {
+    ok(`ActionToast 导出 ${fn}`, new RegExp(`export function ${fn}\\b`).test(toastSrc));
+  }
+  ok('toast 调用全部收敛到 ActionToast',
+    (toastSrc.match(/promptAction\.showToast\(/g) ?? []).length === 2 &&
+    !/toastDone|toastFail/.test(consoleSrc));
+
+  const feedbackFiles = [
+    ['pages/Index.ets', indexSrc], ['view/ConnPane.ets', connSrc],
+    ['view/KeyPane.ets', keySrc], ['view/ValuePane.ets', valuePaneSrc],
+    ['view/ValueOverlay.ets', valueOverlaySrc], ['view/SettingsPane.ets', settingsSrc],
+    ['view/LogView.ets', logSrc], ['view/DiagPane.ets', diagSrc],
+    ['view/PubSubDetail.ets', detailSrc], ['view/PubSubPane.ets', paneSrc]
+  ];
+  for (const [name, src] of feedbackFiles) {
+    ok(`${name} 使用统一反馈出口`,
+      /from '\.\.\/view\/ActionToast'|from '\.\/ActionToast'/.test(src) &&
+      /toastDone\(|toastFail\(|notifyAction\(/.test(src));
+  }
+  ok('终端页保持无 toast',
+    !/ActionToast/.test(consoleSrc) && !/showToast|toastDone|toastFail/.test(consoleSrc));
+
+  ok('连接与文件夹增删改都有反馈',
+    /已新建连接 /.test(indexSrc) && /已保存连接 /.test(indexSrc) &&
+    /已删除连接 /.test(indexSrc) && /已新建文件夹 /.test(indexSrc) &&
+    /已重命名为 /.test(indexSrc) && /已删除文件夹/.test(indexSrc));
+  ok('键与值增删改都有反馈',
+    /toastDone\('已删除 ' \+ key\)/.test(indexSrc) &&
+    /toastDone\(feedback\)/.test(indexSrc) && /toastFail\(feedback\)/.test(indexSrc));
+  ok('订阅与 Stream 增删改都有反馈',
+    /toastDone\(this\.subStatus\)/.test(paneSrc) &&
+    /toastDone\(this\.receipt\)/.test(paneSrc) &&
+    /toastDone\('已清空消息'\)/.test(paneSrc) &&
+    /toastDone\(this\.streamStatus\)/.test(paneSrc) &&
+    /toastDone\(this\.consumeStatus\)/.test(paneSrc));
+  ok('日志清空与设置编辑都有反馈',
+    /toastDone\('已清空日志'\)/.test(logSrc) &&
+    /notifyAction\(outcome\.ok, hint, hint\)/.test(settingsSrc));
+
+  for (const name of ['BOTTOM_INSET_KEY', 'OVERLAY_TOP_INSET',
+    'capCenteredOverlayHeight', 'centeredOverlayBottomMargin']) {
+    ok(`UiMetrics 导出 ${name}`, new RegExp(`export (const|function) ${name}\\b`).test(metricsSrc));
+  }
+  const metricsMod = await load('view/UiMetrics.ts');
+  eq('弹窗高度扣 dock 与顶部留白', 476,
+    metricsMod.capCenteredOverlayHeight(600, 100));
+  eq('弹窗高度仍受全局上限约束', 640,
+    metricsMod.capCenteredOverlayHeight(800, 100));
+  eq('dock 隐藏时不扣底部', 576,
+    metricsMod.capCenteredOverlayHeight(600, 0));
+  eq('dock 可见时上移边距为让位减顶部', 52,
+    metricsMod.centeredOverlayBottomMargin(76));
+  eq('dock 隐藏时上移边距归零', 0,
+    metricsMod.centeredOverlayBottomMargin(0));
+
+  ok('根页面在四个状态源同步全局 bottomInset',
+    (indexSrc.match(/syncOverlayBottomInset\(\);/g) ?? []).length >= 5 &&
+    /syncOverlayBottomInset\(\): void/.test(indexSrc) &&
+    /TYPE_NAVIGATION_INDICATOR[\s\S]{0,260}syncOverlayBottomInset/.test(indexSrc) &&
+    /setDockHidden\(hidden: boolean\)[\s\S]{0,200}syncOverlayBottomInset/.test(indexSrc) &&
+    /applyKeyboardHeight\(kb: number\)[\s\S]{0,400}syncOverlayBottomInset/.test(indexSrc) &&
+    /refreshPlan\(\): void[\s\S]{0,200}syncOverlayBottomInset/.test(indexSrc) &&
+    /AppStorage\.setOrCreate<number>\(BOTTOM_INSET_KEY, inset\)/.test(indexSrc));
+
+  ok('模态卡在可用区域居中而不是贴底',
+    /Stack\(\{ alignContent: Alignment\.Center \}\)/.test(frameSrc) &&
+    /capCenteredOverlayHeight\(this\.viewportH, this\.bottomInset\)/.test(frameSrc) &&
+    /margin\(\{ bottom: centeredOverlayBottomMargin\(this\.bottomInset\) \}\)/.test(frameSrc) &&
+    !/capOverlayHeight\(this\.viewportH\)/.test(frameSrc));
+  ok('详情与 key 面板都不再贴底',
+    /Stack\(\{ alignContent: Alignment\.Center \}\)/.test(detailSrc) &&
+    /Stack\(\{ alignContent: Alignment\.Center \}\)/.test(paneSrc) &&
+    /\.margin\(\{ bottom: centeredOverlayBottomMargin\(this\.bottomInset\) \}\)/.test(detailSrc) &&
+    /\.margin\(\{ bottom: centeredOverlayBottomMargin\(this\.bottomInset\) \}\)/.test(paneSrc) &&
+    !/Stack\(\{ alignContent: Alignment\.Bottom \}\)/.test(detailSrc));
+  ok('连接表单与 XADD 表单仍走居中',
+    (connSrc.match(/alignment: DialogAlignment\.Center/g) ?? []).length >= 4 &&
+    /ModalCard\(\{/.test(await readEts('view/XaddSheet.ets')));
   done();
 }
 

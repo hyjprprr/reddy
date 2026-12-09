@@ -26,6 +26,11 @@ export const PANE_VALUE_MIN: number = 320;
 export const SCREEN_CONNS: string = 'conns';
 export const SCREEN_KEYS: string = 'keys';
 export const SCREEN_VALUE: string = 'value';
+/** 消息工作台：窄屏导航栈里占一层，返回时落回连接列表。 */
+export const SCREEN_PUBSUB: string = 'pubsub';
+/** 窄屏工作台分段标识：与工作台内部的频道/Stream 模式一一对应。 */
+export const PUBSUB_SEG_CHANNEL: string = 'channel';
+export const PUBSUB_SEG_STREAM: string = 'stream';
 
 export function breakpointOf(widthVp: number): string {
   if (widthVp < BP_MEDIUM_MIN) {

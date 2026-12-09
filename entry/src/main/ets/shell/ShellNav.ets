@@ -1,4 +1,6 @@
-import { SCREEN_CONNS, SCREEN_KEYS, SCREEN_VALUE } from './Breakpoints';
+import {
+  SCREEN_CONNS, SCREEN_KEYS, SCREEN_VALUE, SCREEN_PUBSUB
+} from './Breakpoints';
 
 /**
  * 窄屏导航栈。
@@ -105,9 +107,28 @@ export class ShellNav {
     this.push(SCREEN_KEYS);
   }
 
+  /**
+   * 进入消息工作台：先把栈收回到连接列表，再压一层工作台。
+   * 从终端/设置反复进来不会叠出多层，窄屏返回也只退一层。
+   */
+  openWorkbench(): string {
+    this.reset(SCREEN_CONNS);
+    return this.push(SCREEN_PUBSUB);
+  }
+
+  /** 离开消息工作台：栈回到根，避免下次进入残留订阅页。 */
+  closeWorkbench(): string {
+    this.reset(SCREEN_CONNS);
+    return this.current();
+  }
+
   /** 面包屑文本，例如「prod-cache › user:1001 › 值」。 */
   describe(connName: string): string {
     const parts: string[] = [connName.length > 0 ? connName : '未选择连接'];
+    if (this.contains(SCREEN_PUBSUB)) {
+      parts.push('订阅 / 发布');
+      return parts.join(' › ');
+    }
     if (this.contains(SCREEN_KEYS)) {
       parts.push('键');
     }

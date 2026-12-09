@@ -26,7 +26,7 @@ import {
 } from '../shell/ConnGroup';
 import { RespValue, RespInteger, RespErrorReply } from '../protocol/resp/RespValue';
 import { Logger } from '../common/logger/Logger';
-import { curves, componentUtils, promptAction, KeyboardAvoidMode } from '@kit.ArkUI';
+import { curves, componentUtils, KeyboardAvoidMode } from '@kit.ArkUI';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import pasteboard from '@ohos.pasteboard';
 import BuildProfile from '../../../../build/default/generated/profile/default/BuildProfile';
@@ -44,7 +44,8 @@ import {
   clampKeysWidth,
   SCREEN_CONNS,
   SCREEN_KEYS,
-  SCREEN_VALUE
+  SCREEN_VALUE,
+  SCREEN_PUBSUB
 } from '../shell/Breakpoints';
 import { ShellNav } from '../shell/ShellNav';
 import { KeyListModel, KeyRow } from '../shell/KeyListModel';
@@ -100,6 +101,7 @@ import { formatTtl, TIME_RELATIVE } from '../format/TimeDisplay';
 import { scanMatch } from '../shell/KeyFilter';
 
 import { AppRail, AppTabBar, EmptyState, ErrorBanner, RailItem, SplitHandle, TopBar } from '../view/ShellParts';
+import { PubSubPane } from '../view/PubSubPane';
 import { ConnPane } from '../view/ConnPane';
 import { KeyPane } from '../view/KeyPane';
 import { ValuePane } from '../view/ValuePane';
@@ -115,8 +117,9 @@ import {
 import {
   CONTROL_H, GAP_TIGHT, MENU_ROW_H, MENU_CAP_H, MENU_PAD_V, W_DROPDOWN_DB,
   capOverlayWidth, RADIUS_CARD, RADIUS_CONTROL, RADIUS_MICRO, VIEWPORT_WIDTH_KEY,
-  W_DIALOG_SMALL, LABEL_COL_W
+  BOTTOM_INSET_KEY, W_DIALOG_SMALL, LABEL_COL_W
 } from '../view/UiMetrics';
+import { toastDone, toastFail } from '../view/ActionToast';
 import { ConnTipRow } from '../shell/ConnEntry';
 
 /** 压测行数：足够暴露虚拟化问题，又不至于在模拟器上分配几百 MB。 */
@@ -242,12 +245,6 @@ struct Index {
   @State tab: string = 'conns';
   /** 连接工作区的子页面：默认落在服务器概览，键列表由用户主动进入。 */
   @State connTab: string = 'server';
-  /** 键|服务器子页签的滑动高亮滑块：切换时从原页签滑到新页签。 */
-  @State private subIndX: number = 0;
-  @State private subIndW: number = 0;
-  @State private subIndVisible: boolean = false;
-  /** 分段容器实测宽度（onAreaChange 量得）：页签 layoutWeight 等宽，几何由此推算。 */
-  @State private subRowW: number = 0;
   /**
    * 底部导航胶囊的隐藏态：内容区上滑隐藏、下滑唤出。
    * 全局手势，给单手浏览键列表时让出屏幕底部。
@@ -531,6 +528,7 @@ struct Index {
             this.avoidTop = px2vp(data.area.topRect.height);
           } else if (data.type === window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR) {
             this.avoidBottom = Math.max(this.avoidBottom, px2vp(data.area.bottomRect.height));
+            this.syncOverlayBottomInset();
           }
         });
         win.on('keyboardHeightChange', (heightPx: number) => {
@@ -568,6 +566,7 @@ struct Index {
       // 系统导航栏区域此时计入 TYPE_SYSTEM 避让
       const ind: window.AvoidArea = win.getWindowAvoidArea(window.AvoidAreaType.TYPE_NAVIGATION_INDICATOR);
       this.avoidBottom = px2vp(ind.bottomRect.height);
+      this.syncOverlayBottomInset();
     } catch (err) {
       Logger.warn('避让区计算失败：' + (err as Error).message, 'ui');
     }
@@ -595,6 +594,7 @@ struct Index {
   private refreshPlan(): void {
     this.plan = planFor(this.widthVp, this.screen);
     this.canBack = this.plan.columns === 1 && this.nav.depth() > 1;
+    this.syncOverlayBottomInset();
   }
 
   private dragConns(width: number): void {
@@ -637,7 +637,13 @@ struct Index {
       return;
     }
     this.screen = target;
-    if (this.plan.columns === 1 && this.pathStack.size() > 0) {
+    // 从窄屏消息工作台返回时落回连接工作区；工作台不用 NavPathStack，
+    // 这里只清自己压进去的那层导航，不能把连接栈里已有的键/值层误退掉。
+    if (target === SCREEN_CONNS && this.tab === 'pubsub') {
+      this.tab = 'conns';
+      this.pathStack.clear();
+    }
+    if (this.plan.columns === 1 && this.pathStack.size() > 0 && this.tab === 'conns') {
       this.pathStack.pop();
     }
     this.refreshPlan();
@@ -666,6 +672,7 @@ struct Index {
     }
     Logger.info('setDockHidden hidden=' + hidden, 'ui');
     this.dockHidden = hidden;
+    this.syncOverlayBottomInset();
   }
 
   /**
@@ -685,6 +692,7 @@ struct Index {
     } else if (!isUp && wasUp) {
       this.setDockHidden(this.dockBeforeKeyboard);
     }
+    this.syncOverlayBottomInset();
   }
 
   /**
@@ -699,6 +707,21 @@ struct Index {
       return 0;
     }
     return this.dockHidden ? this.avoidBottom : DOCK_INSET + this.avoidBottom;
+  }
+
+  /**
+   * 把所有弹窗共用的底部让位写进 AppStorage。
+   *
+   * dock/键盘/安全区任一变化都走这里，弹窗外壳只读一个值：既不会各处
+   * 重复判断 dock 显隐，也不会出现「高度按有 dock 算、位置按无 dock 摆」。
+   * 多栏布局是左侧 AppRail，没有底部 dock，只保留触控条。
+   */
+  private syncOverlayBottomInset(): void {
+    let inset: number = this.avoidBottom;
+    if (this.plan.columns === 1 && !this.dockHidden && this.kbPad === 0) {
+      inset += DOCK_INSET;
+    }
+    AppStorage.setOrCreate<number>(BOTTOM_INSET_KEY, inset);
   }
 
   /**
@@ -824,7 +847,6 @@ struct Index {
     const next: number = idx + dir;
     if (idx >= 0 && next >= 0 && next < CONN_TAB_ORDER.length) {
       this.connTab = CONN_TAB_ORDER[next];
-      this.syncSubIndicator(true);
       return true;
     }
     return false;
@@ -880,9 +902,32 @@ struct Index {
       }
       return;
     }
+    // 离开工作台时收掉它的导航层：从终端/设置再进来不会叠出多层，
+    // 也不让顶栏的返回按钮指向一个已经不存在的页面。
+    if (this.tab === 'pubsub' && id !== 'pubsub' && this.plan.columns === 1) {
+      this.nav.closeWorkbench();
+      this.screen = SCREEN_CONNS;
+      this.pathStack.clear();
+    }
+    if (id === 'pubsub') {
+      this.tab = 'pubsub';
+      if (this.plan.columns === 1) {
+        this.nav.openWorkbench();
+        this.screen = SCREEN_PUBSUB;
+      } else {
+        this.nav.closeWorkbench();
+        this.screen = SCREEN_CONNS;
+      }
+      // 工作台不复用连接页的 NavPathStack：它不进 NavDestination，
+      // 复用会让返回一次退两层。
+      this.pathStack.clear();
+      this.refreshPlan();
+      return;
+    }
     // 切到终端不抢焦点：抢焦点就会立刻弹起软键盘，把输出区压掉大半，
     // 也让「输入条停在导航之上」的默认态永远看不到。用户点输入框再弹。
     this.tab = id;
+    this.refreshPlan();
   }
 
   // ---------------------------------------------------------------- 主题
@@ -992,8 +1037,14 @@ struct Index {
       this.nodes = next;
     });
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    await ProfileStore.saveAll(context, this.profilesOf(this.entries),
-      this.expandedFolders, this.folders, next);
+    try {
+      await ProfileStore.saveAll(context, this.profilesOf(this.entries),
+        this.expandedFolders, this.folders, next);
+      toastDone('已调整排列顺序');
+    } catch (err) {
+      this.valueStatus = '调整顺序失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+    }
   }
 
   /** 把连接列表摊成配置数组。顺序原样保留——展示顺序在 nodes 上。 */
@@ -1017,6 +1068,8 @@ struct Index {
     const mutation = addFolder(this.nodes, this.folders, parentId, name, id);
     if (!mutation.changed) {
       // 重名或空名，建构函数只管忽略
+      this.valueStatus = '新建文件夹失败：名称为空或重复';
+      toastFail(this.valueStatus);
       return;
     }
     animateTo({ duration: 200, curve: Curve.EaseInOut }, () => {
@@ -1024,7 +1077,13 @@ struct Index {
       this.folders = mutation.folders;
     });
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    await ProfileStore.setTree(context, mutation.folders, mutation.nodes);
+    try {
+      await ProfileStore.setTree(context, mutation.folders, mutation.nodes);
+      toastDone('已新建文件夹 ' + name);
+    } catch (err) {
+      this.valueStatus = '新建文件夹失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+    }
   }
 
   /**
@@ -1036,11 +1095,19 @@ struct Index {
   private async renameFolderById(id: string, name: string): Promise<void> {
     const mutation = renameFolder(this.folders, id, name);
     if (!mutation.changed) {
+      this.valueStatus = '重命名失败：名称为空或重复';
+      toastFail(this.valueStatus);
       return;
     }
     this.folders = mutation.folders;
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    await ProfileStore.setTree(context, mutation.folders, this.nodes);
+    try {
+      await ProfileStore.setTree(context, mutation.folders, this.nodes);
+      toastDone('已重命名为 ' + name);
+    } catch (err) {
+      this.valueStatus = '重命名失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+    }
   }
 
   /**
@@ -1052,6 +1119,8 @@ struct Index {
   private async deleteFolderById(id: string, withChildren: boolean): Promise<void> {
     const mutation = deleteFolder(this.nodes, this.folders, id, withChildren);
     if (!mutation.changed) {
+      this.valueStatus = '删除文件夹失败：目标不存在';
+      toastFail(this.valueStatus);
       return;
     }
     // 展开状态里属于这棵子树的 id 一并清掉，否则下次重建同名文件夹会意外展开
@@ -1095,8 +1164,14 @@ struct Index {
       this.folders = mutation.folders;
       this.expandedFolders = expanded;
     });
-    await ProfileStore.saveAll(context, this.profilesOf(this.entries),
-      expanded, mutation.folders, mutation.nodes);
+    try {
+      await ProfileStore.saveAll(context, this.profilesOf(this.entries),
+        expanded, mutation.folders, mutation.nodes);
+      toastDone(withChildren ? '已删除文件夹及其中的连接' : '已删除文件夹，链接已保留');
+    } catch (err) {
+      this.valueStatus = '删除文件夹失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+    }
   }
 
   private syncEntries(): void {
@@ -1181,10 +1256,7 @@ struct Index {
       entry.detail = '待补全凭据：请在编辑中重新填写密码后保存';
       this.connStatus = '待补全凭据';
       this.syncEntries();
-      promptAction.showToast({
-        message: '该连接缺少凭据：请在编辑中补全密码后再连接',
-        duration: 3000
-      });
+      toastFail('该连接缺少凭据：请在编辑中补全密码后再连接');
       return;
     }
     // 同一 profile 重新连接也必须关掉旧会话：否则旧 TCP 连接一直挂在服务端
@@ -1344,7 +1416,15 @@ struct Index {
 
   private async removeConnection(id: string): Promise<void> {
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
-    await ProfileStore.remove(context, id);
+    const target: ConnEntry | null = this.entryOf(id);
+    const label: string = target === null ? id : target.profile.name;
+    try {
+      await ProfileStore.remove(context, id);
+    } catch (err) {
+      this.valueStatus = '删除连接失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+      return;
+    }
     if (this.activeId === id) {
       const session: RedisSession | null = this.session;
       if (session !== null) {
@@ -1361,6 +1441,7 @@ struct Index {
       this.resetKeys();
     }
     await this.loadProfiles();
+    toastDone('已删除连接 ' + label);
   }
 
   /**
@@ -1382,8 +1463,15 @@ struct Index {
     // 名称只影响展示，不参与 id：改名后仍然是同一条连接，凭据也能直接复用
     profile.name = connectionDisplayName(name, host, port);
     profile.group = '';
-    await ProfileStore.save(context, profile, password);
-    await this.loadProfiles();
+    try {
+      await ProfileStore.save(context, profile, password);
+      await this.loadProfiles();
+      toastDone('已新建连接 ' + profile.name);
+    } catch (err) {
+      this.valueStatus = '新建连接失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+      return;
+    }
     const entry: ConnEntry | null = this.entryOf(id);
     if (entry !== null) {
       this.selectConnection(id);
@@ -1400,6 +1488,23 @@ struct Index {
    * 指向空凭据的引用，用户看到的就是「改了地址就连不上了」。
    */
   private async updateConnection(id: string, host: string, port: number, db: number,
+    topology: string, masterName: string, password: string, name: string, tls: boolean): Promise<void> {
+    const target: ConnEntry | null = this.entryOf(id);
+    if (target === null) {
+      toastFail('编辑连接失败：目标不存在');
+      return;
+    }
+    const label: string = connectionDisplayName(name, host, port);
+    try {
+      await this.updateConnectionInner(id, host, port, db, topology, masterName, password, name, tls);
+      toastDone('已保存连接 ' + label);
+    } catch (err) {
+      this.valueStatus = '编辑连接失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
+    }
+  }
+
+  private async updateConnectionInner(id: string, host: string, port: number, db: number,
     topology: string, masterName: string, password: string, name: string, tls: boolean): Promise<void> {
     const entry: ConnEntry | null = this.entryOf(id);
     if (entry === null) {
@@ -1490,14 +1595,11 @@ struct Index {
         pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text));
       Logger.info('已导出连接配置 ' + exportSummary(profiles.length, this.folders.length) +
         ' → ' + path, 'data');
-      promptAction.showToast({
-        message: '已导出 ' + exportSummary(profiles.length, this.folders.length) +
-          '（不含凭据），并复制到剪贴板',
-        duration: 3500
-      });
+      toastDone('已导出 ' + exportSummary(profiles.length, this.folders.length) +
+        '（不含凭据），并复制到剪贴板');
     } catch (err) {
       Logger.warn('导出连接配置失败：' + (err as Error).message, 'data');
-      promptAction.showToast({ message: '导出失败：' + (err as Error).message, duration: 3000 });
+      toastFail('导出失败：' + (err as Error).message);
     }
   }
 
@@ -1514,7 +1616,7 @@ struct Index {
     try {
       const result: ImportResult = importProfiles(text);
       if (!result.ok) {
-        promptAction.showToast({ message: '导入失败：' + result.reason, duration: 4000 });
+        toastFail('导入失败：' + result.reason);
         return;
       }
       const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
@@ -1583,10 +1685,10 @@ struct Index {
       if (pending > 0) {
         message += '，' + pending.toString() + ' 条待补全凭据';
       }
-      promptAction.showToast({ message: message, duration: 4000 });
+      toastDone(message);
     } catch (err) {
       Logger.warn('导入连接配置失败：' + (err as Error).message, 'data');
-      promptAction.showToast({ message: '导入失败：' + (err as Error).message, duration: 3000 });
+      toastFail('导入失败：' + (err as Error).message);
     }
   }
 
@@ -1628,9 +1730,9 @@ struct Index {
       await ProfileStore.saveAll(context, profiles, this.expandedFolders, this.folders, this.nodes);
       await this.loadProfiles();
       Logger.info('已清除全部凭据：' + cleared.toString() + ' 条连接进入待补全状态', 'data');
-      promptAction.showToast({ message: '已清除全部凭据，连接保留但需补全密码', duration: 3500 });
+      toastDone('已清除全部凭据，连接保留但需补全密码');
     } catch (err) {
-      promptAction.showToast({ message: '清除凭据失败：' + (err as Error).message, duration: 3000 });
+      toastFail('清除凭据失败：' + (err as Error).message);
     }
   }
 
@@ -1765,10 +1867,12 @@ struct Index {
       } catch (err) {
         Logger.warn('删除键失败：' + (err as Error).message, 'conn');
         this.valueStatus = '删除键失败：' + (err as Error).message;
+        toastFail(this.valueStatus);
         return;
       }
     }
     this.source.model.removeKey(key);
+    toastDone('已删除 ' + key);
     this.source.notifyRemove(index);
     this.keysTotal = Math.max(0, this.keysTotal - 1);
     this.viewPrefs.forgetKey(key);
@@ -2319,6 +2423,9 @@ struct Index {
     const outcome = SettingsStore.update(KEY_REFRESH_INTERVAL, seconds.toString());
     if (!outcome.ok) {
       this.valueStatus = '刷新频率未保存：' + outcome.reason;
+      toastFail(this.valueStatus);
+    } else {
+      toastDone('自动刷新频率已更新');
     }
   }
 
@@ -2419,6 +2526,7 @@ struct Index {
     const handler: ValueHandler | null = this.currentHandler();
     if (session === null || handler === null || this.demo) {
       this.valueStatus = '当前状态不支持写入';
+      toastFail(this.valueStatus);
       return;
     }
     const wasOp: boolean = this.editKind.length > 0;
@@ -2439,8 +2547,12 @@ struct Index {
       new SessionCommandExecutor(session), this.currentReadOnly);
     try {
       const outcome = await writer.apply(handler, op);
-      this.valueStatus = outcome.ok ? outcome.effect : outcome.message;
+      const feedback: string = outcome.ok
+        ? (outcome.effect.length > 0 ? outcome.effect : '已保存')
+        : outcome.message;
+      this.valueStatus = feedback;
       if (outcome.ok) {
+        toastDone(feedback);
         this.editing = false;
         if (wasOp) {
           // 行编辑成功后统一重读：ValueView/ValueRow 不是 @Observed，就地改
@@ -2453,9 +2565,12 @@ struct Index {
         } else {
           await this.refreshValue(true);
         }
+      } else {
+        toastFail(feedback);
       }
     } catch (err) {
       this.valueStatus = '写入失败：' + (err as Error).message;
+      toastFail(this.valueStatus);
     }
   }
 
@@ -2579,6 +2694,58 @@ struct Index {
         textLine('ERR ' + (err as Error).message, 'err')]);
     }
     this.consoleBusy = false;
+  }
+
+  /**
+   * 给订阅工作台构造连接参数（含从安全存储读出的密码）。
+   * 密码不进 ConnectionProfile，也不进任何 UI 组件属性，只在建立独占连接时临时读取。
+   */
+  private async pubsubOptions(): Promise<ConnectionOptions> {
+    const profile: ConnectionProfile | null = this.activeProfile();
+    if (profile === null) {
+      throw new Error('请先选择连接');
+    }
+    const options: ConnectionOptions = new ConnectionOptions(profile.host, profile.port);
+    profile.applyTo(options);
+    options.password = await ProfileStore.password(profile);
+    options.clientName = 'reddy-sub';
+    return options;
+  }
+
+  /**
+   * 订阅会话绑定的连接标识：拓扑 + host + port，库号不参与。
+   * 切库只换 Stream 的数据范围，不该重建实例级的 Pub/Sub 订阅连接。
+   */
+  private pubsubConnectionKey(): string {
+    const profile: ConnectionProfile | null = this.activeProfile();
+    if (profile === null) {
+      return '';
+    }
+    return profile.topology + '|' + profile.host + '|' + profile.port.toString();
+  }
+
+  /**
+   * 发布/订阅工作台的命令执行器：PUBLISH / XADD / XACK / XINFO 等走主会话，
+   * 与订阅独占连接严格隔离。只读模式下拒绝写命令，避免绕过护栏。
+   */
+  private async pubsubExecute(args: string[]): Promise<string> {
+    return textOf(await this.pubsubExecuteRaw(args));
+  }
+
+  /** 结构化回复版本：Stream 时间线与消费组要解析数组/字段对。 */
+  private async pubsubExecuteRaw(args: string[]): Promise<RespValue> {
+    const session: RedisSession | null = this.session;
+    if (session === null || !this.connected) {
+      throw new Error('未连接');
+    }
+    if (this.currentReadOnly && isWriteCommand(args)) {
+      throw new Error('只读模式已开启');
+    }
+    const reply: RespValue = await session.getRouter().execute(args, 8000);
+    if (reply instanceof RespErrorReply) {
+      throw new Error(reply.message);
+    }
+    return reply;
   }
 
   // ---------------------------------------------------------------- 库切换
@@ -2839,6 +3006,9 @@ struct Index {
     if (this.tab === 'terminal') {
       return '终端';
     }
+    if (this.tab === 'pubsub') {
+      return '订阅 / 发布';
+    }
     if (this.plan.columns === 1) {
       if (this.screen === SCREEN_CONNS) {
         return '连接';
@@ -2885,6 +3055,8 @@ struct Index {
     return [
       new RailItem('conns', '⇄', '连接'),
       new RailItem('terminal', '›_', '终端'),
+      // 订阅图标由 ShellParts.navIcon 用 BroadcastIcon 自绘：对称广播信号
+      new RailItem('pubsub', '◎', '订阅'),
       // 设置的齿轮由 ShellParts.navGlyph 用 sys.symbol.gearshape 渲染：
       // Unicode ⚙ 加 U+FE0E 也压不住系统 emoji 字体（会渲染成彩色/实心
       // 字形），SymbolGlyph 才能与 ⇄ ›_ 保持同一套单色细线风格
@@ -3160,106 +3332,35 @@ struct Index {
    * selectConnection/enterKeys 决定，这里只负责在两个子页面之间切换。
    */
   /**
-   * 把键|服务器子页签的高亮滑块放到当前子页的位置。
-   * 两枚页签 layoutWeight(1) 等宽，几何由分段容器宽度推算；animate 时
-   * 滑块从原位置滑过去，途中先放大到 1.22 再弹回（放大镜手感）。
+   * 连接工作区子页签：与订阅页「频道 / Stream」同一套铺满双 pill 语言。
+   * 选中态用实色 surface step + 发丝描边，不再用 200vp 轨道 + 滑动垫。
    */
-  private syncSubIndicator(animate: boolean): void {
-    if (this.subRowW <= 0) {
-      return;
-    }
-    // 分段控件内边距左右各 4vp、页签间距 6vp，与 connSubTabs 的布局保持一致。
-    const itemW: number = (this.subRowW - 8 - 6) / 2;
-    // 服务器在第一位：server 滑块贴左，keys 在右
-    const x: number = 4 + (this.connTab === 'keys' ? itemW + 6 : 0);
-    if (!animate || !this.subIndVisible) {
-      this.subIndX = x;
-      this.subIndW = itemW;
-      this.subIndVisible = true;
-      return;
-    }
-    // 滑块只做位移与定宽滑动：高亮块与轨道等高，靠实色差和 1px 描边区分，
-    // 不再放大回弹——放大时盖住相邻页签、阴影又偏向一侧，看着像高光跑偏。
-    this.getUIContext().animateTo({ curve: curves.springMotion(0.30, 0.62) }, () => {
-      this.subIndX = x;
-      this.subIndW = itemW;
-    });
-  }
-
   @Builder
   connSubTab(label: string, target: string) {
     Text(label)
-      .fontSize(11.5)
-      .fontWeight(this.connTab === target ? FontWeight.Medium : FontWeight.Normal)
-      .height(CONTROL_H)
-      .layoutWeight(1)
-      .textAlign(TextAlign.Center)
-      .borderRadius(RADIUS_MICRO)
+      .fontSize(scaledFont(12, this.infoFontScale))
       .fontColor(this.connTab === target
-        ? $r('app.color.accent') : $r('app.color.text_secondary'))
-      // 整条轨道已有底色，页签本身全部透明，让滑块成为唯一的选中表达。
-      .backgroundColor(Color.Transparent)
+        ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+      .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+      .borderRadius(RADIUS_CONTROL)
+      .backgroundColor(this.connTab === target
+        ? $r('app.color.bg_surface') : Color.Transparent)
+      .border({ width: this.connTab === target ? 1 : 0,
+        color: $r('app.color.border_default') })
       .onClick(() => {
-        if (this.connTab !== target) {
-          this.connTab = target;
-          this.syncSubIndicator(true);
-        }
+        this.connTab = target;
       })
-      // 文字粗细与颜色随选中态平滑过渡
-      .animation({ duration: 200, curve: Curve.Friction })
-  }
-
-  /**
-   * 子页签容器宽度：所有断点统一收敛成 200vp 的居中分段控件。
-   *
-   * 旧版单栏铺满整行、宽屏又缩到 128vp，两种形态都不对：铺满时两个大胶囊
-   * 跟下方标题抢视觉重心，128vp 又小得像两个按钮。统一固定宽度居中，
-   * 让「概览 / 键」成为一条安静的分段控件，不喧宾夺主。
-   * 指示器仍按 subRowW 实测推算，容器宽度改了几何自动跟着变。
-   */
-  private subTabsWidth(): Length {
-    return 200;
   }
 
   @Builder
   connSubTabs() {
-    Row() {
-      Stack({ alignContent: Alignment.Start }) {
-        // 轨道底色：把两个页签收进一条连续的分段控件，而不是两枚游离胶囊。
-        Column()
-          .width('100%')
-          .height(CONTROL_H)
-          .borderRadius(RADIUS_CONTROL)
-          .backgroundColor($r('app.color.bg_surface_tertiary'))
-
-        // 滑动高亮垫在页签下面：与轨道等高、左右居中，靠实色差和 1px
-        // 描边表达选中，不用放大回弹和单侧阴影。不参与布局、不接收事件。
-        if (this.subIndVisible) {
-          Column()
-            .width(this.subIndW)
-            .height(CONTROL_H)
-            .borderRadius(RADIUS_MICRO)
-            .backgroundColor($r('app.color.bg_surface'))
-            .border({ width: 1, color: $r('app.color.border_default') })
-            .position({ x: this.subIndX, y: 0 })
-            .hitTestBehavior(HitTestMode.None)
-        }
-        Row({ space: 6 }) {
-          this.connSubTab('概览', 'server')
-          this.connSubTab('键', 'keys')
-        }
-        .width('100%')
-        .padding({ left: 4, right: 4, top: 2, bottom: 2 })
-      }
-      .width(this.subTabsWidth())
-      .onAreaChange((_o: Area, nv: Area) => {
-        this.subRowW = nv.width as number;
-        this.syncSubIndicator(false);
-      })
+    Row({ space: 4 }) {
+      this.connSubTab('概览', 'server')
+      this.connSubTab('键', 'keys')
     }
     .width('100%')
-    .height(40)
-    .justifyContent(FlexAlign.Center)
+    .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+    .backgroundColor($r('app.color.bg_surface_tertiary'))
   }
 
   /**
@@ -3595,6 +3696,22 @@ struct Index {
             this.importConfig(text);
           },
           onClearCredentials: () => this.clearCredentials()
+        })
+      }
+      .width('100%')
+      .height('100%')
+      .transition(this.paneTransition())
+    } else if (this.tab === 'pubsub') {
+      Column() {
+        PubSubPane({
+          optionsProvider: (): Promise<ConnectionOptions> => this.pubsubOptions(),
+          connected: this.connected && this.connPhase === CONN_CONNECTED,
+          columns: this.plan.columns,
+          bottomInset: this.consoleInset(),
+          currentDb: this.currentDb,
+          connectionKey: this.pubsubConnectionKey(),
+          execute: (args: string[]): Promise<string> => this.pubsubExecute(args),
+          executeRaw: (args: string[]): Promise<RespValue> => this.pubsubExecuteRaw(args)
         })
       }
       .width('100%')

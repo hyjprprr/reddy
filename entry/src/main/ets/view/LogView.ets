@@ -4,6 +4,7 @@ import { curves } from '@kit.ArkUI';
 import { LogCenter, LogEntry, logCategoryLabel } from '../common/logger/LogCenter';
 import { Logger } from '../common/logger/Logger';
 import { ModalCard } from './OverlayFrame';
+import { toastDone } from './ActionToast';
 import {
   W_LOG_DETAIL, CONTROL_H, RADIUS_MICRO, RADIUS_CONTROL, RADIUS_CARD, RADIUS_PANEL
 } from './UiMetrics';
@@ -151,6 +152,7 @@ export struct LogView {
     LogCenter.clear(context);
     this.selected = null;
     this.reload();
+    toastDone('已清空日志');
   }
 
   /**

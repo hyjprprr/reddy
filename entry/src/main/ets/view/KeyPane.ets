@@ -16,6 +16,7 @@ import {
 import pasteboard from '@ohos.pasteboard';
 import { componentUtils } from '@kit.ArkUI';
 import { Logger } from '../common/logger/Logger';
+import { toastDone, toastFail } from './ActionToast';
 
 /**
  * 键列表。
@@ -219,8 +220,10 @@ export struct KeyPane {
             try {
               pasteboard.getSystemPasteboard().setDataSync(
                 pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, prefix));
+              toastDone('已复制目录前缀');
             } catch (err) {
               Logger.warn('复制目录前缀失败：' + (err as Error).message, 'ui');
+              toastFail('复制目录前缀失败：' + (err as Error).message);
             }
           })
         MenuItem({ content: '只看此目录' })
@@ -243,8 +246,10 @@ export struct KeyPane {
             try {
               pasteboard.getSystemPasteboard().setDataSync(
                 pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, key));
+              toastDone('已复制键名');
             } catch (err) {
               Logger.warn('复制键名失败：' + (err as Error).message, 'ui');
+              toastFail('复制键名失败：' + (err as Error).message);
             }
           })
         if (!this.readOnly) {
@@ -324,8 +329,10 @@ export struct KeyPane {
           try {
             pasteboard.getSystemPasteboard().setDataSync(
               pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, row.key));
+            toastDone('已复制键名');
           } catch (err) {
             Logger.warn('复制键名失败：' + (err as Error).message, 'ui');
+            toastFail('复制键名失败：' + (err as Error).message);
           }
         })
       if (!this.readOnly) {
@@ -347,8 +354,10 @@ export struct KeyPane {
           try {
             pasteboard.getSystemPasteboard().setDataSync(
               pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, keyPrefixOf(row.path)));
+            toastDone('已复制目录前缀');
           } catch (err) {
             Logger.warn('复制目录前缀失败：' + (err as Error).message, 'ui');
+            toastFail('复制目录前缀失败：' + (err as Error).message);
           }
         })
       MenuItem({ content: '只看此目录' })
