@@ -11,6 +11,7 @@
  * 模态浮层（P2 的 ModalCard）属于更高层级，不参与这里的仲裁。
  */
 import {
+  BOTTOM_INSET_KEY,
   GAP_TIGHT,
   MODAL_FOOT_H,
   MODAL_HEAD_H,
@@ -25,7 +26,8 @@ import {
   Z_DROPDOWN,
   Z_MODAL,
   capMenuHeight,
-  capOverlayHeight
+  capCenteredOverlayHeight,
+  centeredOverlayBottomMargin
 } from './UiMetrics';
 import { GlassTokens } from './GlassTokens';
 import { KEY_ESCAPE } from '../shell/Shortcuts';
@@ -179,6 +181,7 @@ export const DROPDOWN_ROW_SPACE: number = GAP_TIGHT;
 @Component
 export struct ModalCard {
   @StorageLink(FONT_SCALE_KEY) private fontScale: number = 1.0;
+  @StorageProp(BOTTOM_INSET_KEY) private bottomInset: number = 0;
   @Prop title: string = '';
   /** 期望宽度；窄屏由 constraintSize 压到 92%。 */
   @Prop desiredWidth: number = W_DIALOG_XLARGE;
@@ -237,7 +240,7 @@ export struct ModalCard {
 
   /** 内容区上限 = 卡片总高上限 − 头 − 尾 − 上下内边距。 */
   private contentMaxH(): number {
-    const total: number = capOverlayHeight(this.viewportH);
+    const total: number = capCenteredOverlayHeight(this.viewportH, this.bottomInset);
     return Math.max(80, total - MODAL_HEAD_H - MODAL_FOOT_H - PAD_MODAL * 2);
   }
 
@@ -297,8 +300,11 @@ export struct ModalCard {
       .width(this.desiredWidth)
       .constraintSize({
         maxWidth: '92%',
-        maxHeight: capOverlayHeight(this.viewportH)
+        maxHeight: capCenteredOverlayHeight(this.viewportH, this.bottomInset)
       })
+      // 居中是默认；这段上移只把卡片中心挪到「顶部留白…dock 顶部」的中点，
+      // dock 隐藏时归零，绝不是为了贴着 dock 把弹窗往下放。
+      .margin({ bottom: centeredOverlayBottomMargin(this.bottomInset) })
       .padding(PAD_MODAL)
       .backgroundColor($r('app.color.bg_surface'))
       .border({ width: 1, color: $r('app.color.border_default') })

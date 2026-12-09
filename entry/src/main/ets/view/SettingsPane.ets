@@ -7,7 +7,8 @@ import { Logger } from '../common/logger/Logger';
 import { DiagPane } from './DiagPane';
 import { LogView } from './LogView';
 import { motion } from '@kit.MultimodalAwarenessKit';
-import { curves, promptAction } from '@kit.ArkUI';
+import { curves } from '@kit.ArkUI';
+import { notifyAction, toastDone, toastFail } from './ActionToast';
 import { abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
 import { GripStore, GRIP_ENABLED_STORAGE_KEY } from '../storage/GripStore';
 import { deviceInfo } from '@kit.BasicServicesKit';
@@ -261,7 +262,8 @@ export struct SettingsPane {
 
   private setSetting(key: string, value: string, okHint: string): void {
     const outcome = SettingsStore.update(key, value);
-    const hint: string = outcome.ok ? okHint : outcome.reason;
+    const hint: string = outcome.ok ? okHint : '设置失败：' + outcome.reason;
+    notifyAction(outcome.ok, hint, hint);
     if (key === KEY_MONO_FONT || key === KEY_TIME_DISPLAY || key === KEY_BINARY_DISPLAY) {
       this.appearanceHint = hint;
     } else if (key === KEY_REFRESH_INTERVAL || key === KEY_PROBE_BYTES ||
@@ -377,9 +379,9 @@ export struct SettingsPane {
       const text: string = buildDiagnostics(input, Date.now());
       pasteboard.getSystemPasteboard().setDataSync(
         pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text));
-      promptAction.showToast({ message: '诊断信息已复制（主机已打码、凭据已替换）', duration: 2500 });
+      toastDone('诊断信息已复制（主机已打码、凭据已替换）');
     } catch (err) {
-      promptAction.showToast({ message: '诊断信息复制失败：' + (err as Error).message, duration: 3000 });
+      toastFail('诊断信息复制失败：' + (err as Error).message);
     }
   }
 

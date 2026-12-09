@@ -1,6 +1,7 @@
 import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
 import pasteboard from '@ohos.pasteboard';
-import { promptAction, componentUtils } from '@kit.ArkUI';
+import { componentUtils } from '@kit.ArkUI';
+import { toastDone, toastFail } from './ActionToast';
 import { EmptyState } from './ShellParts';
 import {
   DropdownPanel, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_REFRESH,
@@ -294,11 +295,11 @@ export struct ValuePane {
     try {
       pasteboard.getSystemPasteboard().setDataSync(
         pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text));
-      promptAction.showToast({ message: label + '已复制', duration: 1800 });
+      toastDone(label + '已复制');
       Logger.info(label + '已复制', 'ui');
     } catch (err) {
       const reason: string = (err as Error).message;
-      promptAction.showToast({ message: label + '复制失败：' + reason, duration: 3000 });
+      toastFail(label + '复制失败：' + reason);
       Logger.warn(label + '复制失败：' + reason, 'ui');
     }
   }

@@ -28,6 +28,8 @@ export class PushMessage {
   kind: string = '';
   channel: string = '';
   payload: string = '';
+  /** pmessage 的命中模式；message 时为空。 */
+  pattern: string = '';
 }
 
 /**
@@ -53,6 +55,7 @@ export function parsePushFrame(value: RespValue): PushMessage | null {
   if (kind === 'pmessage' && items.length >= 4) {
     // pmessage 的第二个字段是匹配到的模式，不是频道名；取错位置会让用户以为
     // 消息来自一个叫 `news.*` 的频道
+    message.pattern = textOf(items[1]);
     message.channel = textOf(items[2]);
     message.payload = textOf(items[3]);
     return message;

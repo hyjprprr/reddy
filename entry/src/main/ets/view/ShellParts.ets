@@ -12,6 +12,7 @@ import { GlassTokens } from './GlassTokens';
 import { DockParticles } from './DockParticles';
 import { DbEntry } from '../service/connection/DbSwitch';
 import { ROW_H, CONTROL_H, COUNT_SLOT_W, RADIUS_CONTROL } from './UiMetrics';
+import { BroadcastIcon } from './BroadcastIcon';
 
 /** dock 内局部坐标点（vp）；ArkTS 禁止对象字面量当类型，必须具名。 */
 interface DockPoint {
@@ -271,7 +272,10 @@ export struct AppRail {
    */
   @Builder
   navIcon(item: RailItem, size: number, slot: number) {
-    if (item.id === 'settings') {
+    if (item.id === 'pubsub') {
+      BroadcastIcon({ iconSize: size, active: this.active === item.id })
+        .height(slot)
+    } else if (item.id === 'settings') {
       SymbolGlyph($r('sys.symbol.gearshape'))
         .fontSize(size + 2)
         .height(slot)
@@ -406,7 +410,10 @@ export struct AppTabBar {
    */
   @Builder
   navIcon(item: RailItem, size: number, slot: number) {
-    if (item.id === 'settings') {
+    if (item.id === 'pubsub') {
+      BroadcastIcon({ iconSize: size, active: this.active === item.id })
+        .height(slot)
+    } else if (item.id === 'settings') {
       // 齿轮是矢量符号，没有 textShadow；直接给 SymbolGlyph 挂 shadow 会按
       // 方形槽位 bounds 糊出一圈方块光晕（实测阴影压在图标边框上）。改成
       // 叠一层同款齿轮做模糊辉光：底层本身是齿轮形状，blur 只沿图案轮廓

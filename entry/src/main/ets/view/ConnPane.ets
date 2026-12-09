@@ -23,6 +23,7 @@ import {
   W_DIALOG_MEDIUM, W_DIALOG_SMALL, VIEWPORT_WIDTH_KEY, capOverlayWidth
 } from './UiMetrics';
 import { GlassTokens } from './GlassTokens';
+import { toastDone, toastFail } from './ActionToast';
 
 /**
  * 连接列表：树形手风琴。
@@ -716,8 +717,10 @@ export struct ConnPane {
           try {
             pasteboard.getSystemPasteboard().setDataSync(
               pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, row.name));
+            toastDone('已复制文件夹名');
           } catch (err) {
             Logger.warn('复制文件夹名失败：' + (err as Error).message, 'ui');
+            toastFail('复制文件夹名失败：' + (err as Error).message);
           }
         })
       MenuItem({ content: '删除文件夹' })
@@ -984,12 +987,14 @@ export struct ConnPane {
         .onClick(() => this.openEditor(entry))
       MenuItem({ content: '复制地址' })
         .onClick(() => {
-          // 复制走剪贴板；失败也不影响主流程，用户看到没有内容粘贴出来即可判断
+          // 复制走剪贴板，结果由 toast 明示，不再让用户靠粘贴猜成没成
           try {
             pasteboard.getSystemPasteboard().setDataSync(
               pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, entry.profile.describe()));
+            toastDone('已复制连接地址');
           } catch (err) {
             Logger.warn('复制地址失败：' + (err as Error).message, 'ui');
+            toastFail('复制地址失败：' + (err as Error).message);
           }
         })
       MenuItem({ content: '删除连接' })
@@ -1028,11 +1033,13 @@ export struct ConnPane {
             const name = this.ctxFolder!.name;
             this.closeCtxMenu();
             try {
-              pasteboard.getSystemPasteboard().setDataSync(
-                pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, name));
-            } catch (err) {
-              Logger.warn('复制文件夹名失败：' + (err as Error).message, 'ui');
-            }
+            pasteboard.getSystemPasteboard().setDataSync(
+              pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, name));
+            toastDone('已复制文件夹名');
+          } catch (err) {
+            Logger.warn('复制文件夹名失败：' + (err as Error).message, 'ui');
+            toastFail('复制文件夹名失败：' + (err as Error).message);
+          }
           })
         MenuItem({ content: '删除文件夹' })
           .contentFontColor($r('app.color.danger'))
@@ -1067,8 +1074,10 @@ export struct ConnPane {
             try {
               pasteboard.getSystemPasteboard().setDataSync(
                 pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, desc));
+              toastDone('已复制连接地址');
             } catch (err) {
               Logger.warn('复制地址失败：' + (err as Error).message, 'ui');
+              toastFail('复制地址失败：' + (err as Error).message);
             }
           })
         MenuItem({ content: '删除连接' })
