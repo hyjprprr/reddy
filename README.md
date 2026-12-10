@@ -2,7 +2,7 @@
 
 Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里，协议解析与数据路由均为自研实现，不依赖第三方 Redis 客户端库。
 
-> 当前版本：`1.0.1`（release） · 许可证：Apache License 2.0
+> 当前版本：`1.0.2`（release） · 许可证：MIT License
 
 ## 功能特性
 
@@ -113,4 +113,4 @@ node tools/verify-data.mjs        # 数据读写
 
 ## 许可
 
-本项目以 [Apache License 2.0](LICENSE) 发布。第三方依赖分别按其各自许可证授权，详见上表。
+本项目以 [MIT License](LICENSE) 发布。第三方依赖分别按其各自许可证授权，详见上表。

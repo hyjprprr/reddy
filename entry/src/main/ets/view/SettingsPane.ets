@@ -36,8 +36,8 @@ import { CONTROL_H, RADIUS_CONTROL, RADIUS_CARD } from './UiMetrics';
 const ISSUE_URL: string = ISSUES_URL;
 /** 项目主页：关于页展示并可直接打开。 */
 const REPO_URL: string = 'https://github.com/hyjprprr/reddy';
-/** 授权：Apache License 2.0。 */
-const LICENSE_LINE: string = 'Apache License 2.0';
+/** 授权：MIT License。 */
+const LICENSE_LINE: string = 'MIT License';
 
 /** 栏目滑块几何：栏目列宽 88、左右内边距 6，条目高 34、间距 4。 */
 const SEC_NAV_W: number = 88;
@@ -1268,7 +1268,7 @@ export struct SettingsPane {
 
         Column({ space: 6 }) {
           this.sectionTitle('授权说明')
-          Text('本项目以 Apache License 2.0 授权发布：可自由使用、修改与分发，'
+          Text('本项目以 MIT License 授权发布：可自由使用、修改与分发，'
             + '完整许可证文本见仓库根目录的 LICENSE 文件。')
             .fontSize(scaledFont(11.5, this.fontScale))
             .fontColor($r('app.color.text_secondary'))

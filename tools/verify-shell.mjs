@@ -1175,7 +1175,7 @@ const syntaxMod = await load('format/MessageSyntax.ts');
     /\.fontSize\((?:scaledFont\()?18[\s\S]{0,300}\.rotate\(\{ angle: 90 \}\)/.test(settings));
   ok('水印在栏目上方空白区水平+垂直居中',
     /\.justifyContent\(FlexAlign\.Center\)[\s\S]{0,120}\.padding\(\{ bottom: SEC_ITEM_H \* 5 \+ SEC_GAP \* 4 \+ SEC_BOTTOM_PAD \}\)/.test(settings));
-  ok('关于展示 Apache-2.0', settings.includes('Apache License 2.0'));
+  ok('关于展示 MIT License', settings.includes('MIT License'));
   ok('关于列出第三方依赖', settings.includes('hypium 1.0.25 · hamock 1.0.0'));
   // 构建信息由 buildProfileFields 注入（hvigor hook 每次构建覆盖时间/标识），
   // 源码中不出现硬编码版本；关于页同时承担隐私说明与能力边界的离线帮助职责
