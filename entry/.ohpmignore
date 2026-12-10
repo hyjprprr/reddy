@@ -1,0 +1,47 @@
+# =====================================================================
+# entry 模块 ohpm 打包忽略清单
+# 作用：执行 ohpm publish / 构建 HAR、HSP 时排除无关文件
+# 说明：应用模块（HAP）本身不发布，此文件为后续拆包/复用预留
+# =====================================================================
+
+# 版本控制与 IDE
+.git/
+.gitignore
+.gitattributes
+.idea/
+.hvigor/
+.clangd
+.clang-format
+.clang-tidy
+*.iml
+
+# 依赖与缓存
+node_modules/
+oh_modules/
+.ohpm/
+oh-package-lock.json5
+
+# 构建产物
+build/
+.preview/
+.cxx/
+.test/
+*.hap
+*.hsp
+*.app
+
+# 测试与 Mock 代码（不随包发布）
+src/ohosTest/
+src/test/
+src/mock/
+
+# 签名材料
+*.p12
+*.cer
+*.p7b
+*.key
+
+# 杂项
+*.log
+.DS_Store
+Thumbs.db
