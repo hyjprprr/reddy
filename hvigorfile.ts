@@ -1,3 +1,4 @@
+import './cj-env-init';
 import { appTasks, OhosAppContext, OhosPluginId } from '@ohos/hvigor-ohos-plugin';
 import { getNode } from '@ohos/hvigor';
 import * as fs from 'fs';

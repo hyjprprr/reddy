@@ -28,7 +28,7 @@ export interface Transport {
 
   isOpen(): boolean;
 
-  open(host: string, port: number, timeoutMs: number): Promise<void>;
+  open(host: string, port: number, timeoutMs: number, caPem?: string): Promise<void>;
 
   send(bytes: Uint8Array): Promise<void>;
 
@@ -65,7 +65,7 @@ export class TcpTransport implements Transport {
    * 先 `bind` 到任意本地端口再 `connect`：不 bind 直接连在部分版本上会失败，
    * 而且 bind 之后内核才会分配本地端口，便于在日志里区分多条连接。
    */
-  async open(host: string, port: number, timeoutMs: number): Promise<void> {
+  async open(host: string, port: number, timeoutMs: number, caPem?: string): Promise<void> {
     if (this.tcp !== null) {
       await this.close();
     }

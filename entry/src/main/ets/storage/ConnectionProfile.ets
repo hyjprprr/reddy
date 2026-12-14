@@ -17,6 +17,8 @@ export class ConnectionProfile {
   host: string = '';
   port: number = 6379;
   tls: boolean = false;
+  /** 自定义 CA（PEM）；空串表示 TLS 使用系统 CA。 */
+  caPem: string = '';
   username: string = '';
   db: number = 0;
   topology: string = 'standalone';
@@ -45,6 +47,7 @@ export class ConnectionProfile {
     profile.host = options.host;
     profile.port = options.port;
     profile.tls = options.tls;
+    profile.caPem = options.caPem;
     profile.username = options.username;
     profile.db = options.db;
     profile.topology = options.topology;
@@ -63,6 +66,7 @@ export class ConnectionProfile {
     options.host = this.host;
     options.port = this.port;
     options.tls = this.tls;
+    options.caPem = this.caPem;
     options.username = this.username;
     options.db = this.db;
     options.topology = this.topology;
@@ -100,6 +104,7 @@ interface ProfileDto {
   host?: string;
   port?: number;
   tls?: boolean;
+  caPem?: string;
   username?: string;
   db?: number;
   topology?: string;
@@ -272,6 +277,7 @@ function toProfile(dto: ProfileDto): ConnectionProfile | null {
   profile.name = connectionDisplayName(text(dto.name), profile.host, profile.port);
   profile.group = connectionGroupName(text(dto.group));
   profile.tls = dto.tls === true;
+  profile.caPem = text(dto.caPem);
   profile.username = text(dto.username);
   profile.db = int(dto.db, 0);
   profile.topology = text(dto.topology);

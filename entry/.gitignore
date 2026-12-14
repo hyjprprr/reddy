@@ -24,3 +24,6 @@
 *.cer
 *.p7b
 *.key
+
+**/IDL_Dependencies_List~
+**/build-script-cache
