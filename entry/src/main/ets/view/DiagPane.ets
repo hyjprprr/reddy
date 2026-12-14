@@ -17,7 +17,7 @@ import { ConnectionProfile } from '../storage/ConnectionProfile';
 import { ProfileStore, profileId } from '../storage/ProfileStore';
 import { ExclusiveSession } from '../service/connection/Exclusive';
 import { DataSelfCheck } from '../data/DataSelfCheck';
-import { cangjiePing, CangjieProbeResult } from '../service/connection/CangjieProbe';
+import { cangjieSessionProbe, CangjieProbeResult } from '../service/connection/CangjieProbe';
 import { FormatSelfCheck } from '../format/FormatSelfCheck';
 import { RespValue, RespBulk, RespErrorReply } from '../protocol/resp/RespValue';
 import common from '@ohos.app.ability.common';
@@ -320,7 +320,7 @@ export struct DiagPane {
       const session: RedisSession = this.acquire();
       const lines: string[] = [];
       lines.push('PING → ' + await session.ping(5000));
-      const cjProbe: CangjieProbeResult = cangjiePing(this.host, Number(this.port), this.password);
+      const cjProbe: CangjieProbeResult = cangjieSessionProbe(this.host, Number(this.port), this.password);
       lines.push('仓颉 PING → ' + cjProbe.detail);
       const router: CommandRouter = session.getRouter();
 

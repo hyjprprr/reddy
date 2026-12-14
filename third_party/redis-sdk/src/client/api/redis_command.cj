@@ -63,6 +63,13 @@ public open class RedisCommand {
         this.supportResponse = true
     }
 
+    public init(commandName: String, commandArgs: CommandArgs) {
+        this.commandType = CommandType.ECHO
+        this.commandTypeArg = BytesArg(commandName.toArray())
+        this.commandArgs = commandArgs
+        this.supportResponse = true
+    }
+
     public init(commandType: CommandType, commandArgs: CommandArgs, supportResponse!: Bool) {
         this.commandType = commandType
         this.commandTypeArg = BytesArg(commandType.getBytes())

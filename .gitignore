@@ -36,6 +36,7 @@ ohpm-cache/
 **/.hvigor/
 /.hvigor-build.log
 /.verify/
+/.sign/
 /.clangd
 /.clang-format
 /.clang-tidy
@@ -74,13 +75,11 @@ ohpm-cache/
 # 提示：build-profile.json5 的 signingConfigs 中不要硬编码明文密码
 
 # ---------------------------------------------------------------------
-# OpenSpec / AI 工具链本地配置（不提交，重新 init 即可复原）
-#   openspec/           规格工作区（config.yaml、specs、changes）
-#   .codebuddy/         `openspec init` 生成的 opsx 命令与 skill
-#   .codeartsdoer/skills/openspec-*   同上的 CodeArts 版本
-# 若将来需要团队共享规格，删掉 /openspec/ 一行并保留 specs/ changes/ 即可
+# OpenSpec / AI 工具链本地配置
+#   openspec/           已入库（规格与变更记录随仓库共享）
+#   .codebuddy/         `openspec init` 生成的 opsx 命令与 skill（本地）
+#   .codeartsdoer/skills/openspec-*   同上的 CodeArts 版本（本地）
 # ---------------------------------------------------------------------
-/openspec/
 /.codebuddy/
 /.codeartsdoer/skills/openspec-*/
 /.codeartsdoer/skills/ProjectSkillStatus.txt

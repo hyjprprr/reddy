@@ -10,6 +10,7 @@
   version = "1.0.0"
 
 [dependencies]
+  reddy_engine = { path = "../engine" }
   redis_sdk = { path = "../third_party/redis-sdk" }
   hyperion = { path = "../third_party/hyperion" }
 
