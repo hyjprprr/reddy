@@ -300,7 +300,7 @@ export class RedisConnection implements CommandExecutor, RedisSession {
     this.parser.reset();
     this.queue.revive();
     this.ensureTransport(options.tls);
-    await this.transport.open(options.host, options.port, options.connectTimeoutMs);
+      await this.transport.open(options.host, options.port, options.connectTimeoutMs, options.caPem);
     return performHandshake(options,
       (args: string[]): Promise<RespValue> => this.queue.execute(args, options.commandTimeoutMs));
   }

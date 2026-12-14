@@ -37,19 +37,13 @@ export class TlsTransport implements Transport {
     return this.opened;
   }
 
-  async open(host: string, port: number, timeoutMs: number): Promise<void> {
+  async open(host: string, port: number, timeoutMs: number, caPem?: string): Promise<void> {
     if (this.tls !== null) {
       await this.close();
     }
     const tls: socket.TLSSocket = socket.constructTLSSocketInstance();
     this.tls = tls;
 
-    tls.on('message', (info: socket.SocketMessageInfo) => {
-      const listener: BytesListener | null = this.bytesListener;
-      if (listener !== null) {
-        listener(new Uint8Array(info.message));
-      }
-    });
     tls.on('close', () => {
       this.opened = false;
       const listener: VoidListener | null = this.closeListener;
@@ -67,11 +61,18 @@ export class TlsTransport implements Transport {
 
     try {
       await tls.bind({ address: '0.0.0.0', port: 0 });
+      // TLSSocket 的 message 订阅必须在 bind 成功之后注册，否则收不到任何数据
+      tls.on('message', (info: socket.SocketMessageInfo) => {
+        const listener: BytesListener | null = this.bytesListener;
+        if (listener !== null) {
+          listener(new Uint8Array(info.message));
+        }
+      });
       await tls.connect({
         address: { address: host, port: port },
         timeout: timeoutMs,
-        // 空对象表示使用系统默认策略：校验服务端证书链与主机名
-        secureOptions: {}
+        // 未提供自定义 CA 时使用系统默认策略：校验服务端证书链与主机名
+        secureOptions: caPem !== undefined && caPem.length > 0 ? { ca: caPem } : {}
       });
     } catch (err) {
       // 与 TCP 一样：连接失败先摘回调再关闭，避免这条死连接的迟到事件

@@ -1283,13 +1283,16 @@ export struct SettingsPane {
 
         Column({ space: 6 }) {
           this.sectionTitle('第三方依赖')
+          this.infoRow('仓颉数据通道', 'redis-sdk 3.0.0 · hyperion 3.0.0 · stdx 1.2.0.1')
+          this.infoRow('TLS', 'stdx.net.tls + OpenSSL 3.x')
           this.infoRow('运行时', 'yaml 1.10.2 · ISC')
           this.infoRow('测试框架', 'hypium 1.0.25 · hamock 1.0.0')
-          this.infoRow('平台能力', 'HarmonyOS SDK（@kit.*）')
-          Text('Redis 协议解析、连接路由、键浏览与值格式化均为本项目自研，未集成第三方 Redis 客户端。'
-            + '运行时唯一的第三方库是 yaml@1.10.2（ISC），仅用于将已解析的 JSON 序列化为 YAML，'
+          this.infoRow('平台能力', 'HarmonyOS SDK（@kit.*）· Cangjie Runtime')
+          Text('仓颉核心通过 redis-sdk 承担诊断自检中的连接探针与 PING，TLS 由 stdx + OpenSSL 完成；'
+            + 'ArkTS 侧保留既有 RESP 与连接路由实现，主数据路径正在逐步迁移。'
+            + '运行时其余第三方库为 yaml@1.10.2（ISC），仅用于将已解析的 JSON 序列化为 YAML，'
             + '不解析用户输入的 YAML。hypium 与 hamock 均为 Apache-2.0，仅用于开发期测试，不进入发布包；'
-            + '@kit.* 属于系统 SDK，不属于第三方依赖。')
+            + '@kit.* 与仓颉运行时属于平台能力，不属于第三方依赖。')
             .fontSize(scaledFont(10.5, this.fontScale))
             .fontColor($r('app.color.text_tertiary'))
             .lineHeight(16)

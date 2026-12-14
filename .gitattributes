@@ -14,6 +14,12 @@
 
 # 应用源码：ArkTS
 *.ets text eol=lf linguist-language=ArkTS linguist-detectable=true
+*.cj  text eol=lf linguist-language=Cangjie linguist-detectable=true
+
+# 第三方源码与预编译件按 vendored 处理，不参与主仓库语言统计
+third_party/** linguist-vendored=true
+*.cjo binary
+*.a   binary
 
 # 构建与工具链脚本
 *.ts  text eol=lf linguist-language=TypeScript

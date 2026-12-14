@@ -14,8 +14,10 @@ export const RESP3: string = '3';
 export class ConnectionOptions {
   host: string;
   port: number;
-  /** 是否走 TLS（`rediss://`）。当前传输层尚未接入，字段先就位以免后续改签名。 */
+  /** 是否走 TLS（`rediss://`）。 */
   tls: boolean = false;
+  /** 自定义 CA（PEM）；为空时使用系统 CA。仅 TLS 生效。 */
+  caPem: string = '';
   /** ACL 用户名；留空表示使用旧式 `AUTH <password>`。 */
   username: string = '';
   password: string = '';
@@ -107,6 +109,7 @@ export class ConnectionOptions {
 export function cloneOptions(source: ConnectionOptions): ConnectionOptions {
   const copy: ConnectionOptions = new ConnectionOptions(source.host, source.port);
   copy.tls = source.tls;
+  copy.caPem = source.caPem;
   copy.username = source.username;
   copy.password = source.password;
   copy.db = source.db;

@@ -8,6 +8,7 @@
 
 # 本地校验脚本的临时产物（tools/verify-resp.mjs 生成，运行结束自动清理）
 /.verify
+/.cache/
 
 # ---------------------------------------------------------------------
 # 依赖与包管理
@@ -48,6 +49,7 @@ ohpm-cache/
 # 构建产物
 # ---------------------------------------------------------------------
 **/build/
+**/target/
 **/.preview/
 **/.test/
 **/.cxx/
@@ -128,3 +130,10 @@ desktop.ini
 
 # design/ 是开发过程截图（体积很大），本地保留作参考，不入库
 /design/
+
+**/cj_res
+**/*.cj.macrocall
+**/ability_mainability_entry.cj
+**/module_**_entry.cj
+**/IDL_Dependencies_List~
+**/build-script-cache

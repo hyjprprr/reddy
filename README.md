@@ -1,6 +1,6 @@
 # Reddy
 
-Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里，协议解析与数据路由均为自研实现，不依赖第三方 Redis 客户端库。
+Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里。界面与现有数据路径由 ArkTS 实现；仓颉（Cangjie）核心已接入开源 `redis-sdk`，目前用于诊断自检中的连接探针与 PING，TLS 由仓颉 `stdx` + OpenSSL 提供，主数据路径仍在逐步迁移。
 
 > 当前版本：`1.0.2`（release） · 许可证：MIT License
 
@@ -23,13 +23,15 @@ Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，
 | 层面 | 技术 |
 | --- | --- |
 | 应用语言 | ArkTS（`.ets`），ArkUI 声明式开发 |
+| 仓颉核心 | Cangjie 1.2.0-beta.rc3 + `redis-sdk` 3.0.0 + `stdx` 1.2.0.1 |
 | 目标 API | API 26（HarmonyOS NEXT），兼容 SDK 6.1.1(24) |
 | 设备类型 | phone / tablet / 2in1 |
-| 构建体系 | DevEco Studio + hvigor + ohpm |
+| 构建体系 | DevEco Studio + hvigor + ohpm + cjpm |
 | 系统能力 | `@kit.*`（ArkUI、AbilityKit、NetworkKit、BasicServicesKit、MultimodalAwarenessKit 等） |
-| 工具脚本 | Node.js ESM（`.mjs`）、Bash（`.sh`） |
+| 工具脚本 | Node.js ESM（`.mjs`）、Bash（`.sh`）、PowerShell（`.ps1`） |
 
-仓库的 `.gitattributes` 显式把 `.ets` 声明为 **ArkTS**，避免 GitHub Linguist 将本项目误判为 TypeScript。
+仓库的 `.gitattributes` 显式把 `.ets` 声明为 **ArkTS**、`.cj` 声明为 **Cangjie**，
+避免 GitHub Linguist 将本项目误判为 TypeScript，并将 `third_party/` 标记为 vendored。
 
 ## 目录结构
 
@@ -41,16 +43,19 @@ reddy/
 │   │   ├── pages/            页面入口与导航编排
 │   │   ├── view/             UI 组件（连接、键、值、设置、控制台、诊断等）
 │   │   ├── service/          连接、数据、设置与反馈服务
+│   │   ├── cj/               仓颉互操作桥接
 │   │   ├── domain/           命令策略、拓扑与领域模型
 │   │   ├── protocol/         RESP 编解码与协议层
 │   │   ├── format/           内容探测、JSON/YAML 树与富文本渲染
 │   │   ├── storage/          连接配置、偏好与本地存储
 │   │   ├── theme/ shell/     主题、断点与快捷键
 │   │   └── common/           日志等公共能力
+│   ├── src/main/cangjie/     仓颉核心（redis-sdk 接入、TLS、互操作导出）
 │   ├── src/main/resources/   字符串、颜色、媒体与页面配置
 │   ├── src/test/             hypium 单元测试
 │   └── oh-package.json5      模块级依赖
-├── tools/                    构建部署脚本、mock Redis 与验证脚本
+├── third_party/              redis-sdk / hyperion 源码与 stdx 预编译件
+├── tools/                    构建部署脚本、mock Redis、stdx 拉取与验证脚本
 ├── design/                   开发过程截图（本地参考，不入库）
 ├── oh-package.json5          应用级依赖（ohpm）
 ├── build-profile.json5       产品与模块构建配置
@@ -66,6 +71,11 @@ reddy/
    ```bash
    ohpm install
    ```
+
+   > 仓颉核心依赖：安装 DevEco Cangjie 插件（`cjc 1.2.0-beta.rc3`）。
+   > `third_party/stdx` 已随仓库提供裁剪后的官方预编译件，
+   > `third_party/redis-sdk` 与 `third_party/hyperion` 为已适配 OHOS 的仓颉源码。
+   > 如需重新拉取完整 `stdx` 发行版，可执行 `powershell -File tools/fetch-stdx.ps1`。
 
 3. 用 DevEco Studio 打开项目根目录，选择 `entry` 模块构建运行；或在 Git Bash 中使用辅助脚本：
 
@@ -106,10 +116,14 @@ node tools/verify-data.mjs        # 数据读写
 | 依赖 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
 | `yaml` | 1.10.2 | ISC | 运行时将已解析的 JSON 序列化为 YAML；不解析用户输入的 YAML |
+| `redis-sdk` | 3.0.0 | Apache-2.0（含运行时例外） | 仓颉 Redis 客户端，RESP2/RESP3、命令、订阅、哨兵与集群 |
+| `hyperion` | 3.0.0 | Apache-2.0（含运行时例外） | `redis-sdk` 使用的仓颉 TCP 通信框架，含 TLS 客户端支持 |
+| `cangjie-stdx` | 1.2.0.1 | Apache-2.0（含运行时例外） | 仓颉扩展库，提供 `stdx.net.tls`、`stdx.crypto.*` |
+| `OpenSSL` | 3.x（ohos-rs 预编译） | Apache-2.0 | `stdx` TLS 的底层密码学实现 |
 | `@ohos/hypium` | 1.0.25 | Apache-2.0 | 单元测试框架，仅开发期使用 |
 | `@ohos/hamock` | 1.0.0 | Apache-2.0 | 测试 mock 能力，仅开发期使用 |
 
-`@kit.*` 属于 HarmonyOS 系统 SDK，不计入第三方依赖。Redis 协议栈、连接路由、数据浏览与格式化能力均为本项目自研。关于页的「第三方依赖」栏目与本表保持一致。
+`@kit.*` 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。当前仓颉核心通过 `redis-sdk` 承担诊断自检中的连接探针与 PING；ArkTS 侧仍保留既有 RESP/连接路由实现，主数据路径正在逐步迁移。`redis-sdk`、`hyperion` 源码位于 `third_party/`，`stdx` 预编译件随仓库提供（可用 `tools/fetch-stdx.ps1` 更新）。关于页的「第三方依赖」栏目与本表保持一致。
 
 ## 许可
 
