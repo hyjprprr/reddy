@@ -2,7 +2,8 @@ import {
   cjInteropArrayValue, cjInteropBoolValue, cjInteropBytesValue, cjRedisPingValue, cjRedisTlsPingValue,
   cjSessionCloseValue, cjSessionExecuteValue, cjSessionOpenValue,
   cjSessionReadValueValue, cjSessionScanPageValue, cjSessionSetReadOnlyValue, cjSessionStateValue,
-  CangjieCommandReply, CangjieScanReply, CangjieSessionState, CangjieValueReply
+  cjSubAwaitValue, cjSubCloseValue, cjSubOpenCallbackValue, cjSubOpenPatternValue, cjSubOpenValue,
+  CangjieCommandReply, CangjieScanReply, CangjieSessionState, CangjieSubMessage, CangjieValueReply
 } from '../../cj/CangjieBridge';
 
 /**
@@ -75,7 +76,7 @@ let probeSeq: number = 0;
  * 会话级探针：走仓颉侧的会话生命周期（open → execute → close），
  * 用于验证互操作桥的会话接口与命令执行通道。
  */
-export function cangjieSessionProbe(host: string, port: number, password: string): CangjieProbeResult {
+export async function cangjieSessionProbe(host: string, port: number, password: string): Promise<CangjieProbeResult> {
   if (host.length === 0 || port <= 0) {
     return new CangjieProbeResult(false, 'invalid host or port');
   }
@@ -110,9 +111,75 @@ export function cangjieSessionProbe(host: string, port: number, password: string
     const guardText: string = blocked.ok ? 'unexpected-write' : blocked.errorCode;
     const state: CangjieSessionState = cjSessionStateValue(sessionId);
     const types: string = verifyTypeMapping();
+    let pubsubText: string = 'skipped';
+    let pubsubOk: boolean = true;
+    const subId: string = sessionId + '-sub';
+    const subChannel: string = 'reddy:cj:probe:pubsub';
+    const sub: CangjieSessionState = cjSubOpenValue(subId, host, port, password, subChannel);
+    if (sub.ok) {
+      const pub: CangjieCommandReply =
+        cjSessionExecuteValue(sessionId, 'PUBLISH', [subChannel, 'probe'], 3000);
+      const got: CangjieSubMessage = cjSubAwaitValue(subId, 3000);
+      pubsubText = got.ok ? 'ok' : got.errorCode;
+      pubsubOk = pub.ok && got.ok;
+      if (!pub.ok) {
+        pubsubText = 'publish:' + pub.errorCode;
+      }
+      cjSubCloseValue(subId);
+    } else {
+      pubsubText = 'skipped:' + sub.errorCode;
+    }
+    let patternText: string = 'skipped';
+    const patId: string = subId + '-pat';
+    const patChannel: string = 'reddy:cj:probe:pattern';
+    const pat: CangjieSessionState =
+      cjSubOpenPatternValue(patId, host, port, password, 'reddy:cj:probe:pat*');
+    if (pat.ok) {
+      const pub2: CangjieCommandReply =
+        cjSessionExecuteValue(sessionId, 'PUBLISH', [patChannel, 'p'], 3000);
+      const got2: CangjieSubMessage = cjSubAwaitValue(patId, 3000);
+      patternText = got2.ok ? 'ok' : got2.errorCode;
+      pubsubOk = pubsubOk && pub2.ok && got2.ok;
+      cjSubCloseValue(patId);
+    } else {
+      patternText = 'skipped:' + pat.errorCode;
+    }
+    let pushText: string = 'skipped';
+    const pushId: string = subId + '-push';
+    const pushChannel: string = 'reddy:cj:probe:push';
+    let pushed: number = 0;
+    const push: CangjieSessionState = cjSubOpenCallbackValue(pushId, host, port, password, pushChannel,
+      (kind: string, channel: string, message: string) => {
+        if (channel === pushChannel && message === 'pushed') {
+          pushed += 1;
+        }
+      });
+    if (push.ok) {
+      cjSessionExecuteValue(sessionId, 'PUBLISH', [pushChannel, 'pushed'], 3000);
+      await new Promise<void>((resolve: (value: void) => void) => {
+        setTimeout(() => resolve(), 1000);
+      });
+      pushText = pushed > 0 ? 'ok' : 'missing';
+      if (pushed <= 0) {
+        pubsubOk = false;
+      }
+      cjSubCloseValue(pushId);
+    } else {
+      pushText = 'skipped:' + push.errorCode;
+    }
+    const mute: CangjieCommandReply =
+      cjSessionExecuteValue(sessionId, 'MOCK', ['SILENT', '1200', 'PING'], 1000);
+    let timeoutText: string = 'n/a';
+    let timeoutOk: boolean = true;
+    if (mute.ok) {
+      const slow: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 300);
+      timeoutText = slow.ok ? 'unexpected' : slow.errorCode;
+      timeoutOk = !slow.ok && slow.errorCode === 'timeout';
+    }
     const detail: string = 'ping=' + ping.value + ' dbsize=' + sizeText + ' scan=' + scanText +
-      ' read=' + readText + ' raw=' + rawText + ' guard=' + guardText + ' types=' + types + ' session=' + state.state;
-    return new CangjieProbeResult(types === 'ban', detail);
+      ' read=' + readText + ' raw=' + rawText + ' guard=' + guardText + ' types=' + types +
+      ' timeout=' + timeoutText + ' pubsub=' + pubsubText + ' pattern=' + patternText + ' push=' + pushText + ' session=' + state.state;
+    return new CangjieProbeResult(types === 'ban' && timeoutOk && pubsubOk, detail);
   } finally {
     cjSessionCloseValue(sessionId);
   }

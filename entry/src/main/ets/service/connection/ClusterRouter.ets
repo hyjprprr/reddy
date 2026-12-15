@@ -2,6 +2,7 @@ import { TOPO_CLUSTER } from './Router';
 import type { CommandExecutor, CommandRouter } from './Router';
 import { assertWritable } from '../../domain/policy/CommandPolicy';
 import { RespValue } from '../../protocol/resp/RespValue';
+import { itemsOf, textOf } from '../../data/RespRead';
 import {
   ClusterTable, NodeAddress, Redirect, parseClusterSlots, parseRedirect, routeKey, slotOf
 } from './ClusterTopology';
@@ -89,6 +90,76 @@ export class ClusterRouter implements CommandRouter {
   /** 已建立的节点连接数（含入口节点之外的所有按需连接）。 */
   nodeCount(): number {
     return this.nodes.size;
+  }
+
+  /** 槽位表里出现过的全部主节点，按 host:port 去重。 */
+  masterAddresses(): NodeAddress[] {
+    const list: NodeAddress[] = [];
+    const seen: Set<string> = new Set<string>();
+    const ranges = this.table.all();
+    for (let i: number = 0; i < ranges.length; i++) {
+      const id: string = ranges[i].host + ':' + ranges[i].port.toString();
+      if (seen.has(id)) {
+        continue;
+      }
+      seen.add(id);
+      const node: NodeAddress = new NodeAddress();
+      node.host = ranges[i].host;
+      node.port = ranges[i].port;
+      list.push(node);
+    }
+    return list;
+  }
+
+  /**
+   * 集群全量扫键：SCAN 是「节点本地」命令，必须逐个主节点扫完再合并，
+   * 只发给入口节点会漏掉其它分片上的键。
+   */
+  async scanAll(match: string, timeoutMs: number): Promise<string[]> {
+    if (!this.loaded) {
+      await this.refresh();
+    }
+    const targets: NodeAddress[] = this.masterAddresses();
+    const out: string[] = [];
+    if (targets.length === 0) {
+      const reply: RespValue = await this.seed.execute(['SCAN', '0', 'COUNT', '500'], timeoutMs);
+      this.collectScanKeys(reply, out);
+      return out;
+    }
+    for (let i: number = 0; i < targets.length; i++) {
+      const exec: CommandExecutor = await this.nodeFor(targets[i].host, targets[i].port);
+      let cursor: string = '0';
+      // 每个分片最多 200 轮，避免异常拓扑下无限扫
+      for (let round: number = 0; round < 200; round++) {
+        const args: string[] = ['SCAN', cursor, 'COUNT', '500'];
+        if (match.length > 0) {
+          args.push('MATCH', match);
+        }
+        const reply: RespValue = await exec.execute(args, timeoutMs);
+        const next: string = this.collectScanKeys(reply, out);
+        if (next === '0' || next.length === 0) {
+          break;
+        }
+        cursor = next;
+      }
+    }
+    return out;
+  }
+
+  /** 取出 SCAN 回复里的键名，返回下一轮游标。 */
+  private collectScanKeys(reply: RespValue, out: string[]): string {
+    const parts: RespValue[] = itemsOf(reply);
+    if (parts.length < 2) {
+      return '0';
+    }
+    const names: RespValue[] = itemsOf(parts[1]);
+    for (let i: number = 0; i < names.length; i++) {
+      const key: string = textOf(names[i]);
+      if (key.length > 0) {
+        out.push(key);
+      }
+    }
+    return textOf(parts[0]);
   }
 
   async execute(args: string[], timeoutMs: number): Promise<RespValue> {

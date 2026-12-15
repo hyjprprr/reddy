@@ -1,0 +1,39 @@
+name: verify
+
+on:
+  push:
+    branches: [main, feature/dev-cj]
+  pull_request:
+
+jobs:
+  node-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install yaml runtime
+        run: npm install yaml@1.10.2 --no-save
+      - name: Run retained verify scripts
+        run: |
+          node tools/verify-format.mjs
+          node tools/verify-settings.mjs
+          node tools/verify-shell.mjs
+          node tools/verify-data.mjs
+          node tools/verify-policy.mjs
+          node tools/verify-transfer.mjs
+          node tools/verify-issues.mjs
+
+  cangjie-unit:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine unit tests (requires DevEco Cangjie SDK)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command cjpm -ErrorAction SilentlyContinue)) {
+            Write-Host "::notice::Cangjie SDK not installed on this runner; skipping engine unit tests"
+            exit 0
+          }
+          ./tools/cj-test.ps1

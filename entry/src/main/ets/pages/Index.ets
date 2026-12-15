@@ -3,7 +3,7 @@ import deviceInfo from '@ohos.deviceInfo';
 import common from '@ohos.app.ability.common';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
 import { RedisConnection } from '../service/connection/RedisConnection';
-import { ConnectionOptions } from '../service/connection/ConnectionOptions';
+import { ConnectionOptions, normalizePem } from '../service/connection/ConnectionOptions';
 import { HandshakeError, HandshakeResult } from '../service/connection/Handshake';
 import { TOPO_CLUSTER, TOPO_SENTINEL } from '../service/connection/Router';
 import { DbEntry, buildDbEntries, normalizeDbAliases, parseKeyspaceLine,
@@ -65,7 +65,7 @@ import { SettingsStore } from '../service/settings/SettingsStore';
 import {
   KEY_THEME, KEY_READ_ONLY, KEY_DANGER_CONFIRM, KEY_SESSION_EXEMPT,
   KEY_REFRESH_INTERVAL, KEY_MONO_FONT, KEY_TIME_DISPLAY, KEY_BINARY_DISPLAY,
-  KEY_PROBE_BYTES, KEY_VIEW_BYTES, KEY_HARD_BYTES
+  KEY_PROBE_BYTES, KEY_VIEW_BYTES, KEY_HARD_BYTES, KEY_ENGINE
 } from '../service/settings/SettingsModel';
 import { parseRefreshSeconds } from '../service/settings/RefreshInterval';
 import { FONT_SCALE_KEY, fontScaleFor, scaledFont } from '../format/FontScale';
@@ -78,8 +78,9 @@ import { itemsOf, textOf, intOf } from '../data/RespRead';
 import { KeyMetaReader } from '../data/KeyMetaReader';
 import { HandlerRegistry, TypeSample } from '../data/HandlerRegistry';
 import { ValueHandler } from '../data/Handler';
-import { ValueReader } from '../data/ValueReader';
-import { ValueWriter } from '../data/ValueWriter';
+import { BatchExecutor, ValueReader } from '../data/ValueReader';
+import { CangjieBatchExecutor, CangjieCommandExecutor } from '../cj/CangjieExecutor';
+import { CommandExecutor, ValueWriter } from '../data/ValueWriter';
 import {
   KeyMeta, ValueView, PageRequest, WriteOp, W_SET, W_UPDATE, W_ADD, W_REMOVE,
   T_STRING, T_JSON, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO
@@ -110,6 +111,12 @@ import { ValueEditRequest, ValueOverlayModel } from '../view/ValueOverlayModel';
 import { ServerPane } from '../view/ServerPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ConsolePane } from '../view/ConsolePane';
+import {
+  cjSessionCloseValue, cjSessionExecuteValue, cjSessionKeyMetaValue, cjSessionOpenModeValue,
+  cjSessionOpenTlsValue, cjSessionOpenValue,
+  cjSessionScanPageValue, cjSessionSetReadOnlyValue, CangjieKeyMetaItem,
+  CangjieKeyMetaReply, CangjieScanReply, CangjieSessionState
+} from '../cj/CangjieBridge';
 import {
   DropdownPanel, ModalCard, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_DB, OVERLAY_CONTEXT,
   claimOverlay, releaseOverlay, hasOpenModal, dismissTopModal
@@ -374,6 +381,8 @@ struct Index {
   @State themeMode: string = THEME_SYSTEM;
   /** 当前连接的只读标识（顶栏徽章）；实际拦截由命令出口的护栏负责。 */
   @State currentReadOnly: boolean = false;
+  @State engineCangjie: boolean = false;
+  private cjConsoleId: string = '';
   @State connsWidth: number = 216;
   @State keysWidth: number = 320;
   @State drawerOpen: boolean = false;
@@ -1150,6 +1159,7 @@ struct Index {
         if (session !== null) {
           session.close();
         }
+        this.closeCjConsole();
         this.session = null;
         this.sessionId = '';
         this.activeId = '';
@@ -1209,6 +1219,8 @@ struct Index {
       // 先复位再按新连接的设置重设；未连接时不能沿用上一条的只读护栏
       this.currentReadOnly = false;
       setReadOnlyGuard(false);
+      this.engineCangjie = false;
+      this.closeCjConsole();
     }
     // 只有「会话确实还是这一条」才直接跳键列表：列表里的 ok 只是上次成功的
     // 镜像，切走过再切回来时它可能还挂着 ok，而会话早被关掉——那种情况下必须
@@ -1263,6 +1275,7 @@ struct Index {
     // （CLIENT LIST 里多出一条），而外壳只认新会话，旧连接收不到任何命令
     if (this.session !== null) {
       this.session.close();
+      this.closeCjConsole();
       this.session = null;
       // 旧会话已经关掉，它那行就不能再挂着「已连接」。否则切到新连接失败后，
       // 顶栏说「连接失败」、列表却留一个假的「已连接」，两处打架；再点回那行
@@ -1315,6 +1328,9 @@ struct Index {
         this.syncEntries();
       } else if (state === CONN_CLOSED || state === CONN_FAILED) {
         this.connected = false;
+        // 终端侧仓颉会话是独立连接，外层断了它也不再可用；先关掉，
+        // 等外层重连成功再按同一份参数重建，否则终端会一直报「连接已失效」
+        this.closeCjConsole();
         if (live !== null) {
           live.status = CS_FAILED;
           live.detail = detail;
@@ -1334,6 +1350,10 @@ struct Index {
         // 由 openSession 自己走首次扫描，这里不会重复发 SCAN
         if (this.keysError.length > 0 && this.session !== null && !this.demo) {
           this.scanKeys(true);
+        }
+        // 自动重连成功：外层恢复不代表终端会话还在，按同一份参数补建一次
+        if (this.engineCangjie && this.cjConsoleId.length === 0) {
+          this.openCjConsole(options);
         }
       }
     });
@@ -1361,6 +1381,8 @@ struct Index {
       // 新连接的库号以 Router 为准（集群恒 0），别再读 profile.db 的初始值
       this.currentDb = session.getRouter().currentDb();
       this.serverActiveDb = this.currentDb;
+      this.engineCangjie = SettingsStore.resolve(KEY_ENGINE, profile.id) === 'cangjie';
+      this.openCjConsole(options);
       this.rebuildDbEntries();
       this.scanKeys(true);
       this.applyRefreshInterval(SettingsStore.resolve(KEY_REFRESH_INTERVAL));
@@ -1369,6 +1391,7 @@ struct Index {
       // 提前挂上的会话要摘掉：留着它会让后续状态回调以为「当前还有一条
       // 会话」，而它其实已经关掉了
       if (this.session === session) {
+        this.closeCjConsole();
         this.session = null;
       }
       entry.status = CS_FAILED;
@@ -1430,6 +1453,7 @@ struct Index {
       if (session !== null) {
         session.close();
       }
+      this.closeCjConsole();
       this.session = null;
       this.sessionId = '';
       this.activeId = '';
@@ -1450,7 +1474,7 @@ struct Index {
    * 分组不在这里选：分组是独立实体，连接建好之后拖进哪个文件夹由用户决定。
    */
   private async createConnection(host: string, port: number, db: number, topology: string,
-    masterName: string, password: string, name: string, tls: boolean): Promise<void> {
+    masterName: string, password: string, name: string, tls: boolean, caPem: string): Promise<void> {
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
     const options: ConnectionOptions = new ConnectionOptions(host, port);
     options.db = db;
@@ -1458,6 +1482,7 @@ struct Index {
     options.masterName = masterName;
     options.password = password;
     options.tls = tls;
+    options.caPem = normalizePem(caPem);
     const id: string = profileId(topology, host, port, db, '');
     const profile: ConnectionProfile = ConnectionProfile.fromOptions(options, id);
     // 名称只影响展示，不参与 id：改名后仍然是同一条连接，凭据也能直接复用
@@ -1488,7 +1513,8 @@ struct Index {
    * 指向空凭据的引用，用户看到的就是「改了地址就连不上了」。
    */
   private async updateConnection(id: string, host: string, port: number, db: number,
-    topology: string, masterName: string, password: string, name: string, tls: boolean): Promise<void> {
+    topology: string, masterName: string, password: string, name: string, tls: boolean,
+    caPem: string): Promise<void> {
     const target: ConnEntry | null = this.entryOf(id);
     if (target === null) {
       toastFail('编辑连接失败：目标不存在');
@@ -1496,7 +1522,7 @@ struct Index {
     }
     const label: string = connectionDisplayName(name, host, port);
     try {
-      await this.updateConnectionInner(id, host, port, db, topology, masterName, password, name, tls);
+      await this.updateConnectionInner(id, host, port, db, topology, masterName, password, name, tls, caPem);
       toastDone('已保存连接 ' + label);
     } catch (err) {
       this.valueStatus = '编辑连接失败：' + (err as Error).message;
@@ -1505,7 +1531,8 @@ struct Index {
   }
 
   private async updateConnectionInner(id: string, host: string, port: number, db: number,
-    topology: string, masterName: string, password: string, name: string, tls: boolean): Promise<void> {
+    topology: string, masterName: string, password: string, name: string, tls: boolean,
+    caPem: string): Promise<void> {
     const entry: ConnEntry | null = this.entryOf(id);
     if (entry === null) {
       return;
@@ -1522,6 +1549,7 @@ struct Index {
     profile.masterName = masterName;
     profile.name = connectionDisplayName(name, host, port);
     profile.tls = tls;
+    profile.caPem = normalizePem(caPem);
     profile.updatedAt = Date.now();
 
     if (newId === oldId) {
@@ -1946,36 +1974,73 @@ struct Index {
     try {
       // reset 从 0 号游标重扫；旧模型仍持有上次游标，不能在此时复用
       const cursor: string = reset ? '0' : this.source.model.cursor;
-      const args: string[] = ['SCAN', cursor, 'COUNT', '200'];
       const match: string = scanMatch(this.keyFilter);
-      if (match.length > 0) {
-        args.push('MATCH', match);
-      }
-      const reply: RespValue = await session.execute(args, 5000);
-      const parts: RespValue[] = itemsOf(reply);
-      if (parts.length < 2) {
-        throw new Error('SCAN 回复格式异常');
-      }
-      const nextCursor: string = textOf(parts[0]);
-      const names: RespValue[] = itemsOf(parts[1]);
       const rows: KeyRow[] = [];
-      if (names.length > 0) {
-        const metaCommands: string[][] = [];
-        const keys: string[] = [];
-        for (let i: number = 0; i < names.length; i++) {
-          const key: string = textOf(names[i]);
-          if (key.length === 0) {
-            continue;
+      let nextCursor: string = '0';
+      if (session instanceof ClusterSession && reset) {
+        // 集群 SCAN 是节点本地命令：逐个主节点扫完再合并，单扫入口节点会漏键
+        const cluster: ClusterSession = session;
+        const names: string[] = await cluster.scanAllKeys(match, 5000);
+        nextCursor = '0';
+        if (names.length > 0) {
+          const metaCommands: string[][] = [];
+          for (let i: number = 0; i < names.length; i++) {
+            metaCommands.push(['TYPE', names[i]]);
+            metaCommands.push(['TTL', names[i]]);
           }
-          keys.push(key);
-          metaCommands.push(['TYPE', key]);
-          metaCommands.push(['TTL', key]);
+          const metaReplies: RespValue[] = await session.executeBatch(metaCommands, 5000);
+          for (let i: number = 0; i < names.length; i++) {
+            const type: string = textOf(metaReplies[i * 2]);
+            const ttl: number = intOf(metaReplies[i * 2 + 1]);
+            rows.push(new KeyRow(names[i], type.length > 0 ? type : 'string', ttl, 0));
+          }
         }
-        const metaReplies: RespValue[] = await session.executeBatch(metaCommands, 5000);
-        for (let i: number = 0; i < keys.length; i++) {
-          const type: string = textOf(metaReplies[i * 2]);
-          const ttl: number = intOf(metaReplies[i * 2 + 1]);
-          rows.push(new KeyRow(keys[i], type.length > 0 ? type : 'string', ttl, 0));
+      } else if (this.engineCangjie && this.cjConsoleId.length > 0) {
+        // 仓颉引擎一次跨界带回整页键名，再一次带回整页 TYPE/TTL，避免逐键往返
+        const page: CangjieScanReply =
+          cjSessionScanPageValue(this.cjConsoleId, cursor, 200, match, 5000);
+        if (!page.ok) {
+          throw new Error('仓颉 SCAN 失败[' + page.errorCode + '] ' + page.errorMessage);
+        }
+        nextCursor = page.cursor;
+        const metas: CangjieKeyMetaReply = cjSessionKeyMetaValue(this.cjConsoleId, page.keys, 5000);
+        if (!metas.ok) {
+          throw new Error('仓颉 TYPE/TTL 失败[' + metas.errorCode + '] ' + metas.errorMessage);
+        }
+        for (let i: number = 0; i < metas.items.length; i++) {
+          const item: CangjieKeyMetaItem = metas.items[i];
+          rows.push(new KeyRow(item.key, item.type, item.ttl, 0));
+        }
+      } else {
+        const args: string[] = ['SCAN', cursor, 'COUNT', '200'];
+        if (match.length > 0) {
+          args.push('MATCH', match);
+        }
+        const reply: RespValue = await session.execute(args, 5000);
+        const parts: RespValue[] = itemsOf(reply);
+        if (parts.length < 2) {
+          throw new Error('SCAN 回复格式异常');
+        }
+        nextCursor = textOf(parts[0]);
+        const names: RespValue[] = itemsOf(parts[1]);
+        if (names.length > 0) {
+          const metaCommands: string[][] = [];
+          const keys: string[] = [];
+          for (let i: number = 0; i < names.length; i++) {
+            const key: string = textOf(names[i]);
+            if (key.length === 0) {
+              continue;
+            }
+            keys.push(key);
+            metaCommands.push(['TYPE', key]);
+            metaCommands.push(['TTL', key]);
+          }
+          const metaReplies: RespValue[] = await session.executeBatch(metaCommands, 5000);
+          for (let i: number = 0; i < keys.length; i++) {
+            const type: string = textOf(metaReplies[i * 2]);
+            const ttl: number = intOf(metaReplies[i * 2 + 1]);
+            rows.push(new KeyRow(keys[i], type.length > 0 ? type : 'string', ttl, 0));
+          }
         }
       }
       if (seq !== this.scanSeq) {
@@ -2043,16 +2108,16 @@ struct Index {
 
   /** 元信息两轮读取：先 TYPE/ENCODING/TTL，再按类型取低成本体积与判定样本。 */
   private async readMeta(key: string, seq: number): Promise<KeyMeta> {
-    const session: RedisSession = this.session as RedisSession;
+    const executor: BatchExecutor = this.valueExecutor();
     const first = KeyMetaReader.phaseOnePlan([key]);
     const metas: KeyMeta[] = KeyMetaReader.decodePhaseOne(
-      first, await session.executeBatch(first.commands(), 5000), [key]);
+      first, await executor.executeBatch(first.commands(), 5000), [key]);
     let meta: KeyMeta = metas[0];
     if (meta.exists) {
       const second = KeyMetaReader.phaseTwoPlan(metas, this.registry);
       if (second.steps.length > 0) {
         meta = KeyMetaReader.decodePhaseTwo(
-          second, await session.executeBatch(second.commands(), 5000), metas, this.registry)[0];
+          second, await executor.executeBatch(second.commands(), 5000), metas, this.registry)[0];
       }
     }
     if (seq !== this.valueSeq) {
@@ -2124,7 +2189,7 @@ struct Index {
       const viewType: string = this.viewOverride().length > 0 ? this.viewOverride() : meta.type;
       if (viewType === T_STRING || viewType === T_JSON) {
         const controller: FormatController = new FormatController(
-          new SessionBatchExecutor(session), this.limits(), this.viewPrefs);
+          this.valueExecutor(), this.limits(), this.viewPrefs);
         const next: FormatState = await controller.open(key, this.formatOverride);
         if (seq !== this.valueSeq) {
           return;
@@ -2138,7 +2203,7 @@ struct Index {
         this.commitValue(meta, ttl, stamp);
       } else {
         const reader: ValueReader = new ValueReader(
-          new SessionBatchExecutor(session), this.registry);
+          this.valueExecutor(), this.registry);
         const view: ValueView = await reader.read(meta, this.valuePage, this.viewOverride());
         if (seq !== this.valueSeq) {
           return;
@@ -2274,7 +2339,7 @@ struct Index {
       return;
     }
     this.valuePage = this.valuePage.next(this.valueView.cursor, this.valueView.rows.length);
-    const reader: ValueReader = new ValueReader(new SessionBatchExecutor(session), this.registry);
+    const reader: ValueReader = new ValueReader(this.valueExecutor(), this.registry);
     try {
       const next: ValueView = await reader.read(this.keyMeta, this.valuePage, this.viewOverride());
       this.assignValueView(this.appendView(this.valueView, next));
@@ -2302,7 +2367,7 @@ struct Index {
     if (session === null || !this.connected || this.selectedKey.length === 0) {
       return;
     }
-    const reader: ValueReader = new ValueReader(new SessionBatchExecutor(session), this.registry);
+    const reader: ValueReader = new ValueReader(this.valueExecutor(), this.registry);
     try {
       const view: ValueView = await reader.read(this.keyMeta, this.valuePage, this.viewOverride());
       this.assignValueView(view);
@@ -2322,6 +2387,27 @@ struct Index {
   private async valuePageTo(offset: number): Promise<void> {
     this.valuePage.offset = Math.max(0, offset);
     await this.reloadValuePage();
+  }
+
+  /** 单条命令出口：开启仓颉引擎时走引擎批量通道，否则用 ArkTS 会话。 */
+  private async serverCommand(args: string[], timeoutMs: number, session: RedisSession): Promise<RespValue> {
+    if (this.engineCangjie && this.cjConsoleId.length > 0) {
+      const executor: CangjieBatchExecutor = new CangjieBatchExecutor(this.cjConsoleId);
+      const replies: RespValue[] = await executor.executeBatch([args], timeoutMs);
+      if (replies.length === 0) {
+        throw new Error('仓颉命令无返回');
+      }
+      return replies[0];
+    }
+    return session.execute(args, timeoutMs);
+  }
+
+  /** 值读取/格式化的批量通道：开启仓颉引擎时走专用会话，否则用 ArkTS 会话。 */
+  private valueExecutor(): BatchExecutor {
+    if (this.engineCangjie && this.cjConsoleId.length > 0) {
+      return new CangjieBatchExecutor(this.cjConsoleId);
+    }
+    return new SessionBatchExecutor(this.session as RedisSession);
   }
 
   private refreshValue(silent: boolean): Promise<void> {
@@ -2543,8 +2629,10 @@ struct Index {
       op.value = this.editValue;
       op.lat = this.editLat;
     }
-    const writer: ValueWriter = new ValueWriter(
-      new SessionCommandExecutor(session), this.currentReadOnly);
+    const executor: CommandExecutor = (this.engineCangjie && this.cjConsoleId.length > 0)
+      ? new CangjieCommandExecutor(this.cjConsoleId)
+      : new SessionCommandExecutor(session);
+    const writer: ValueWriter = new ValueWriter(executor, this.currentReadOnly);
     try {
       const outcome = await writer.apply(handler, op);
       const feedback: string = outcome.ok
@@ -2596,6 +2684,84 @@ struct Index {
       keys.push(rows[i].key);
     }
     return completeInput(text, CONSOLE_COMMANDS, keys);
+  }
+
+  /** 关掉终端侧仓颉会话；连接切换、断开、重连都会调用。 */
+  private closeCjConsole(): void {
+    if (this.cjConsoleId.length > 0) {
+      cjSessionCloseValue(this.cjConsoleId);
+      this.cjConsoleId = '';
+    }
+  }
+
+  /** 按当前连接参数建立终端专用仓颉会话；失败时静默回退 ArkTS 协议层。 */
+  private openCjConsole(options: ConnectionOptions): void {
+    this.closeCjConsole();
+    if (SettingsStore.resolve(KEY_ENGINE, this.sessionId) !== 'cangjie') {
+      return;
+    }
+    const id: string = 'term-' + this.sessionId + '-' + Date.now().toString();
+    let status: CangjieSessionState;
+    if (options.tls) {
+      // 引擎侧暂只有 standalone 的 TLS 建连，哨兵/集群的 TLS 由 ArkTS 层承担
+      status = cjSessionOpenTlsValue(id, options.host, options.port, options.host, options.caPem,
+        options.password, this.currentDb, 8000);
+    } else if (options.topology === 'sentinel' || options.topology === 'cluster') {
+      status = cjSessionOpenModeValue(id, options.topology, options.host, options.port,
+        options.masterName, options.password, this.currentDb, 8000);
+    } else {
+      status = cjSessionOpenValue(id, options.host, options.port, options.password, this.currentDb, 8000);
+    }
+    if (!status.ok) {
+      Logger.warn('仓颉终端会话建立失败：' + status.errorCode + ' ' + status.errorMessage, 'data');
+      return;
+    }
+    this.cjConsoleId = id;
+    if (this.currentReadOnly) {
+      cjSessionSetReadOnlyValue(id, true);
+    }
+    Logger.info('仓颉终端会话已建立：' + id, 'data');
+  }
+
+  /** 终端命令走仓颉会话；返回 false 表示未启用，调用方回退原 ArkTS 通道。 */
+  private async runCjConsole(text: string, args: string[]): Promise<boolean> {
+    if (this.cjConsoleId.length === 0) {
+      return false;
+    }
+    this.consoleBusy = true;
+    try {
+      const executor: CangjieBatchExecutor = new CangjieBatchExecutor(this.cjConsoleId);
+      const replies: RespValue[] = await executor.executeBatch([args], 8000);
+      if (replies.length === 0) {
+        throw new Error('仓颉命令无返回');
+      }
+      const head: ConsoleLine[] = [textLine(this.consoleDbTag() + text, 'cmd')];
+      this.pushConsole(head.concat(replyLines(replies[0])));
+      this.recordShortcut(text);
+      const name: string = args[0].toUpperCase();
+      const session: RedisSession | null = this.session;
+      // 仓颉会话是独立连接，切库命令要同步回 ArkTS Router，提示符与键列表才跟着走
+      if ((name === 'SELECT' || name === 'SWAPDB') && session !== null) {
+        try {
+          await session.getRouter().execute(args, 5000);
+        } catch (err) {
+          // 镜像切库失败不影响终端已执行的结果，仅提示库号未同步
+          Logger.warn('终端切库镜像失败：' + (err as Error).message, 'data');
+        }
+      }
+      const dbBefore: number = this.currentDb;
+      this.syncCurrentDb();
+      if (isWriteCommand(args) && this.currentDb === dbBefore) {
+        this.scanKeys(true);
+      }
+      return true;
+    } catch (err) {
+      this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd'),
+        textLine('ERR ' + (err as Error).message, 'err')]);
+      return true;
+    } finally {
+      this.consoleBusy = false;
+    }
   }
 
   private async runConsole(text: string): Promise<void> {
@@ -2671,6 +2837,9 @@ struct Index {
     if (session === null || !this.connected) {
       return;
     }
+    if (await this.runCjConsole(text, args)) {
+      return;
+    }
     this.consoleBusy = true;
     try {
       const reply: RespValue = await session.getRouter().execute(args, 8000);
@@ -2741,7 +2910,7 @@ struct Index {
     if (this.currentReadOnly && isWriteCommand(args)) {
       throw new Error('只读模式已开启');
     }
-    const reply: RespValue = await session.getRouter().execute(args, 8000);
+    const reply: RespValue = await this.serverCommand(args, 8000, session);
     if (reply instanceof RespErrorReply) {
       throw new Error(reply.message);
     }
@@ -2946,6 +3115,10 @@ struct Index {
       const fromTag: string = this.consoleDbTag();
       // 显式推进事实源：不依赖 execute 内部的隐式 observe（会话包装会吃掉它）
       session.getRouter().setCurrentDb(db);
+      // 终端/浏览切到仓颉引擎时，引擎会话是独立连接，切库必须同步过去
+      if (this.cjConsoleId.length > 0) {
+        cjSessionExecuteValue(this.cjConsoleId, 'SELECT', [db.toString()], 5000);
+      }
       this.syncCurrentDb(true, db);
       this.pushConsole([textLine(fromTag + 'SELECT ' + db.toString(), 'cmd'),
         textLine('已切换到 db' + this.currentDb.toString(), 'note')]);
@@ -3082,12 +3255,12 @@ struct Index {
         this.removeConnection(id);
       },
       onCreate: (host: string, port: number, db: number, topology: string, masterName: string,
-        password: string, name: string, tls: boolean) => {
-        this.createConnection(host, port, db, topology, masterName, password, name, tls);
+        password: string, name: string, tls: boolean, caPem: string) => {
+        this.createConnection(host, port, db, topology, masterName, password, name, tls, caPem);
       },
       onUpdate: (id: string, host: string, port: number, db: number, topology: string,
-        masterName: string, password: string, name: string, tls: boolean) => {
-        this.updateConnection(id, host, port, db, topology, masterName, password, name, tls);
+        masterName: string, password: string, name: string, tls: boolean, caPem: string) => {
+        this.updateConnection(id, host, port, db, topology, masterName, password, name, tls, caPem);
       },
       onToggleFolder: (id: string) => {
         this.toggleFolder(id);
@@ -3377,7 +3550,7 @@ struct Index {
     this.infoSeq = seq;
     this.serverLoading = true;
     try {
-      const reply: RespValue = await session.execute(['INFO'], 5000);
+      const reply: RespValue = await this.serverCommand(['INFO'], 5000, session);
       if (seq !== this.infoSeq) {
         return;
       }
@@ -3413,7 +3586,7 @@ struct Index {
       this.serverStatus = reason.length > 0 ? reason : 'INFO 读取失败：' + (err as Error).message;
     }
     try {
-      const size: RespValue = await session.execute(['DBSIZE'], 3000);
+      const size: RespValue = await this.serverCommand(['DBSIZE'], 3000, session);
       if (seq === this.infoSeq && size instanceof RespInteger) {
         this.dbSize = size.value;
       }
@@ -3425,7 +3598,7 @@ struct Index {
     const profile: ConnectionProfile | null = this.activeProfile();
     if (profile !== null && profile.topology === TOPO_CLUSTER) {
       try {
-        const nodes: RespValue = await session.execute(['CLUSTER', 'NODES'], 5000);
+        const nodes: RespValue = await this.serverCommand(['CLUSTER', 'NODES'], 5000, session);
         if (seq === this.infoSeq) {
           this.serverNodes = parseClusterNodes(textOf(nodes));
         }
@@ -3631,6 +3804,25 @@ struct Index {
           themeMode: this.themeMode,
           activeConnId: this.sessionId,
           readOnly: this.currentReadOnly,
+          engineCangjie: this.engineCangjie,
+          onEngine: (enabled: boolean) => {
+            this.engineCangjie = enabled;
+            this.closeCjConsole();
+            if (!enabled || !this.connected) {
+              return;
+            }
+            const entry: ConnEntry | null = this.entryOf(this.activeId);
+            if (entry === null) {
+              return;
+            }
+            const options: ConnectionOptions = new ConnectionOptions(entry.profile.host, entry.profile.port);
+            entry.profile.applyTo(options);
+            ProfileStore.password(entry.profile).then((credential: string) => {
+              options.password = credential;
+              this.openCjConsole(options);
+            }).catch(() => {
+            });
+          },
           onReadOnly: (enabled: boolean) => {
             if (enabled) {
               AlertDialog.show({
@@ -3649,6 +3841,9 @@ struct Index {
                   action: () => {
                     this.currentReadOnly = true;
                     setReadOnlyGuard(true);
+                    if (this.cjConsoleId.length > 0) {
+                      cjSessionSetReadOnlyValue(this.cjConsoleId, true);
+                    }
                     this.editing = false;
                     this.refreshValue(true);
                   }
@@ -3657,6 +3852,9 @@ struct Index {
             } else {
               this.currentReadOnly = false;
               setReadOnlyGuard(false);
+              if (this.cjConsoleId.length > 0) {
+                cjSessionSetReadOnlyValue(this.cjConsoleId, false);
+              }
               this.refreshValue(true);
             }
           },
@@ -3710,6 +3908,7 @@ struct Index {
           bottomInset: this.consoleInset(),
           currentDb: this.currentDb,
           connectionKey: this.pubsubConnectionKey(),
+          engineCangjie: this.engineCangjie,
           execute: (args: string[]): Promise<string> => this.pubsubExecute(args),
           executeRaw: (args: string[]): Promise<RespValue> => this.pubsubExecuteRaw(args)
         })

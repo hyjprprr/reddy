@@ -1,8 +1,11 @@
 import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
-  cjSessionExecute, cjSessionOpen,
-  cjSessionOpenTls, cjSessionReadValue, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
-  CangjieCommandResult, CangjieScanPage, CangjieSessionStatus, CangjieValuePage
+  cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
+  cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenTls, cjSessionReadValue, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
+  cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
+  cjSubUnsubscribe,
+  CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
+  CangjieSessionStatus, CangjieSubEvent, CangjieValuePage
 } from 'libohos_app_cangjie_entry.so';
 
 export interface CangjieSessionState {
@@ -47,6 +50,42 @@ function toCommandReply(raw: CangjieCommandResult): CangjieCommandReply {
   };
 }
 
+export interface CangjieWireNode {
+  t: string;
+  v?: string;
+  nodes?: CangjieWireNode[];
+  b?: ArrayBuffer;
+}
+
+export interface CangjieBatchReply {
+  ok: boolean;
+  nodes: CangjieWireNode[];
+  errorCode: string;
+  errorMessage: string;
+}
+
+export interface CangjieSubMessage {
+  ok: boolean;
+  kind: string;
+  channel: string;
+  message: string;
+  errorCode: string;
+  errorMessage: string;
+}
+
+export interface CangjieKeyMetaItem {
+  key: string;
+  type: string;
+  ttl: number;
+}
+
+export interface CangjieKeyMetaReply {
+  ok: boolean;
+  items: CangjieKeyMetaItem[];
+  errorCode: string;
+  errorMessage: string;
+}
+
 export interface CangjieValueReply {
   ok: boolean;
   type: string;
@@ -55,6 +94,51 @@ export interface CangjieValueReply {
   truncated: boolean;
   errorCode: string;
   errorMessage: string;
+}
+
+function toWireNode(raw: CangjieRespNode): CangjieWireNode {
+  const node: CangjieWireNode = { t: raw.t };
+  if (raw.v !== undefined) {
+    node.v = raw.v;
+  }
+  if (raw.b !== undefined) {
+    node.b = raw.b;
+  }
+  if (raw.nodes !== undefined) {
+    const children: CangjieWireNode[] = [];
+    for (let i: number = 0; i < raw.nodes.length; i++) {
+      children.push(toWireNode(raw.nodes[i]));
+    }
+    node.nodes = children;
+  }
+  return node;
+}
+
+function toBatchReply(raw: CangjieBatchResult): CangjieBatchReply {
+  const nodes: CangjieWireNode[] = [];
+  for (let i: number = 0; i < raw.nodes.length; i++) {
+    nodes.push(toWireNode(raw.nodes[i]));
+  }
+  return {
+    ok: raw.ok,
+    nodes: nodes,
+    errorCode: raw.errorCode,
+    errorMessage: raw.errorMessage
+  };
+}
+
+function toKeyMetaReply(raw: CangjieKeyMetaPage): CangjieKeyMetaReply {
+  const items: CangjieKeyMetaItem[] = [];
+  for (let i: number = 0; i < raw.items.length; i++) {
+    const item: CangjieKeyMeta = raw.items[i];
+    items.push({ key: item.key, type: item.type, ttl: item.ttl });
+  }
+  return {
+    ok: raw.ok,
+    items: items,
+    errorCode: raw.errorCode,
+    errorMessage: raw.errorMessage
+  };
 }
 
 function toValueReply(raw: CangjieValuePage): CangjieValueReply {
@@ -117,6 +201,11 @@ export function cjSessionOpenValue(sessionId: string, host: string, port: number
   return toSessionState(cjSessionOpen(sessionId, host, port, password, db, timeoutMs));
 }
 
+export function cjSessionOpenModeValue(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, password: string, db: number, timeoutMs: number): CangjieSessionState {
+  return toSessionState(cjSessionOpenMode(sessionId, mode, host, port, masterName, password, db, timeoutMs));
+}
+
 export function cjSessionOpenTlsValue(sessionId: string, host: string, port: number, verifyName: string, ca: string,
   password: string, db: number, timeoutMs: number): CangjieSessionState {
   return toSessionState(cjSessionOpenTls(sessionId, host, port, verifyName, ca, password, db, timeoutMs));
@@ -138,6 +227,65 @@ export function cjSessionExecuteValue(sessionId: string, commandName: string, ar
 export function cjSessionScanPageValue(sessionId: string, cursor: string, count: number, pattern: string,
   timeoutMs: number): CangjieScanReply {
   return toScanReply(cjSessionScanPage(sessionId, cursor, count, pattern, timeoutMs));
+}
+
+export function cjSessionExecuteBatchValue(sessionId: string, commands: string[][],
+  timeoutMs: number): CangjieBatchReply {
+  return toBatchReply(cjSessionExecuteBatch(sessionId, commands, timeoutMs));
+}
+
+export function cjSubOpenValue(sessionId: string, host: string, port: number, password: string,
+  channel: string): CangjieSessionState {
+  return toSessionState(cjSubOpen(sessionId, host, port, password, channel));
+}
+
+export function cjSubCreateValue(sessionId: string, host: string, port: number, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionState {
+  return toSessionState(cjSubCreate(sessionId, host, port, password, callback));
+}
+
+export function cjSubCreateTlsValue(sessionId: string, host: string, port: number, verifyName: string,
+  caPem: string, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionState {
+  return toSessionState(cjSubCreateTls(sessionId, host, port, verifyName, caPem, password, callback));
+}
+
+export function cjSubSubscribeValue(sessionId: string, kind: string, name: string): CangjieSessionState {
+  return toSessionState(cjSubSubscribe(sessionId, kind, name));
+}
+
+export function cjSubUnsubscribeValue(sessionId: string, kind: string, name: string): CangjieSessionState {
+  return toSessionState(cjSubUnsubscribe(sessionId, kind, name));
+}
+
+export function cjSubOpenPatternValue(sessionId: string, host: string, port: number, password: string,
+  pattern: string): CangjieSessionState {
+  return toSessionState(cjSubOpenPattern(sessionId, host, port, password, pattern));
+}
+
+export function cjSubOpenCallbackValue(sessionId: string, host: string, port: number, password: string,
+  channel: string, callback: (kind: string, channel: string, message: string) => void): CangjieSessionState {
+  return toSessionState(cjSubOpenCallback(sessionId, host, port, password, channel, callback));
+}
+
+export function cjSubAwaitValue(sessionId: string, timeoutMs: number): CangjieSubMessage {
+  const raw: CangjieSubEvent = cjSubAwait(sessionId, timeoutMs);
+  return {
+    ok: raw.ok,
+    kind: raw.kind,
+    channel: raw.channel,
+    message: raw.message,
+    errorCode: raw.errorCode,
+    errorMessage: raw.errorMessage
+  };
+}
+
+export function cjSubCloseValue(sessionId: string): CangjieSessionState {
+  return toSessionState(cjSubClose(sessionId));
+}
+
+export function cjSessionKeyMetaValue(sessionId: string, keys: string[], timeoutMs: number): CangjieKeyMetaReply {
+  return toKeyMetaReply(cjSessionKeyMeta(sessionId, keys, timeoutMs));
 }
 
 export function cjSessionReadValueValue(sessionId: string, key: string, cursor: string, count: number,

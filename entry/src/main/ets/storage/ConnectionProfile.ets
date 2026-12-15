@@ -1,4 +1,4 @@
-import { ConnectionOptions } from '../service/connection/ConnectionOptions';
+import { ConnectionOptions, normalizePem } from '../service/connection/ConnectionOptions';
 
 /**
  * 一条可持久化的连接配置。
@@ -66,7 +66,7 @@ export class ConnectionProfile {
     options.host = this.host;
     options.port = this.port;
     options.tls = this.tls;
-    options.caPem = this.caPem;
+    options.caPem = normalizePem(this.caPem);
     options.username = this.username;
     options.db = this.db;
     options.topology = this.topology;

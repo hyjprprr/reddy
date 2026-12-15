@@ -320,7 +320,7 @@ export struct DiagPane {
       const session: RedisSession = this.acquire();
       const lines: string[] = [];
       lines.push('PING → ' + await session.ping(5000));
-      const cjProbe: CangjieProbeResult = cangjieSessionProbe(this.host, Number(this.port), this.password);
+      const cjProbe: CangjieProbeResult = await cangjieSessionProbe(this.host, Number(this.port), this.password);
       lines.push('仓颉 PING → ' + cjProbe.detail);
       const router: CommandRouter = session.getRouter();
 

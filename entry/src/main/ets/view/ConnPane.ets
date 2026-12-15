@@ -54,10 +54,10 @@ export struct ConnPane {
   onRemove: (id: string) => void = () => {
   };
   onCreate: (host: string, port: number, db: number, topology: string, masterName: string,
-    password: string, name: string, tls: boolean) => void = () => {
+    password: string, name: string, tls: boolean, caPem: string) => void = () => {
   };
   onUpdate: (id: string, host: string, port: number, db: number, topology: string,
-    masterName: string, password: string, name: string, tls: boolean) => void = () => {
+    masterName: string, password: string, name: string, tls: boolean, caPem: string) => void = () => {
   };
   onToggleFolder: (id: string) => void = () => {
   };
@@ -100,6 +100,8 @@ export struct ConnPane {
   @State private topology: string = TOPO_STANDALONE;
   /** TLS 加密（rediss）。证书按系统信任链校验，不提供「忽略证书」开关。 */
   @State private tls: boolean = false;
+  /** 自定义 CA（PEM）；仅 TLS 生效，留空走系统 CA。 */
+  @State private caPem: string = '';
   @State private masterName: string = 'mymaster';
   @State private name: string = '';
   /** 正在编辑的连接 id；空串表示不在编辑态。 */
@@ -303,12 +305,14 @@ export struct ConnPane {
     if (this.editing && this.editorId.length > 0) {
       // 编辑：地址也可以改。密码留空表示沿用原密码，不清空
       this.onUpdate(this.editorId, this.host.trim(), port, isFinite(db) ? db : 0,
-        this.topology, this.masterName.trim(), this.password, this.name.trim(), this.tls);
+        this.topology, this.masterName.trim(), this.password, this.name.trim(), this.tls,
+        this.tls ? this.caPem.trim() : '');
       this.editorId = '';
     } else {
       // 新建：连接一律进顶层，放进哪个文件夹由用户事后拖进去
       this.onCreate(this.host.trim(), port, isFinite(db) ? db : 0, this.topology,
-        this.masterName.trim(), this.password, this.name.trim(), this.tls);
+        this.masterName.trim(), this.password, this.name.trim(), this.tls,
+        this.tls ? this.caPem.trim() : '');
     }
     this.creating = false;
     this.editing = false;
@@ -333,6 +337,7 @@ export struct ConnPane {
     this.masterName = entry.profile.masterName;
     this.name = entry.profile.name;
     this.tls = entry.profile.tls;
+    this.caPem = entry.profile.caPem;
     // 密码不回显（安全存储里的原文不往界面搬），留空表示不改
     this.password = '';
     this.formSnapshot = this.formSignature();
@@ -355,6 +360,7 @@ export struct ConnPane {
     this.name = '';
     this.password = '';
     this.tls = false;
+    this.caPem = '';
     this.formSnapshot = this.formSignature();
     this.connDialog.open();
   }
@@ -405,7 +411,7 @@ export struct ConnPane {
   /** 表单字段的扁平签名：只用于对比「开窗后有没有改过」，不参与业务。 */
   private formSignature(): string {
     return [this.host, this.port, this.db, this.topology, this.masterName,
-      this.password, this.name, this.tls ? '1' : '0'].join('\u001f');
+      this.password, this.name, this.tls ? '1' : '0', this.caPem].join('\u001f');
   }
 
   private folderSignature(): string {
@@ -1213,8 +1219,7 @@ export struct ConnPane {
       // 传输方式与拓扑正交：单机、Sentinel、Cluster 都可能走加密端口。
       // 一个滑动开关即可表达开/关，比「明文 / TLS」两枚胶囊更省地方；
       // 文字区 layoutWeight(1) 吸收窄栏收缩，Toggle 固定宽不越界。
-      // 证书配置（私有 CA / mTLS / 跳过校验）暂不提供：公网 Redis 走系统
-      // 信任链即可，自签名场景留到真有用户再说。
+      // 默认走系统信任链；私有 CA / 自签名场景可在此粘贴 PEM（不做「跳过校验」）。
       Row() {
         Column() {
           Text('TLS 加密连接')
@@ -1240,6 +1245,25 @@ export struct ConnPane {
       .backgroundColor($r('app.color.bg_code'))
       .borderRadius(RADIUS_CONTROL)
       .alignItems(VerticalAlign.Center)
+
+      if (this.tls) {
+        TextArea({ text: this.caPem, placeholder: '自定义 CA（PEM，可留空使用系统 CA）' })
+          .width('100%')
+          .height(88)
+          .fontSize(scaledFont(10, this.fontScale))
+          .fontFamily('HarmonyOS Sans Mono')
+          .placeholderFont({ size: 10 })
+          .placeholderColor($r('app.color.text_secondary'))
+          .backgroundColor($r('app.color.bg_code'))
+          .borderRadius(RADIUS_CONTROL)
+          .onChange((value: string) => {
+            this.caPem = value;
+          })
+        Text('支持多行 PEM；单行粘贴会自动折行。留空表示按系统信任链校验。')
+          .fontSize(scaledFont(9.5, this.fontScale))
+          .fontColor($r('app.color.text_tertiary'))
+          .width('100%')
+      }
 
       Row({ space: 6 }) {
         // 主机框吸收剩余宽度；FloatingInput 自身固定 30vp 高，与整张表单同一网格
