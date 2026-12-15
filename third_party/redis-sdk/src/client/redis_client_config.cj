@@ -32,6 +32,30 @@ public abstract class RedisClientConfigBase {
 
     private var clientNameVal: ?String = None
 
+    // TLS 配置放在基类：单机/哨兵/集群的 endpoint 都经由
+    // configTcpEndpointOptions 生成，放这里才能统一生效。
+    private var tlsEnabledVal: Bool = false
+
+    private var tlsClientConfigVal: ?TlsClientConfig = None
+
+    public mut prop tlsEnabled: Bool {
+        get() {
+            return tlsEnabledVal
+        }
+        set(value) {
+            this.tlsEnabledVal = value
+        }
+    }
+
+    public mut prop tlsClientConfig: ?TlsClientConfig {
+        get() {
+            return tlsClientConfigVal
+        }
+        set(value) {
+            this.tlsClientConfigVal = value
+        }
+    }
+
     /**
      * 发送Redis命令后，等待响应到达的超时时间
      */
@@ -557,6 +581,11 @@ public abstract class RedisClientConfigBase {
         endpoint.testOnReturn = this.testOnReturn
 
         endpoint.testWhileIdle = this.testWhileIdle
+
+        endpoint.tlsEnabled = this.tlsEnabledVal
+        if (let Some(tlsConfig) <- this.tlsClientConfigVal) {
+            endpoint.tlsClientConfig = Some(tlsConfig)
+        }
     }
 
     @OverflowWrapping
@@ -824,28 +853,6 @@ public class RedisClientConfig <: RedisClientConfigBase & Hashable & Equatable<R
 
     private var portVal: ?UInt16 = None
 
-    private var tlsEnabledVal: Bool = false
-
-    private var tlsClientConfigVal: ?TlsClientConfig = None
-
-    public mut prop tlsEnabled: Bool {
-        get() {
-            return tlsEnabledVal
-        }
-        set(value) {
-            this.tlsEnabledVal = value
-        }
-    }
-
-    public mut prop tlsClientConfig: ?TlsClientConfig {
-        get() {
-            return tlsClientConfigVal
-        }
-        set(value) {
-            this.tlsClientConfigVal = value
-        }
-    }
-
     public mut prop host: ?String {
         get() {
             return hostVal
@@ -866,10 +873,6 @@ public class RedisClientConfig <: RedisClientConfigBase & Hashable & Equatable<R
 
     public override func configTcpEndpointOptions(endpoint: ClientEndpointConfig) {
         super.configTcpEndpointOptions(endpoint)
-        endpoint.tlsEnabled = this.tlsEnabledVal
-        if (let Some(tlsConfig) <- this.tlsClientConfigVal) {
-            endpoint.tlsClientConfig = Some(tlsConfig)
-        }
         // Redis连接带认证等状态，所以每个RedisClient只使用一个TCP连接
         endpoint.minConnections = 0
         endpoint.maxConnections = 1

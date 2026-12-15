@@ -48,7 +48,7 @@
 
 - [x] 5.1 按路径 A 实现 TLS（Hyperion endpoint + stdx.net.tls）；连接表单新增自定义 CA（PEM，单行自动折行）；真机对真实 `redis-server --tls-port` 验证握手成功与命令读取，自签名 mock 验证握手失败文案
 - [x] 5.2 服务器证书校验与错误原因返回：自签名/主机名不匹配时提示「TLS 握手失败：证书校验不通过（自签名 / 主机名不匹配 / 证书链不完整）」并拒绝连接；自定义 CA 场景下与真实 TLS Redis 握手成功
-- [ ] 5.3（进行中：引擎 TLS 已设置 `TlsClientConfig.serverName = host`，域名连接会携带 SNI；stdx TLS 当前未开放客户端证书链配置，mTLS 记为后续项；缺可校验 SNI 的本地端点做设备验证）实现 SNI 与客户端证书配置（以 spike 1.1 确认的 API 面为准；缺客户端证书支持时将该场景标记为后续项并记录），验证域名连接携带 SNI
+- [ ] 5.3（进行中：引擎 TLS 已设置 `TlsClientConfig.serverName = host`，域名连接会携带 SNI；stdx TLS 当前未开放客户端证书链配置，mTLS 记为后续项；缺可校验 SNI 的本地端点做设备验证；引擎哨兵/集群建连已复用同一 TLS 配置（SDK 基类统一 endpoint），待 ArkTS 侧哨兵/集群 TLS 补齐后做端到端验证）实现 SNI 与客户端证书配置（以 spike 1.1 确认的 API 面为准；缺客户端证书支持时将该场景标记为后续项并记录），验证域名连接携带 SNI
 - [x] 5.4 设备上对 `redis-server --tls-port` 完成全链路验证：真实 Redis 8.12.2 TLS 6382 + 自建 CA，rediss 连接、INFO/DBSIZE/键列表/字符串值读取、引擎终端 `PING`→`PONG`；停服后返回 `ERR 连接已失效，请重新连接`，重启服务并手动重连后恢复（外层断开时同步关闭终端仓颉会话，重连后按同参数重建）
 
 ## 6. 高级拓扑与控制台（阶段 3）

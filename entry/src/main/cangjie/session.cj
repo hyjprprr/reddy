@@ -91,17 +91,22 @@ func openSession(id: String, host: String, port: UInt16, credential: String, db:
 }
 
 func openSessionMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String,
-    db: Int64, timeoutMs: Int64): String {
+    db: Int64, timeoutMs: Int64, tlsConfig: ?TlsClientConfig): String {
     if (mode == "sentinel") {
         let slot = getOrCreateSlot(id)
         closeSlot(slot)
         let hosts = ArrayList<HostAndPort>()
         hosts.add(HostAndPort(host, port))
-        let client: RedisClient = if (credential.size > 0) {
-            SentinelRedisClientBuilder.buildMasterAuthClient(masterName, credential, hosts.toArray())
-        } else {
-            SentinelRedisClientBuilder.buildSentineledClient(masterName, hosts.toArray())
+        let builder = SentinelRedisClientBuilder.builder(masterName)
+        builder.addSentinelHostAndPorts(hosts.toArray())
+        if (credential.size > 0) {
+            builder.masterPassword(credential)
         }
+        if (let Some(tls) <- tlsConfig) {
+            builder.tlsEnabled(true)
+            builder.tlsClientConfig(tls)
+        }
+        let client: RedisClient = builder.build()
         slot.client = Some(client)
         client.ping()
         if (db > 0) {
@@ -113,17 +118,22 @@ func openSessionMode(id: String, mode: String, host: String, port: UInt16, maste
     if (mode == "cluster") {
         let slot = getOrCreateSlot(id)
         closeSlot(slot)
-        let client: ClusterRedisClient = if (credential.size > 0) {
-            ClusterRedisClientBuilder.buildClusterRedisClient(credential, host, port)
-        } else {
-            ClusterRedisClientBuilder.buildClusterRedisClient(host, port)
+        let builder = ClusterRedisClientBuilder.builder()
+        builder.addClusterHostAndPort(host, port)
+        if (credential.size > 0) {
+            builder.password(credential)
         }
+        if (let Some(tls) <- tlsConfig) {
+            builder.tlsEnabled(true)
+            builder.tlsClientConfig(tls)
+        }
+        let client: ClusterRedisClient = builder.build()
         slot.client = Some(client)
         client.ping()
         slot.state = "connected"
         return slot.state
     }
-    return openSession(id, host, port, credential, db, timeoutMs, None)
+    return openSession(id, host, port, credential, db, timeoutMs, tlsConfig)
 }
 
 func requireSlot(id: String): CangjieSessionSlot {

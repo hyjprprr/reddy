@@ -29,6 +29,10 @@ export declare function cjSessionOpen(sessionId: string, host: string, port: num
 export declare function cjSessionOpenMode(sessionId: string, mode: string, host: string, port: number,
   masterName: string, password: string, db: number, timeoutMs: number): CangjieSessionStatus
 
+export declare function cjSessionOpenModeTls(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, verifyName: string, ca: string, password: string, db: number,
+  timeoutMs: number): CangjieSessionStatus
+
 export declare function cjSessionOpenTls(sessionId: string, host: string, port: number, verifyName: string, ca: string,
   password: string, db: number, timeoutMs: number): CangjieSessionStatus
 

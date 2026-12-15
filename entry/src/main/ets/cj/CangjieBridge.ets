@@ -1,7 +1,7 @@
 import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
   cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
-  cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenTls, cjSessionReadValue, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
+  cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
   cjSubUnsubscribe,
   CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
@@ -204,6 +204,13 @@ export function cjSessionOpenValue(sessionId: string, host: string, port: number
 export function cjSessionOpenModeValue(sessionId: string, mode: string, host: string, port: number,
   masterName: string, password: string, db: number, timeoutMs: number): CangjieSessionState {
   return toSessionState(cjSessionOpenMode(sessionId, mode, host, port, masterName, password, db, timeoutMs));
+}
+
+export function cjSessionOpenModeTlsValue(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, verifyName: string, ca: string, password: string, db: number,
+  timeoutMs: number): CangjieSessionState {
+  return toSessionState(cjSessionOpenModeTls(sessionId, mode, host, port, masterName,
+    verifyName, ca, password, db, timeoutMs));
 }
 
 export function cjSessionOpenTlsValue(sessionId: string, host: string, port: number, verifyName: string, ca: string,

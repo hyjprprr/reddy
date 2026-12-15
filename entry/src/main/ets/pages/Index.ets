@@ -112,7 +112,7 @@ import { ServerPane } from '../view/ServerPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ConsolePane } from '../view/ConsolePane';
 import {
-  cjSessionCloseValue, cjSessionExecuteValue, cjSessionKeyMetaValue, cjSessionOpenModeValue,
+  cjSessionCloseValue, cjSessionExecuteValue, cjSessionKeyMetaValue, cjSessionOpenModeTlsValue, cjSessionOpenModeValue,
   cjSessionOpenTlsValue, cjSessionOpenValue,
   cjSessionScanPageValue, cjSessionSetReadOnlyValue, CangjieKeyMetaItem,
   CangjieKeyMetaReply, CangjieScanReply, CangjieSessionState
@@ -2702,11 +2702,15 @@ struct Index {
     }
     const id: string = 'term-' + this.sessionId + '-' + Date.now().toString();
     let status: CangjieSessionState;
-    if (options.tls) {
-      // 引擎侧暂只有 standalone 的 TLS 建连，哨兵/集群的 TLS 由 ArkTS 层承担
+    const modeTopology: boolean =
+      options.topology === 'sentinel' || options.topology === 'cluster';
+    if (options.tls && modeTopology) {
+      status = cjSessionOpenModeTlsValue(id, options.topology, options.host, options.port,
+        options.masterName, options.host, options.caPem, options.password, this.currentDb, 8000);
+    } else if (options.tls) {
       status = cjSessionOpenTlsValue(id, options.host, options.port, options.host, options.caPem,
         options.password, this.currentDb, 8000);
-    } else if (options.topology === 'sentinel' || options.topology === 'cluster') {
+    } else if (modeTopology) {
       status = cjSessionOpenModeValue(id, options.topology, options.host, options.port,
         options.masterName, options.password, this.currentDb, 8000);
     } else {
