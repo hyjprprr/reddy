@@ -64,6 +64,18 @@ public abstract class RedisClientBuilderBase {
         return this
     }
 
+    /** 打开 TLS；哨兵/集群的所有节点连接受同一份配置约束。 */
+    public func tlsEnabled(tlsEnabled: Bool) {
+        clientConfig.tlsEnabled = tlsEnabled
+        return this
+    }
+
+    /** 自定义 CA/SNI 等 TLS 细节；为空时退回系统信任链。 */
+    public func tlsClientConfig(tlsClientConfig: TlsClientConfig) {
+        clientConfig.tlsClientConfig = Some(tlsClientConfig)
+        return this
+    }
+
     public func waitResponseTimeout(waitResponseTimeout: Duration) {
         clientConfig.waitResponseTimeout = waitResponseTimeout
         return this

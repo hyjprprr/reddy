@@ -186,7 +186,30 @@ func cjSessionOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     match (port) {
         case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
         case Some(parsedPort) => try {
-            let state = openSessionMode(id, mode, host, parsedPort, masterName, credential, db, timeoutMs)
+            let state = openSessionMode(id, mode, host, parsedPort, masterName, credential, db, timeoutMs, None)
+            return sessionStatusResult(runtime, true, state, "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "connect_failed", err.message)
+        }
+    }
+}
+
+func cjSessionOpenModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let mode = callInfo[1].toString()
+    let host = callInfo[2].toString()
+    let port = parsePort(callInfo[3])
+    let masterName = callInfo[4].toString()
+    let verifyName = callInfo[5].toString()
+    let ca = callInfo[6].toString()
+    let credential = callInfo[7].toString()
+    let db = Int64(callInfo[8].toNumber())
+    let timeoutMs = Int64(callInfo[9].toNumber())
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            let tls = buildTlsConfig(verifyName, ca)
+            let state = openSessionMode(id, mode, host, parsedPort, masterName, credential, db, timeoutMs, Some(tls))
             return sessionStatusResult(runtime, true, state, "", "")
         } catch (err: Exception) {
             return sessionStatusResult(runtime, false, "closed", "connect_failed", err.message)
@@ -646,6 +669,7 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjRedisPing"] = runtime.function(cjRedisPingImpl).toJSValue()
         exports["cjRedisTlsPing"] = runtime.function(cjRedisTlsPingImpl).toJSValue()
         exports["cjSessionOpenMode"] = runtime.function(cjSessionOpenModeImpl).toJSValue()
+        exports["cjSessionOpenModeTls"] = runtime.function(cjSessionOpenModeTlsImpl).toJSValue()
         exports["cjSessionOpen"] = runtime.function(cjSessionOpenImpl).toJSValue()
         exports["cjSessionOpenTls"] = runtime.function(cjSessionOpenTlsImpl).toJSValue()
         exports["cjSessionClose"] = runtime.function(cjSessionCloseImpl).toJSValue()
