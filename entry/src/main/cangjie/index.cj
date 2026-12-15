@@ -11,6 +11,7 @@ import stdx.crypto.x509.*
 import stdx.crypto.common.*
 import redis_sdk.client.*
 import redis_sdk.client.api.*
+import reddy_engine.*
 
 func cjAddImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let a: Float64 = callInfo[0].toNumber()
@@ -173,6 +174,26 @@ func cjSessionOpenTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
+func cjSessionOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let mode = callInfo[1].toString()
+    let host = callInfo[2].toString()
+    let port = parsePort(callInfo[3])
+    let masterName = callInfo[4].toString()
+    let credential = callInfo[5].toString()
+    let db = Int64(callInfo[6].toNumber())
+    let timeoutMs = Int64(callInfo[7].toNumber())
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            let state = openSessionMode(id, mode, host, parsedPort, masterName, credential, db, timeoutMs)
+            return sessionStatusResult(runtime, true, state, "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "connect_failed", err.message)
+        }
+    }
+}
+
 func cjSessionCloseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     match (cangjieSessions.get(id)) {
@@ -203,7 +224,7 @@ func cjSessionExecuteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     } catch (err: RedisTimeoutException) {
         return commandResult(runtime, false, "", "", "timeout", err.message)
     } catch (err: RedisServerReplyException) {
-        return commandResult(runtime, false, "", "", "server_error", err.reply)
+        return commandResult(runtime, false, "", "", classifyServerError(err.reply), err.reply)
     } catch (err: Exception) {
         return commandResult(runtime, false, "", "", "command_failed", err.message)
     }
@@ -242,7 +263,7 @@ func cjSessionScanPageImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     } catch (err: RedisTimeoutException) {
         return scanPageResult(runtime, false, "0", emptyKeys(), "timeout", err.message)
     } catch (err: RedisServerReplyException) {
-        return scanPageResult(runtime, false, "0", emptyKeys(), "server_error", err.reply)
+        return scanPageResult(runtime, false, "0", emptyKeys(), classifyServerError(err.reply), err.reply)
     } catch (err: Exception) {
         return scanPageResult(runtime, false, "0", emptyKeys(), "command_failed", err.message)
     }
@@ -277,7 +298,7 @@ func cjSessionReadValueImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     } catch (err: RedisTimeoutException) {
         return readValueResult(runtime, false, "", "0", emptyKeys(), false, "timeout", err.message)
     } catch (err: RedisServerReplyException) {
-        return readValueResult(runtime, false, "", "0", emptyKeys(), false, "server_error", err.reply)
+        return readValueResult(runtime, false, "", "0", emptyKeys(), false, classifyServerError(err.reply), err.reply)
     } catch (err: Exception) {
         return readValueResult(runtime, false, "", "0", emptyKeys(), false, "command_failed", err.message)
     }
@@ -292,6 +313,309 @@ func cjSessionSetReadOnlyImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue
     } catch (err: Exception) {
         return sessionStatusResult(runtime, false, "unknown", "command_failed", err.message)
     }
+}
+
+func messageArrayToJS(runtime: JSContext, items: ArrayList<RedisMessage>): JSValue {
+    let values = ArrayList<JSValue>()
+    for (item in items) {
+        values.add(messageToJS(runtime, item))
+    }
+    return runtime.array(values.toArray()).toJSValue()
+}
+
+func messageToJS(runtime: JSContext, message: RedisMessage): JSValue {
+    let obj = runtime.object()
+    match (message) {
+        case item: IntegerRedisMessage =>
+            obj.setProperty("t", runtime.string("i").toJSValue())
+            obj.setProperty("v", runtime.string(item.getValue().toString()).toJSValue())
+        case item: StringRedisMessage =>
+            obj.setProperty("t", runtime.string("s").toJSValue())
+            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
+        case item: BulkStringRedisMessage => match (item.getByteArray()) {
+            case Some(bytes) =>
+                obj.setProperty("t", runtime.string("b").toJSValue())
+                obj.setProperty("b", runtime.arrayBuffer(bytes).toJSValue())
+            case None => obj.setProperty("t", runtime.string("n").toJSValue())
+        }
+        case item: ErrorRedisMessage =>
+            obj.setProperty("t", runtime.string("e").toJSValue())
+            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
+        case item: BulkErrorRedisMessage =>
+            obj.setProperty("t", runtime.string("e").toJSValue())
+            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
+        case _: NullRedisMessage => obj.setProperty("t", runtime.string("n").toJSValue())
+        case _: NullArraysRedisMessage => obj.setProperty("t", runtime.string("n").toJSValue())
+        case item: BooleanRedisMessage =>
+            obj.setProperty("t", runtime.string("bool").toJSValue())
+            obj.setProperty("v", runtime.string(if (item.getValue()) {
+                "true"
+            } else {
+                "false"
+            }).toJSValue())
+        case item: DoubleRedisMessage =>
+            obj.setProperty("t", runtime.string("d").toJSValue())
+            obj.setProperty("v", runtime.string(item.toString()).toJSValue())
+        case item: BigNumberRedisMessage =>
+            obj.setProperty("t", runtime.string("bignum").toJSValue())
+            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
+        case item: VerbatimRedisMessage =>
+            obj.setProperty("t", runtime.string("verb").toJSValue())
+            obj.setProperty("v", runtime.string(item.getStringContent()).toJSValue())
+        case item: ArraysRedisMessage =>
+            obj.setProperty("t", runtime.string("a").toJSValue())
+            match (item.getValue()) {
+                case Some(children) => obj.setProperty("nodes", messageArrayToJS(runtime, children))
+                case None => obj.setProperty("t", runtime.string("n").toJSValue())
+            }
+        case item: SetRedisMessage =>
+            obj.setProperty("t", runtime.string("set").toJSValue())
+            obj.setProperty("nodes", messageArrayToJS(runtime, item.getValue()))
+        case item: PushesRedisMessage =>
+            obj.setProperty("t", runtime.string("push").toJSValue())
+            obj.setProperty("nodes", messageArrayToJS(runtime, item.getValue()))
+        case item: MapRedisMessage =>
+            let pairs = ArrayList<JSValue>()
+            for (pair in item.getValue()) {
+                pairs.add(messageToJS(runtime, pair.getKey()))
+                pairs.add(messageToJS(runtime, pair.getValue()))
+            }
+            obj.setProperty("t", runtime.string("m").toJSValue())
+            obj.setProperty("nodes", runtime.array(pairs.toArray()).toJSValue())
+        case _ =>
+            obj.setProperty("t", runtime.string("s").toJSValue())
+            obj.setProperty("v", runtime.string(message.toString()).toJSValue())
+    }
+    return obj.toJSValue()
+}
+
+func emptyNodes(): Array<JSValue> {
+    return ArrayList<JSValue>().toArray()
+}
+
+func batchResult(runtime: JSContext, ok: Bool, nodes: Array<JSValue>, code: String, message: String): JSValue {
+    let obj = runtime.object()
+    obj.setProperty("ok", runtime.boolean(ok).toJSValue())
+    obj.setProperty("nodes", runtime.array(nodes).toJSValue())
+    obj.setProperty("errorCode", runtime.string(code).toJSValue())
+    obj.setProperty("errorMessage", runtime.string(message).toJSValue())
+    return obj.toJSValue()
+}
+
+func cjSessionExecuteBatchImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let raw = callInfo[1].asArray()
+    let commands = ArrayList<Array<String>>()
+    var index: Int64 = 0
+    while (index < raw.size) {
+        commands.add(readStringArray(raw[index]))
+        index = index + 1
+    }
+    let timeoutMs = Int64(callInfo[2].toNumber())
+    try {
+        let replies = executeBatchOnSession(id, commands.toArray(), timeoutMs)
+        let nodes = ArrayList<JSValue>()
+        for (item in replies) {
+            nodes.add(messageToJS(runtime, item))
+        }
+        return batchResult(runtime, true, nodes.toArray(), "", "")
+    } catch (err: ReadOnlyViolationException) {
+        return batchResult(runtime, false, emptyNodes(), "read_only", err.message)
+    } catch (err: RedisTimeoutException) {
+        return batchResult(runtime, false, emptyNodes(), "timeout", err.message)
+    } catch (err: RedisServerReplyException) {
+        return batchResult(runtime, false, emptyNodes(), classifyServerError(err.reply), err.reply)
+    } catch (err: Exception) {
+        return batchResult(runtime, false, emptyNodes(), "command_failed", err.message)
+    }
+}
+
+func keyMetaResult(runtime: JSContext, ok: Bool, items: Array<KeyMeta>, code: String, message: String): JSValue {
+    let values = ArrayList<JSValue>()
+    for (item in items) {
+        let obj = runtime.object()
+        obj.setProperty("key", runtime.string(item.key).toJSValue())
+        obj.setProperty("type", runtime.string(item.valueType).toJSValue())
+        obj.setProperty("ttl", runtime.number(Float64(item.ttl)).toJSValue())
+        values.add(obj.toJSValue())
+    }
+    let root = runtime.object()
+    root.setProperty("ok", runtime.boolean(ok).toJSValue())
+    root.setProperty("items", runtime.array(values.toArray()).toJSValue())
+    root.setProperty("errorCode", runtime.string(code).toJSValue())
+    root.setProperty("errorMessage", runtime.string(message).toJSValue())
+    return root.toJSValue()
+}
+
+func cjSessionKeyMetaImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let keys = readStringArray(callInfo[1])
+    let timeoutMs = Int64(callInfo[2].toNumber())
+    try {
+        let metas = keyMetaOnSession(id, keys, timeoutMs)
+        return keyMetaResult(runtime, true, metas, "", "")
+    } catch (err: RedisTimeoutException) {
+        return keyMetaResult(runtime, false, emptyKeyMeta(), "timeout", err.message)
+    } catch (err: RedisServerReplyException) {
+        return keyMetaResult(runtime, false, emptyKeyMeta(), classifyServerError(err.reply), err.reply)
+    } catch (err: Exception) {
+        return keyMetaResult(runtime, false, emptyKeyMeta(), "command_failed", err.message)
+    }
+}
+
+func emptyKeyMeta(): Array<KeyMeta> {
+    return ArrayList<KeyMeta>().toArray()
+}
+
+func subEventResult(runtime: JSContext, ok: Bool, kind: String, channel: String, message: String, code: String,
+    detail: String): JSValue {
+    let obj = runtime.object()
+    obj.setProperty("ok", runtime.boolean(ok).toJSValue())
+    obj.setProperty("kind", runtime.string(kind).toJSValue())
+    obj.setProperty("channel", runtime.string(channel).toJSValue())
+    obj.setProperty("message", runtime.string(message).toJSValue())
+    obj.setProperty("errorCode", runtime.string(code).toJSValue())
+    obj.setProperty("errorMessage", runtime.string(detail).toJSValue())
+    return obj.toJSValue()
+}
+
+func cjSubCreateImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let host = callInfo[1].toString()
+    let port = parsePort(callInfo[2])
+    let credential = callInfo[3].toString()
+    if (!callInfo[4].isFunction()) {
+        return sessionStatusResult(runtime, false, "closed", "invalid_argument", "callback is not a function")
+    }
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            createSubscriber(id, host, parsedPort, credential)
+            setSubscriberCallback(id, runtime, callInfo[4].asFunction())
+            return sessionStatusResult(runtime, true, "ready", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubCreateTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let host = callInfo[1].toString()
+    let port = parsePort(callInfo[2])
+    let verifyName = callInfo[3].toString()
+    let caPem = callInfo[4].toString()
+    let credential = callInfo[5].toString()
+    if (!callInfo[6].isFunction()) {
+        return sessionStatusResult(runtime, false, "closed", "invalid_argument", "callback is not a function")
+    }
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            createSubscriberTls(id, host, parsedPort, verifyName, caPem, credential)
+            setSubscriberCallback(id, runtime, callInfo[6].asFunction())
+            return sessionStatusResult(runtime, true, "ready", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubSubscribeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let kind = callInfo[1].toString()
+    let name = callInfo[2].toString()
+    try {
+        subscribeOnSubscriber(id, kind, name)
+        return sessionStatusResult(runtime, true, "subscribed", "", "")
+    } catch (err: Exception) {
+        return sessionStatusResult(runtime, false, "ready", "subscribe_failed", err.message)
+    }
+}
+
+func cjSubUnsubscribeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let kind = callInfo[1].toString()
+    let name = callInfo[2].toString()
+    try {
+        unsubscribeOnSubscriber(id, kind, name)
+        return sessionStatusResult(runtime, true, "ready", "", "")
+    } catch (err: Exception) {
+        return sessionStatusResult(runtime, false, "ready", "unsubscribe_failed", err.message)
+    }
+}
+
+func cjSubOpenImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let host = callInfo[1].toString()
+    let port = parsePort(callInfo[2])
+    let credential = callInfo[3].toString()
+    let channel = callInfo[4].toString()
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            openSubscriber(id, host, parsedPort, credential, channel)
+            return sessionStatusResult(runtime, true, "subscribed", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubOpenPatternImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let host = callInfo[1].toString()
+    let port = parsePort(callInfo[2])
+    let credential = callInfo[3].toString()
+    let pattern = callInfo[4].toString()
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            openPatternSubscriber(id, host, parsedPort, credential, pattern)
+            return sessionStatusResult(runtime, true, "subscribed", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubOpenCallbackImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let host = callInfo[1].toString()
+    let port = parsePort(callInfo[2])
+    let credential = callInfo[3].toString()
+    let channel = callInfo[4].toString()
+    if (!callInfo[5].isFunction()) {
+        return sessionStatusResult(runtime, false, "closed", "invalid_argument", "callback is not a function")
+    }
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            openSubscriber(id, host, parsedPort, credential, channel)
+            setSubscriberCallback(id, runtime, callInfo[5].asFunction())
+            return sessionStatusResult(runtime, true, "subscribed", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubAwaitImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let timeoutMs = Int64(callInfo[1].toNumber())
+    try {
+        match (awaitSubscriber(id, timeoutMs)) {
+            case Some(event) => return subEventResult(runtime, true, event.kind, event.channel, event.message, "", "")
+            case None => return subEventResult(runtime, false, "", "", "", "timeout", "no message in time")
+        }
+    } catch (err: Exception) {
+        return subEventResult(runtime, false, "", "", "", "command_failed", err.message)
+    }
+}
+
+func cjSubCloseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    closeSubscriber(callInfo[0].toString())
+    return sessionStatusResult(runtime, true, "closed", "", "")
 }
 
 func cjInteropBoolImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
@@ -321,6 +645,7 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjPing"] = runtime.function(cjPingImpl).toJSValue()
         exports["cjRedisPing"] = runtime.function(cjRedisPingImpl).toJSValue()
         exports["cjRedisTlsPing"] = runtime.function(cjRedisTlsPingImpl).toJSValue()
+        exports["cjSessionOpenMode"] = runtime.function(cjSessionOpenModeImpl).toJSValue()
         exports["cjSessionOpen"] = runtime.function(cjSessionOpenImpl).toJSValue()
         exports["cjSessionOpenTls"] = runtime.function(cjSessionOpenTlsImpl).toJSValue()
         exports["cjSessionClose"] = runtime.function(cjSessionCloseImpl).toJSValue()
@@ -328,6 +653,17 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjSessionExecute"] = runtime.function(cjSessionExecuteImpl).toJSValue()
         exports["cjSessionScanPage"] = runtime.function(cjSessionScanPageImpl).toJSValue()
         exports["cjSessionReadValue"] = runtime.function(cjSessionReadValueImpl).toJSValue()
+        exports["cjSessionKeyMeta"] = runtime.function(cjSessionKeyMetaImpl).toJSValue()
+        exports["cjSessionExecuteBatch"] = runtime.function(cjSessionExecuteBatchImpl).toJSValue()
+        exports["cjSubCreateTls"] = runtime.function(cjSubCreateTlsImpl).toJSValue()
+        exports["cjSubCreate"] = runtime.function(cjSubCreateImpl).toJSValue()
+        exports["cjSubSubscribe"] = runtime.function(cjSubSubscribeImpl).toJSValue()
+        exports["cjSubUnsubscribe"] = runtime.function(cjSubUnsubscribeImpl).toJSValue()
+        exports["cjSubOpen"] = runtime.function(cjSubOpenImpl).toJSValue()
+        exports["cjSubOpenPattern"] = runtime.function(cjSubOpenPatternImpl).toJSValue()
+        exports["cjSubOpenCallback"] = runtime.function(cjSubOpenCallbackImpl).toJSValue()
+        exports["cjSubAwait"] = runtime.function(cjSubAwaitImpl).toJSValue()
+        exports["cjSubClose"] = runtime.function(cjSubCloseImpl).toJSValue()
         exports["cjSessionSetReadOnly"] = runtime.function(cjSessionSetReadOnlyImpl).toJSValue()
         exports["cjInteropBool"] = runtime.function(cjInteropBoolImpl).toJSValue()
         exports["cjInteropArray"] = runtime.function(cjInteropArrayImpl).toJSValue()

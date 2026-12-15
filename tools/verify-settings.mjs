@@ -44,7 +44,8 @@ function group(name, fn) {
 
 group('默认值表完整', () => {
   const defs = m.settingDefs();
-  eq('设置项数量', defs.length, 11);
+  eq('设置项数量', defs.length, 12);
+  eq('引擎默认 ArkTS', m.defaultValue(m.KEY_ENGINE), 'arkts');
   eq('主题默认跟随系统', m.defaultValue(m.KEY_THEME), 'system');
   eq('探测默认 4KB', m.defaultValue(m.KEY_PROBE_BYTES), '4096');
   eq('展示默认 64KB', m.defaultValue(m.KEY_VIEW_BYTES), '65536');

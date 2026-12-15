@@ -148,9 +148,9 @@ eq('十六进制兜底仍可用', hex.hexPreview(bytes, 2), '68 69');
   ok('键鼠标有 hover 与 focus 双态',
     /\.onHover\(\(isHover: boolean\)/.test(pane) &&
     /\.focusable\(true\)/.test(pane) && /\.onFocus\(\(\)/.test(pane) && /\.onBlur\(\(\)/.test(pane));
-  ok('9O.7：树模式键行不挂 swipeAction',
-    (pane.match(/\.swipeAction\(\{ end: /g) || []).length === 1 &&
-    pane.includes('树模式挂 swipeAction 会吞掉单击'));
+  ok('9O.7：树模式键行保留 swipe 需注明移动端可共存',
+    (pane.match(/\.swipeAction\(\{ end: /g) || []).length === 2 &&
+    /9O\.7 的单击被吞只在 PC 模拟器/.test(pane));
   ok('树模式删除走长按菜单，平铺保留左滑',
     /\.bindContextMenu\(\(\) => \{\s*this\.keyMenu\(row\.row!\);/.test(pane) &&
     /\.swipeAction\(\{ end: this\.deleteSwipe\(row\.key\) \}\)/.test(pane));

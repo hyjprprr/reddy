@@ -26,6 +26,9 @@ export interface CangjieCommandResult {
 export declare function cjSessionOpen(sessionId: string, host: string, port: number, password: string, db: number,
   timeoutMs: number): CangjieSessionStatus
 
+export declare function cjSessionOpenMode(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, password: string, db: number, timeoutMs: number): CangjieSessionStatus
+
 export declare function cjSessionOpenTls(sessionId: string, host: string, port: number, verifyName: string, ca: string,
   password: string, db: number, timeoutMs: number): CangjieSessionStatus
 
@@ -61,6 +64,71 @@ export declare function cjSessionReadValue(sessionId: string, key: string, curso
   timeoutMs: number): CangjieValuePage
 
 export declare function cjSessionSetReadOnly(sessionId: string, readOnly: boolean): CangjieSessionStatus
+
+export interface CangjieKeyMeta {
+  key: string
+  type: string
+  ttl: number
+}
+
+export interface CangjieKeyMetaPage {
+  ok: boolean
+  items: CangjieKeyMeta[]
+  errorCode: string
+  errorMessage: string
+}
+
+export declare function cjSessionKeyMeta(sessionId: string, keys: string[], timeoutMs: number): CangjieKeyMetaPage
+
+export interface CangjieRespNode {
+  t: string
+  v?: string
+  nodes?: CangjieRespNode[]
+  b?: ArrayBuffer
+}
+
+export interface CangjieBatchResult {
+  ok: boolean
+  nodes: CangjieRespNode[]
+  errorCode: string
+  errorMessage: string
+}
+
+export declare function cjSessionExecuteBatch(sessionId: string, commands: string[][],
+  timeoutMs: number): CangjieBatchResult
+
+export interface CangjieSubEvent {
+  ok: boolean
+  kind: string
+  channel: string
+  message: string
+  errorCode: string
+  errorMessage: string
+}
+
+export declare function cjSubOpen(sessionId: string, host: string, port: number, password: string,
+  channel: string): CangjieSessionStatus
+
+export declare function cjSubOpenPattern(sessionId: string, host: string, port: number, password: string,
+  pattern: string): CangjieSessionStatus
+
+export declare function cjSubCreate(sessionId: string, host: string, port: number, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionStatus
+
+export declare function cjSubCreateTls(sessionId: string, host: string, port: number, verifyName: string,
+  caPem: string, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionStatus
+
+export declare function cjSubSubscribe(sessionId: string, kind: string, name: string): CangjieSessionStatus
+
+export declare function cjSubUnsubscribe(sessionId: string, kind: string, name: string): CangjieSessionStatus
+
+export declare function cjSubOpenCallback(sessionId: string, host: string, port: number, password: string,
+  channel: string, callback: (kind: string, channel: string, message: string) => void): CangjieSessionStatus
+
+export declare function cjSubAwait(sessionId: string, timeoutMs: number): CangjieSubEvent
+
+export declare function cjSubClose(sessionId: string): CangjieSessionStatus
 
 export declare function cjInteropBool(value: boolean): boolean
 

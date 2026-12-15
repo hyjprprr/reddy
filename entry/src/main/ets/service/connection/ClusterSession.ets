@@ -151,6 +151,15 @@ export class ClusterSession implements RedisSession, ClusterNodeConnector {
     return router.execute(args, timeoutMs);
   }
 
+  /** 集群全量扫键：逐个主节点 SCAN 后合并，入口节点单扫会漏键。 */
+  async scanAllKeys(match: string, timeoutMs: number = 5000): Promise<string[]> {
+    const router: ClusterRouter | null = this.router;
+    if (router === null) {
+      throw new Error('尚未连接');
+    }
+    return router.scanAll(match, timeoutMs);
+  }
+
   /**
    * 流水线逐条走路由。
    *

@@ -106,6 +106,20 @@ powershell -File tools/sign-use.ps1 -Device MatePad-11.5S
 
 > `local.properties` 保存本机 SDK / 工具链绝对路径，`entry/build` 下的 `BuildProfile` 由 hvigor 在构建时生成，二者均不入库。
 
+## 仓颉引擎开关
+
+设置 › 当前连接 ›「终端使用仓颉引擎」按连接生效。开启后以下路径改由仓颉会话执行，
+关闭时自动回退内置 ArkTS 协议层：
+
+- 终端命令（含 RESP 类型标注、错误码、SELECT 切库镜像）
+- 键列表（SCAN + TYPE/TTL 整页跨界）
+- 值读取与整值写回（元信息、格式化、列表/哈希等）
+- 概览（INFO / DBSIZE / CLUSTER NODES）
+- 订阅工作台（精确/模式订阅、发布、主线程回调推送）
+
+TLS 连接使用系统信任链；连接表单开启 TLS 后可粘贴自定义 CA（PEM，单行会自动折行）。未开启引擎时行为与旧版完全一致。诊断页的仓颉自检（PING/DBSIZE/SCAN/readValue/只读/超时/跨界类型/订阅推送）
+独立于该开关，可在「设置 › 诊断 › 自检命令」查看结果。
+
 ## 验证
 
 仓颉引擎纯逻辑单测（在 Windows 宿主直接运行，无需设备）：

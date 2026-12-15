@@ -25,6 +25,10 @@ import { CONTROL_H, RADIUS_CONTROL, centeredOverlayBottomMargin } from './UiMetr
 import { toastDone, toastFail } from './ActionToast';
 import { FloatingInput } from './FloatingInput';
 import { systemDateTime } from '@kit.BasicServicesKit';
+import {
+  cjSubCloseValue, cjSubCreateTlsValue, cjSubCreateValue, cjSubSubscribeValue, cjSubUnsubscribeValue,
+  CangjieSessionState
+} from '../cj/CangjieBridge';
 import { componentUtils } from '@kit.ArkUI';
 import { formatClockMs } from '../format/TimeDisplay';
 import { PubSubDetail, DetailTarget } from './PubSubDetail';
@@ -107,7 +111,10 @@ export struct PubSubPane {
   /** 管理面板：建组/读新/读pending 收进这里，默认收起。 */
   @State private manageOpen: boolean = false;
 
+  @Prop @Watch('onEngineChanged') private engineCangjie: boolean = false;
   private session: ExclusiveSession | null = null;
+  private cjSubId: string = '';
+  private engineSubs: SubscriptionSet = new SubscriptionSet();
   private messageScroller: Scroller = new Scroller();
   private messageSeq: number = 0;
   /** 定时跟随的定时器；-1 表示未启动。回放、离开页面或断连时必须停。 */
@@ -153,6 +160,10 @@ export struct PubSubPane {
   };
 
   private async ensureSession(): Promise<void> {
+    if (this.engineCangjie) {
+      await this.ensureEngineSession();
+      return;
+    }
     if (this.session !== null && this.session.isActive()) {
       return;
     }
@@ -160,6 +171,43 @@ export struct PubSubPane {
     const opts: ConnectionOptions = await this.optionsProvider();
     await this.session.openWorkbench(opts, this.onRichMessage, this.onState);
     this.subStatus = '订阅连接已建立';
+  }
+
+  /** 仓颉引擎订阅会话：一次创建、增量订阅/退订，消息经主线程回调推送。 */
+  private async ensureEngineSession(): Promise<void> {
+    if (this.cjSubId.length > 0) {
+      return;
+    }
+    const opts: ConnectionOptions = await this.optionsProvider();
+    const id: string = 'pubsub-' + this.connectionKey + '-' + Date.now().toString();
+    const callback: (kind: string, channel: string, message: string) => void =
+      (kind: string, channel: string, message: string): void =>
+      this.onEngineMessage(kind, channel, message);
+    const state: CangjieSessionState = opts.tls
+      ? cjSubCreateTlsValue(id, opts.host, opts.port, opts.host, opts.caPem, opts.password, callback)
+      : cjSubCreateValue(id, opts.host, opts.port, opts.password, callback);
+    if (!state.ok) {
+      throw new Error(state.errorCode + ': ' + state.errorMessage);
+    }
+    this.cjSubId = id;
+    this.engineSubs = new SubscriptionSet();
+    this.subStatus = '订阅连接已建立（仓颉引擎）';
+  }
+
+  private onEngineMessage(kind: string, channel: string, message: string): void {
+    if (!this.listening) {
+      return;
+    }
+    const stamp: string = formatClockMs(systemDateTime.getTime(), new Date().getTimezoneOffset());
+    this.onRichMessage(new PubMessage(kind, channel, '', message, stamp));
+  }
+
+  private closeEngineSession(): void {
+    if (this.cjSubId.length > 0) {
+      cjSubCloseValue(this.cjSubId);
+      this.cjSubId = '';
+    }
+    this.engineSubs = new SubscriptionSet();
   }
 
   /**
@@ -186,12 +234,26 @@ export struct PubSubPane {
     this.busy = true;
     try {
       await this.ensureSession();
-      const added: boolean = this.subKind === SUB_PATTERN
-        ? await this.session!.addPattern(name)
-        : await this.session!.addChannel(name);
+      let added: boolean = false;
+      if (this.engineCangjie) {
+        added = this.engineSubs.add(this.subKind, name);
+        if (added) {
+          const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
+            this.subKind === SUB_PATTERN ? 'pattern' : 'exact', name);
+          if (!state.ok) {
+            this.engineSubs.remove(this.subKind, name);
+            throw new Error(state.errorCode + ': ' + state.errorMessage);
+          }
+        }
+        this.subs = this.engineSubs.all();
+      } else {
+        added = this.subKind === SUB_PATTERN
+          ? await this.session!.addPattern(name)
+          : await this.session!.addChannel(name);
+        this.subs = this.session!.subscriptions();
+      }
       this.subStatus = added ? '已订阅 ' + name : '已在订阅列表中';
       toastDone(this.subStatus);
-      this.subs = this.session!.subscriptions();
       if (added) {
         this.persistSubs();
       }
@@ -206,7 +268,12 @@ export struct PubSubPane {
   private async removeSubscription(s: Subscription): Promise<void> {
     this.busy = true;
     try {
-      if (this.session !== null) {
+      if (this.engineCangjie && this.cjSubId.length > 0) {
+        this.engineSubs.remove(s.kind, s.name);
+        cjSubUnsubscribeValue(this.cjSubId, s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
+        this.subs = this.engineSubs.all();
+        this.persistSubs();
+      } else if (this.session !== null) {
         if (s.kind === SUB_PATTERN) {
           await this.session.removePattern(s.name);
         } else {
@@ -772,6 +839,19 @@ export struct PubSubPane {
   }
 
   /** 主连接就绪回调：连接从 false 变 true 时尝试恢复订阅。 */
+  private onEngineChanged(): void {
+    this.restoreSeq += 1;
+    this.restoring = false;
+    this.restoredForConn = '';
+    this.closeEngineSession();
+    if (this.session !== null) {
+      this.session.close();
+      this.session = null;
+    }
+    this.subs = [];
+    this.maybeRestore();
+  }
+
   private onConnectedChanged(): void {
     if (this.connected) {
       this.maybeRestore();
@@ -819,7 +899,15 @@ export struct PubSubPane {
       await this.ensureSession();
       for (let i: number = 0; i < saved.length; i++) {
         const s: Subscription = saved[i];
-        if (s.kind === SUB_PATTERN) {
+        if (this.engineCangjie) {
+          if (this.engineSubs.add(s.kind, s.name)) {
+            const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
+              s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
+            if (!state.ok) {
+              throw new Error(state.errorCode + ': ' + state.errorMessage);
+            }
+          }
+        } else if (s.kind === SUB_PATTERN) {
           await this.session!.addPattern(s.name);
         } else {
           await this.session!.addChannel(s.name);
@@ -829,7 +917,7 @@ export struct PubSubPane {
         // 期间换了连接：本次结果作废，交给新连接的恢复任务收尾
         return;
       }
-      this.subs = this.session!.subscriptions();
+      this.subs = this.engineCangjie ? this.engineSubs.all() : this.session!.subscriptions();
       this.restoredForConn = key;
       this.subStatus = '已恢复 ' + saved.length.toString() + ' 条订阅';
     } catch (err) {
@@ -910,6 +998,7 @@ export struct PubSubPane {
     this.restoredForConn = '';
     this.stopPolling();
     this.listening = false;
+    this.closeEngineSession();
     if (this.session !== null) {
       this.session.close();
       this.session = null;
@@ -939,6 +1028,7 @@ export struct PubSubPane {
 
   aboutToDisappear(): void {
     this.stopPolling();
+    this.closeEngineSession();
     if (this.session !== null) {
       this.session.close();
       this.session = null;

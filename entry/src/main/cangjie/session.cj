@@ -9,7 +9,7 @@ import redis_sdk.client.api.*
 import stdx.net.tls.*
 
 class CangjieSessionSlot {
-    var client: ?RedisClient = None
+    var client: ?UnifiedRedisClient = None
     var state: String = "closed"
     var readOnly: Bool = false
 }
@@ -53,7 +53,7 @@ func closeSlot(slot: CangjieSessionSlot): Unit {
     slot.state = "closed"
 }
 
-func selectDb(client: RedisClient, db: Int64): Unit {
+func selectDb(client: UnifiedRedisClient, db: Int64): Unit {
     let args = CommandArgs()
     args.add(db.toString())
     let reply = client.getCommandExecutor().executeCommand(RedisCommand(CommandType.SELECT, args))
@@ -90,6 +90,42 @@ func openSession(id: String, host: String, port: UInt16, credential: String, db:
     return slot.state
 }
 
+func openSessionMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String,
+    db: Int64, timeoutMs: Int64): String {
+    if (mode == "sentinel") {
+        let slot = getOrCreateSlot(id)
+        closeSlot(slot)
+        let hosts = ArrayList<HostAndPort>()
+        hosts.add(HostAndPort(host, port))
+        let client: RedisClient = if (credential.size > 0) {
+            SentinelRedisClientBuilder.buildMasterAuthClient(masterName, credential, hosts.toArray())
+        } else {
+            SentinelRedisClientBuilder.buildSentineledClient(masterName, hosts.toArray())
+        }
+        slot.client = Some(client)
+        client.ping()
+        if (db > 0) {
+            selectDb(client, db)
+        }
+        slot.state = "connected"
+        return slot.state
+    }
+    if (mode == "cluster") {
+        let slot = getOrCreateSlot(id)
+        closeSlot(slot)
+        let client: ClusterRedisClient = if (credential.size > 0) {
+            ClusterRedisClientBuilder.buildClusterRedisClient(credential, host, port)
+        } else {
+            ClusterRedisClientBuilder.buildClusterRedisClient(host, port)
+        }
+        slot.client = Some(client)
+        client.ping()
+        slot.state = "connected"
+        return slot.state
+    }
+    return openSession(id, host, port, credential, db, timeoutMs, None)
+}
+
 func requireSlot(id: String): CangjieSessionSlot {
     match (cangjieSessions.get(id)) {
         case Some(found) => found
@@ -97,7 +133,7 @@ func requireSlot(id: String): CangjieSessionSlot {
     }
 }
 
-func requireClient(id: String): RedisClient {
+func requireClient(id: String): UnifiedRedisClient {
     let slot = requireSlot(id)
     match (slot.client) {
         case Some(found) => found
@@ -188,7 +224,7 @@ class ReadValuePage {
     }
 }
 
-func executeRaw(client: RedisClient, commandType: CommandType, args: CommandArgs, timeoutMs: Int64): RedisMessage {
+func executeRaw(client: UnifiedRedisClient, commandType: CommandType, args: CommandArgs, timeoutMs: Int64): RedisMessage {
     let executor = client.getCommandExecutor()
     if (timeoutMs > 0) {
         executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
@@ -301,6 +337,70 @@ func readValueOnSession(id: String, key: String, cursor: String, count: Int64, t
         case "none" => return ReadValuePage(valueType, "0", emptyStrings(), false)
         case _ => throw RedisException("unsupported value type: ${valueType}")
     }
+}
+
+func executeBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs: Int64): Array<RedisMessage> {
+    let slot = requireSlot(id)
+    let client = requireClient(id)
+    let executor = client.getCommandExecutor()
+    if (timeoutMs > 0) {
+        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+    }
+    let results = ArrayList<RedisMessage>()
+    for (command in commands) {
+        if (command.size == 0) {
+            throw RedisException("empty command")
+        }
+        let name = command[0]
+        if (slot.readOnly && isWriteCommand(name)) {
+            throw ReadOnlyViolationException(name)
+        }
+        let args = CommandArgs()
+        var index: Int64 = 1
+        while (index < command.size) {
+            args.add(command[index])
+            index = index + 1
+        }
+        let reply = match (resolveCommandType(name)) {
+            case Some(found) => executor.executeCommand(RedisCommand(found, args))
+            case None => executor.executeCommand(RedisCommand(name, args))
+        }
+        results.add(reply)
+    }
+    return results.toArray()
+}
+
+class KeyMeta {
+    let key: String
+    let valueType: String
+    let ttl: Int64
+
+    init(key: String, valueType: String, ttl: Int64) {
+        this.key = key
+        this.valueType = valueType
+        this.ttl = ttl
+    }
+}
+
+func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<KeyMeta> {
+    let client = requireClient(id)
+    let result = ArrayList<KeyMeta>()
+    for (key in keys) {
+        let typeReply = executeRaw(client, CommandType.TYPE, singleArg(key), timeoutMs)
+        var typeName = typeReply.toString()
+        if (typeName.size == 0) {
+            typeName = "string"
+        }
+        let ttlReply = executeRaw(client, CommandType.TTL, singleArg(key), timeoutMs)
+        var ttl: Int64 = -1
+        try {
+            ttl = Int64.parse(ttlReply.toString())
+        } catch (err: Exception) {
+            ttl = -1
+        }
+        result.add(KeyMeta(key, typeName, ttl))
+    }
+    return result.toArray()
 }
 
 func setSessionReadOnly(id: String, readOnly: Bool): String {

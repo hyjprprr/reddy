@@ -41,7 +41,7 @@
 - **路径 B**：弃 Hyperion 传输，用 stdx.net.tls 建 TLS 通道 + 复用 redis-sdk 的 codec（RedisCodec/RedisCommand 体系）自组传输
 - **路径 C**：向 redis-sdk 上游提 TLS 支持需求（并行，不阻塞）
 
-**判定条件**（spike 2 产出）：若 Hyperion transport 抽象可被外部注入且 stdx.net.tls 的流式接口与其契合 → A；若 Hyperion 传输与 IOFilter 链耦合过深 → B。A 优先（改动面小、上游同步成本低）。
+**判定条件**（spike 2 产出）：若 Hyperion transport 抽象可被外部注入且 stdx.net.tls 的流式接口与其契合 → A；若 Hyperion 传输与 IOFilter 链耦合过深 → B。A 优先（改动面小、上游同步成本低）。\n\n**结论（2026-12，路径 A）**：	hird_party/hyperion 的 endpoint 已支持 	lsEnabled/tlsClientConfig，redis-sdk 的 RedisClientConfig/RedisSubscriberConfig 可直接注入 TlsClientConfig；引擎的会话与订阅均按连接 profile 的 	ls/caPem 构造 TLS 配置，TLS 探针此前真机可用。缺 edis-server --tls-port 的正式对照用例（见 tasks 5.4）。
 
 ### D4: 互操作边界为「会话级粗粒度 API」
 
@@ -49,7 +49,7 @@
 **规则**：
 - 跨界只传基本类型/String/Array/ArrayBuffer/显式 DTO，禁止对象引用共享
 - 单次调用返回完整数据块；SCAN 页、值批次、控制台结果行均为一次跨界
-- 事件（状态变迁/订阅消息/重连进度）由仓颉侧单向推送，经 napi thread-safe function 中转至 ArkTS 主线程
+- 事件（状态变迁/订阅消息/重连进度）由仓颉侧单向推送：网络线程入队后经 ohos.base.launch 投递到主线程，再调用注册的 JSFunction（真机 push=ok 验证）；同时保留队列拉取接口作为降级通道
 - 连接状态机唯一事实源在仓颉侧，ArkTS 侧仅持渲染镜像
 - 大值按可配置阈值分批跨界，仓颉侧完成拼接与预探测
 
@@ -90,4 +90,4 @@
 
 - stdx 按需包的具体安装通道（DevEco SDK 管理器 vs 手动下载放置到 `.cangjie-sdk`）——spike 1 回答，不影响架构
 - stdx.net.tls 是否支持客户端证书（mTLS）与 SNI 的完整 API 面——spike 2 读 `.cj.d` 声明确认；若缺客户端证书则该 spec 场景降级为后续项
-- 仓颉模块在 HAP 中的体积增量实测值——阶段 1 结束时量化，用于调优打包配置
+- HAP 体积实测：debug 双 ABI 78.35 MB，arm64-only 53.71 MB；发布可按需裁剪 x86_64

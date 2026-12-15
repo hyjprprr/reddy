@@ -11,6 +11,29 @@ export const RESP_AUTO: string = 'auto';
 export const RESP2: string = '2';
 export const RESP3: string = '3';
 
+/**
+ * 规整 PEM：单行粘贴的证书按 64 字符折行，多行保持原样。
+ * 空串和无法识别的文本原样返回，交给 TLS 层报错。
+ */
+export function normalizePem(pem: string): string {
+  const text: string = pem.trim();
+  if (text.length === 0 || text.indexOf('\n') >= 0) {
+    return text;
+  }
+  const begin: string = '-----BEGIN CERTIFICATE-----';
+  const end: string = '-----END CERTIFICATE-----';
+  if (!text.startsWith(begin) || !text.endsWith(end)) {
+    return text;
+  }
+  const body: string = text.substring(begin.length, text.length - end.length)
+    .replace(/\s+/g, '');
+  const parts: string[] = [];
+  for (let i: number = 0; i < body.length; i += 64) {
+    parts.push(body.substring(i, i + 64));
+  }
+  return begin + '\n' + parts.join('\n') + '\n' + end;
+}
+
 export class ConnectionOptions {
   host: string;
   port: number;
