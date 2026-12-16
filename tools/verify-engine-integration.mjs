@@ -97,9 +97,12 @@ async function main() {
     // 报告不存在即可
   }
 
+  // 清日志：否则可能捞到上一轮的 report 行，读到旧报告。
+  await hdc(['shell', 'hilog', '-r']).catch(() => '');
   await hdc(['shell', 'aa', 'force-stop', bundle]).catch(() => '');
   const startArgs = ['shell', 'aa', 'start', '-a', 'EntryAbility', '-b', bundle,
-    '--ps', 'cjProbe', '1', '--ps', 'cjHost', host, '--ps', 'cjPort', String(port)];
+    '--ps', 'cjProbe', '1', '--ps', 'cjHost', host, '--ps', 'cjPort', String(port),
+    '--ps', 'cjSessionSmoke', '1'];
   if (password.length > 0) {
     startArgs.push('--ps', 'cjPassword', password);
   }
@@ -108,6 +111,7 @@ async function main() {
   // 从 hilog 里捞出报告路径（沙箱路径随包名/用户变化）。
   const deadline = Date.now() + TIMEOUT_MS;
   let remotePath = '';
+  let hilogLine = '';
   while (Date.now() < deadline && remotePath.length === 0) {
     await sleep(1000);
     let dumped = '';
@@ -118,6 +122,7 @@ async function main() {
     }
     const line = dumped.split(/\r?\n/).filter((item) => item.includes('cjProbe') && item.includes('report ok=')).pop();
     if (line !== undefined) {
+      hilogLine = line;
       const match = line.match(/path=([^ ]+)/);
       if (match) {
         remotePath = match[1];
@@ -143,6 +148,17 @@ async function main() {
       await sleep(1000);
     }
   }
+  if (report === null && hilogLine.length > 0) {
+    // 沙箱文件可能不允许 shell 读取；hilog 的 report 行包含完整 detail，可直接兜底。
+    const detailMatch = hilogLine.match(/detail=([\s\S]*)$/);
+    report = {
+      ok: /report ok=true/.test(hilogLine),
+      detail: detailMatch ? detailMatch[1].trim() : '',
+      host,
+      port
+    };
+    console.log('[engine] fallback report from hilog');
+  }
   ok('probe report fetched', report !== null, remotePath);
 
   if (report === null) {
@@ -167,6 +183,9 @@ async function main() {
   ok('6.3 exact subscription push', field('pubsub') === 'ok', field('pubsub'));
   ok('6.3 pattern subscription push', field('pattern') === 'ok', field('pattern'));
   ok('interop type mapping', field('types') === 'ban', field('types'));
+  const smoke = (detail.match(/smoke=([^ ]+)/) || [])[1] || '';
+  ok('7.3 UI 同款会话适配器可用',
+    smoke.startsWith('ping:PONG') && /,keys:\d+/.test(smoke) && /,db:\d+/.test(smoke), smoke || detail);
 
   finish();
 }

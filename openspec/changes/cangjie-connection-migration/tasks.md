@@ -11,6 +11,7 @@
 - CI：新增 `tools/ci-cangjie.ps1`（SDK 解析/下载、版本对齐 cjpm.toml、锁文件校验、单测、可选 HAP 构建），workflow 增加托管 runner 单测与自托管 runner HAP 任务。
 - 工具链修正：确认仓颉构建必须用 `~/.cangjie-sdk/26.0`（1.2.0-beta）且不收集 SDK 的 `libohos.*` mock 存根；**当前仅连着模拟器，而模拟器镜像不含仓颉系统库，仓颉互操作无法在模拟器验证，需真机**。
 - 引擎唯一连接层：新增 `CangjieSession`（实现 `RedisSession`/`CommandRouter`，命令走结构化批量通道），`Index`/`DiagPane`/`PubSubPane` 不再持有 ArkTS 连接；引擎新增 Sentinel/Cluster 订阅构建与集群全量 SCAN；删除 `protocol/`、`service/connection/` 旧实现与 6 个退役脚本，适配器收拢到 `service/session/`。
+- 真机验收（Mate 80 Pro Max + Redis 8.12.2）：`verify-engine-integration.mjs` 12/12（状态事件/超时/SCAN 并发/切库/只读/精确+模式+回调订阅/跨界类型/`CangjieSession` 冒烟），`verify-engine-sni.mjs` 4/4（客户端 `sni=localhost` + 服务端观察到 `SNI:localhost`），不可达场景 `states=idle>connecting>failed failedEvent=ok`。
 
 ## 历史进度快照（2026-12-14，feature/dev-cj）
 
@@ -50,17 +51,17 @@
 
 ## 4. Standalone 引擎核心（阶段 2）
 
-- [ ] 4.1（代码已落地：`idle/connecting/connected/failed` 状态机 + 事件队列 + 主线程回调推送 + `cjSessionDrainStates` 拉取兜底，回调随 `cjSessionOpen*` 入参注册；探针已输出 `states=connecting>connected>idle` 并断言不可达时出现 `failed`。**设备验证待真机**：当前模拟器镜像不含仓颉系统库，仓颉模块无法加载）实现会话生命周期（connect/disconnect/状态机/状态变迁事件），设备上验证成功、不可达、主动断开三类场景
+- [x] 4.1（真机 Mate 80 Pro Max 验证：成功 `states=idle>connecting>connected>idle`；端口 1 不可达 `states=idle>connecting>failed failedEvent=ok`；主动 close 回 `idle`。状态机 + 事件队列 + 主线程回调推送 + `cjSessionDrainStates` 拉取兜底均落地，回调随 `cjSessionOpen*` 入参注册）实现会话生命周期（connect/disconnect/状态机/状态变迁事件），设备上验证成功、不可达、主动断开三类场景
 - [x] 4.2（成功/错误/超时三态；真机对 mock-redis 用 `MOCK SILENT 1200 PING` + 300ms 超时验证 `timeout=timeout`，对真 Redis `timeout=n/a`）实现命令执行通道（超时/错误/成功三态），设备上验证命令超时返回错误且会话可继续用
-- [ ] 4.3（代码已落地：SCAN 游标/COUNT/MATCH + SELECT 切库；探针新增 `scanConc`（两页 SCAN 之间插入 PING 并继续游标）与 `select`（db15 写入→读回→删除→切回 db0 校验）；**设备验证待真机**）实现 SCAN 游标式浏览与逻辑库切换，设备上验证增量扫描并发可用、切换后命令作用于新库
+- [x] 4.3（真机验证：`scanConc=ok`（两页 SCAN 之间插入 PING 并继续游标）、`select=ok`（db15 写入→读回→删除→切回 db0）；集群另由 `scanAllOnSession` 按 `CLUSTER NODES` 逐主节点扫描合并）实现 SCAN 游标式浏览与逻辑库切换，设备上验证增量扫描并发可用、切换后命令作用于新库
 - [x] 4.4（本地拒绝写命令返回 read_only；`reddy_engine` 单测 6/6 覆盖写命令拒绝、读命令放行、未知命令放行；真机 guard=read_only）实现只读模式开关（本地拒绝写命令），单测覆盖命令分类拒绝与放行
-- [ ] 4.5（自动化脚本已新增：`tools/verify-engine-integration.mjs` 用 `aa start --ps cjProbe 1 --ps cjHost/cjPort` 拉起应用跑自检，经 hdc 取回 `cj-probe.json` 断言状态事件/超时/SCAN 并发/切库/只读/订阅；服务端按评审改为**真实 Redis**（默认 `REDIS_HOST`/`REDIS_PORT=6379`），不再使用 mock-redis；**待真机执行**）仓颉引擎接入真实 Redis 集成测试脚本，验证上述 4.1-4.4 场景全部通过
+- [x] 4.5（真机 Mate 80 Pro Max + 本机 Redis 8.12.2（`hdc rport tcp:16379 tcp:6379`）跑通：`tools/verify-engine-integration.mjs` 12 项断言全通过；覆盖状态事件、超时、SCAN 并发、切库、只读、精确/模式/回调订阅、跨界类型与 UI 同款 `CangjieSession` 冒烟 `smoke=ping:PONG,dbsize:24,keys:24,db:2`；服务端为真实 Redis，不使用 mock-redis）仓颉引擎接入真实 Redis 集成测试脚本，验证上述 4.1-4.4 场景全部通过
 
 ## 5. TLS 传输（阶段 2）
 
 - [x] 5.1 按路径 A 实现 TLS（Hyperion endpoint + stdx.net.tls）；连接表单新增自定义 CA（PEM，单行自动折行）；真机对真实 `redis-server --tls-port` 验证握手成功与命令读取，自签名 mock 验证握手失败文案
 - [x] 5.2 服务器证书校验与错误原因返回：自签名/主机名不匹配时提示「TLS 握手失败：证书校验不通过（自签名 / 主机名不匹配 / 证书链不完整）」并拒绝连接；自定义 CA 场景下与真实 TLS Redis 握手成功
-- [ ] 5.3（SNI：引擎 TLS 已设置 `TlsClientConfig.serverName = host`，ArkTS 侧哨兵/集群连接经 `cloneOptions` 复用 tls/caPem，`RedisClientConfig`/Sentinel/Cluster builder 均注入同一 `TlsClientConfig`；加密层为 OpenSSL FFI，**mTLS 客户端证书经评审不再纳入范围**。待真机用域名 + 可回显 SNI 的 TLS 端点做端到端验证）实现 SNI 配置（mTLS 不纳入范围），验证域名连接携带 SNI
+- [x] 5.3（真机验证 SNI：`tools/verify-engine-sni.mjs` 用自签名证书（SAN `DNS:localhost`）+ `hdc rport` + mock TLS 端点；报告 `tls=ping=PONG sni=localhost`，服务端同时打印 `SNI:localhost`，4 项断言全通过。引擎 `TlsClientConfig.serverName = host`；Sentinel/Cluster 建连与订阅均注入同一 TLS 配置。加密层为 OpenSSL FFI，**mTLS 客户端证书经评审不再纳入范围**）实现 SNI 配置（mTLS 不纳入范围），验证域名连接携带 SNI
 - [x] 5.4 设备上对 `redis-server --tls-port` 完成全链路验证：真实 Redis 8.12.2 TLS 6382 + 自建 CA，rediss 连接、INFO/DBSIZE/键列表/字符串值读取、引擎终端 `PING`→`PONG`；停服后返回 `ERR 连接已失效，请重新连接`，重启服务并手动重连后恢复（外层断开时同步关闭终端仓颉会话，重连后按同参数重建）
 
 ## 6. 高级拓扑与控制台（阶段 3）

@@ -32,9 +32,13 @@ export default class EntryAbility extends UIAbility {
     }
     // 集成测试入口：带参数拉起时先跑引擎自检，结果落盘供 hdc 取回。
     if (isIntegrationRequest(want)) {
-      runIntegrationProbe(this.context, want).catch((err: Error): void => {
-        hilog.error(DOMAIN, 'cjProbe', 'integration probe failed: %{public}s', err.message);
-      });
+      // 等主事件循环起来再跑：订阅回调依赖主线程投递，在 onCreate 同步阶段发起的
+      // 探针容易错过回调窗口。
+      setTimeout(() => {
+        runIntegrationProbe(this.context, want).catch((err: Error): void => {
+          hilog.error(DOMAIN, 'cjProbe', 'integration probe failed: %{public}s', err.message);
+        });
+      }, 800);
     }
   }
 

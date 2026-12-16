@@ -51,15 +51,23 @@ const server = tls.createServer({
   socket.on('data', (chunk) => {
     buffered = Buffer.concat([buffered, chunk]);
     const text = buffered.toString('latin1');
-    if (/\$3\r\nSNI\r\n/i.test(text)) {
-      socket.write(bulk(servername));
-      buffered = Buffer.alloc(0);
+    // 至少收到一条完整的 RESP 命令再回；否则半包会被当成未知命令。
+    if (!text.includes('\r\n') || !/\$(\d+)\r\n/.test(text)) {
       return;
     }
-    if (text.toUpperCase().includes('PING')) {
+    const match = text.match(/\$(\d+)\r\n([\s\S]*?)\r\n/);
+    const command = match ? match[2].toUpperCase() : '';
+    if (command === 'SNI') {
+      socket.write(bulk(servername));
+    } else if (command === 'PING') {
       socket.write('+PONG\r\n');
-      buffered = Buffer.alloc(0);
+    } else if (command === 'AUTH' || command === 'SELECT' || command === 'CLIENT') {
+      socket.write('+OK\r\n');
+    } else {
+      // HELLO/其它：快速拒绝，避免客户端一直等回复导致主线程卡死。
+      socket.write('-ERR unsupported by mock-tls\r\n');
     }
+    buffered = Buffer.alloc(0);
   });
   socket.on('error', () => {});
 });
