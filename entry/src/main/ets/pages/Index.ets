@@ -63,7 +63,7 @@ import { SettingsStore } from '../service/settings/SettingsStore';
 import {
   KEY_THEME, KEY_READ_ONLY, KEY_DANGER_CONFIRM, KEY_SESSION_EXEMPT,
   KEY_REFRESH_INTERVAL, KEY_MONO_FONT, KEY_TIME_DISPLAY, KEY_BINARY_DISPLAY,
-  KEY_PROBE_BYTES, KEY_VIEW_BYTES, KEY_HARD_BYTES, KEY_ENGINE
+  KEY_PROBE_BYTES, KEY_VIEW_BYTES, KEY_HARD_BYTES
 } from '../service/settings/SettingsModel';
 import { parseRefreshSeconds } from '../service/settings/RefreshInterval';
 import { FONT_SCALE_KEY, fontScaleFor, scaledFont } from '../format/FontScale';
@@ -379,7 +379,6 @@ struct Index {
   @State themeMode: string = THEME_SYSTEM;
   /** 当前连接的只读标识（顶栏徽章）；实际拦截由命令出口的护栏负责。 */
   @State currentReadOnly: boolean = false;
-  @State engineCangjie: boolean = false;
   private cjConsoleId: string = '';
   @State connsWidth: number = 216;
   @State keysWidth: number = 320;
@@ -1217,7 +1216,6 @@ struct Index {
       // 先复位再按新连接的设置重设；未连接时不能沿用上一条的只读护栏
       this.currentReadOnly = false;
       setReadOnlyGuard(false);
-      this.engineCangjie = false;
       this.closeCjConsole();
     }
     // 只有「会话确实还是这一条」才直接跳键列表：列表里的 ok 只是上次成功的
@@ -1349,7 +1347,7 @@ struct Index {
           this.scanKeys(true);
         }
         // 自动重连成功：外层恢复不代表终端会话还在，按同一份参数补建一次
-        if (this.engineCangjie && this.cjConsoleId.length === 0) {
+        if (this.cjConsoleId.length === 0) {
           this.openCjConsole(options);
         }
       }
@@ -1378,7 +1376,6 @@ struct Index {
       // 新连接的库号以 Router 为准（集群恒 0），别再读 profile.db 的初始值
       this.currentDb = session.getRouter().currentDb();
       this.serverActiveDb = this.currentDb;
-      this.engineCangjie = SettingsStore.resolve(KEY_ENGINE, profile.id) === 'cangjie';
       this.openCjConsole(options);
       this.rebuildDbEntries();
       this.scanKeys(true);
@@ -1991,7 +1988,7 @@ struct Index {
             rows.push(new KeyRow(names[i], type.length > 0 ? type : 'string', ttl, 0));
           }
         }
-      } else if (this.engineCangjie && this.cjConsoleId.length > 0) {
+      } else if (this.cjConsoleId.length > 0) {
         // 仓颉引擎一次跨界带回整页键名，再一次带回整页 TYPE/TTL，避免逐键往返
         const page: CangjieScanReply =
           cjSessionScanPageValue(this.cjConsoleId, cursor, 200, match, 5000);
@@ -2385,9 +2382,9 @@ struct Index {
     await this.reloadValuePage();
   }
 
-  /** 单条命令出口：开启仓颉引擎时走引擎批量通道，否则用 ArkTS 会话。 */
+  /** 单条命令出口：优先走终端仓颉会话，否则走主仓颉会话。 */
   private async serverCommand(args: string[], timeoutMs: number, session: RedisSession): Promise<RespValue> {
-    if (this.engineCangjie && this.cjConsoleId.length > 0) {
+    if (this.cjConsoleId.length > 0) {
       const executor: CangjieBatchExecutor = new CangjieBatchExecutor(this.cjConsoleId);
       const replies: RespValue[] = await executor.executeBatch([args], timeoutMs);
       if (replies.length === 0) {
@@ -2398,9 +2395,9 @@ struct Index {
     return session.execute(args, timeoutMs);
   }
 
-  /** 值读取/格式化的批量通道：开启仓颉引擎时走专用会话，否则用 ArkTS 会话。 */
+  /** 值读取/格式化的批量通道：优先走终端仓颉会话，否则走主仓颉会话。 */
   private valueExecutor(): BatchExecutor {
-    if (this.engineCangjie && this.cjConsoleId.length > 0) {
+    if (this.cjConsoleId.length > 0) {
       return new CangjieBatchExecutor(this.cjConsoleId);
     }
     return new SessionBatchExecutor(this.session as RedisSession);
@@ -2625,7 +2622,7 @@ struct Index {
       op.value = this.editValue;
       op.lat = this.editLat;
     }
-    const executor: CommandExecutor = (this.engineCangjie && this.cjConsoleId.length > 0)
+    const executor: CommandExecutor = (this.cjConsoleId.length > 0)
       ? new CangjieCommandExecutor(this.cjConsoleId)
       : new SessionCommandExecutor(session);
     const writer: ValueWriter = new ValueWriter(executor, this.currentReadOnly);
@@ -2690,12 +2687,9 @@ struct Index {
     }
   }
 
-  /** 按当前连接参数建立终端专用仓颉会话；失败时静默回退 ArkTS 协议层。 */
+  /** 按当前连接参数建立终端专用仓颉会话；失败时回退主仓颉会话。 */
   private openCjConsole(options: ConnectionOptions): void {
     this.closeCjConsole();
-    if (SettingsStore.resolve(KEY_ENGINE, this.sessionId) !== 'cangjie') {
-      return;
-    }
     const id: string = 'term-' + this.sessionId + '-' + Date.now().toString();
     let status: CangjieSessionState;
     const modeTopology: boolean =
@@ -3824,25 +3818,6 @@ struct Index {
           themeMode: this.themeMode,
           activeConnId: this.sessionId,
           readOnly: this.currentReadOnly,
-          engineCangjie: this.engineCangjie,
-          onEngine: (enabled: boolean) => {
-            this.engineCangjie = enabled;
-            this.closeCjConsole();
-            if (!enabled || !this.connected) {
-              return;
-            }
-            const entry: ConnEntry | null = this.entryOf(this.activeId);
-            if (entry === null) {
-              return;
-            }
-            const options: ConnectionOptions = new ConnectionOptions(entry.profile.host, entry.profile.port);
-            entry.profile.applyTo(options);
-            ProfileStore.password(entry.profile).then((credential: string) => {
-              options.password = credential;
-              this.openCjConsole(options);
-            }).catch(() => {
-            });
-          },
           onReadOnly: (enabled: boolean) => {
             if (enabled) {
               AlertDialog.show({
@@ -3928,7 +3903,6 @@ struct Index {
           bottomInset: this.consoleInset(),
           currentDb: this.currentDb,
           connectionKey: this.pubsubConnectionKey(),
-          engineCangjie: this.engineCangjie,
           execute: (args: string[]): Promise<string> => this.pubsubExecute(args),
           executeRaw: (args: string[]): Promise<RespValue> => this.pubsubExecuteRaw(args)
         })

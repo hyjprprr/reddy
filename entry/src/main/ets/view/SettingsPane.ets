@@ -17,7 +17,7 @@ import { SettingsStore } from '../service/settings/SettingsStore';
 import {
   KEY_MONO_FONT, KEY_TIME_DISPLAY, KEY_BINARY_DISPLAY, KEY_DANGER_CONFIRM,
   KEY_REFRESH_INTERVAL, KEY_PROBE_BYTES, KEY_VIEW_BYTES, KEY_HARD_BYTES,
-  KEY_SESSION_EXEMPT, KEY_READ_ONLY, KEY_ENGINE, appearanceKeys
+  KEY_SESSION_EXEMPT, KEY_READ_ONLY, appearanceKeys
 } from '../service/settings/SettingsModel';
 import {
   REFRESH_MAX_SECONDS, parseRefreshSeconds, refreshLabel, isPreset
@@ -62,10 +62,7 @@ export struct SettingsPane {
   /** 当前连接：只读开关是连接级设置，按连接 id 覆盖。 */
   @Prop activeConnId: string = '';
   @Prop readOnly: boolean = false;
-  @Prop engineCangjie: boolean = false;
   onReadOnly: (enabled: boolean) => void = () => {
-  };
-  onEngine: (enabled: boolean) => void = () => {
   };
   /** 当前连接信息：仅用于诊断信息里的「拓扑 / 打码后的地址」，不参与连接。 */
   @Prop activeHost: string = '';
@@ -937,31 +934,6 @@ export struct SettingsPane {
                 if (this.activeConnId.length > 0) {
                   SettingsStore.update(KEY_READ_ONLY, on ? 'true' : 'false', this.activeConnId);
                   this.onReadOnly(on);
-                }
-              })
-          }
-          .width('100%')
-          Row({ space: 8 }) {
-            Column({ space: 2 }) {
-              Text('终端使用仓颉引擎')
-                .fontSize(scaledFont(11.5, this.fontScale))
-                .fontColor($r('app.color.text_primary'))
-              Text(this.activeConnId.length === 0
-                ? '先连接一个实例后才能切换；切换后终端命令走仓颉会话执行。'
-                : '开启后终端命令由仓颉 redis-sdk 执行，关闭则用内置 ArkTS 协议层。仅当前连接生效。')
-                .fontSize(scaledFont(10, this.fontScale))
-                .fontColor($r('app.color.text_tertiary'))
-                .lineHeight(14)
-            }
-            .alignItems(HorizontalAlign.Start)
-            .layoutWeight(1)
-            Toggle({ type: ToggleType.Switch, isOn: this.engineCangjie })
-              .selectedColor($r('app.color.accent'))
-              .enabled(this.activeConnId.length > 0)
-              .onChange((on: boolean) => {
-                if (this.activeConnId.length > 0) {
-                  SettingsStore.update(KEY_ENGINE, on ? 'cangjie' : 'arkts', this.activeConnId);
-                  this.onEngine(on);
                 }
               })
           }

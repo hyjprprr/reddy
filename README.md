@@ -117,6 +117,8 @@ RESP 协议栈、TCP/TLS 传输与连接管理实现）：
 - 概览（INFO / DBSIZE / CLUSTER NODES）
 - 订阅工作台（精确/模式订阅、发布、主线程回调推送、断线重订阅）
 
+设置中不再提供「使用仓颉引擎」开关：所有连接固定走仓颉后端，不存在 ArkTS 回退实现。
+
 TLS 连接使用系统信任链；连接表单开启 TLS 后可粘贴自定义 CA（PEM，单行会自动折行）。
 诊断页的仓颉自检（PING/DBSIZE/SCAN/readValue/只读/超时/跨界类型/订阅推送）可在
 「设置 › 诊断 › 自检命令」查看结果。
@@ -148,6 +150,11 @@ DEVICE=<serial> REDIS_HOST=127.0.0.1 REDIS_PORT=16379 REDIS_PASSWORD=<pwd> \
 # SNI：本机起 mock-tls，脚本自动配 rport 并断言服务端回显的 SNI
 DEVICE=<serial> REDIS_HOST=127.0.0.1 REDIS_PORT=16379 REDIS_PASSWORD=<pwd> \
   node tools/verify-engine-sni.mjs
+# 集群：本机 3 主（7001-7003），脚本按同名端口做 rport，保持节点通告地址一致
+powershell -File tools/redis-cluster.ps1 start
+powershell -File tools/redis-cluster.ps1 seed
+DEVICE=<serial> REDIS_PASSWORD=<pwd> node tools/verify-engine-cluster.mjs
+powershell -File tools/redis-cluster.ps1 stop   # 用完可停
 ```
 
 脚本用 `aa start --ps cjProbe 1` 拉起应用跑会话自检（状态事件 / 超时 / SCAN 并发 / 切库 / 只读 / 订阅 /
