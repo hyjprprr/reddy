@@ -9,10 +9,8 @@
  * 与 ArkUI 呈现。时间码由 systemDateTime.getTime() + formatClockMs 生成。
  */
 import { common } from '@kit.AbilityKit';
-import { ConnectionOptions } from '../service/connection/ConnectionOptions';
-import {
-  ExclusiveSession, RichMessageListener, SubStateListener
-} from '../service/connection/ExclusiveSession';
+import { ConnectionOptions } from '../service/session/ConnectionOptions';
+import { RichMessageListener, SubStateListener } from '../service/session/SubTypes';
 import { SubscriptionStore } from '../storage/SubscriptionStore';
 import { Logger } from '../common/logger/Logger';
 import {
@@ -26,7 +24,7 @@ import { toastDone, toastFail } from './ActionToast';
 import { FloatingInput } from './FloatingInput';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import {
-  cjSubCloseValue, cjSubCreateTlsValue, cjSubCreateValue, cjSubSubscribeValue, cjSubUnsubscribeValue,
+  cjSubCloseValue, cjSubCreateModeTlsValue, cjSubCreateModeValue, cjSubSubscribeValue, cjSubUnsubscribeValue,
   CangjieSessionState
 } from '../cj/CangjieBridge';
 import { componentUtils } from '@kit.ArkUI';
@@ -41,7 +39,7 @@ import {
 } from '../shell/StreamModel';
 import { XaddSheet } from './XaddSheet';
 
-import { RespValue, RespMap } from '../protocol/resp/RespValue';
+import { RespValue, RespMap } from '../domain/resp/RespValue';
 import {
   itemsOf, pairsOf, textOf, intOf, isError, errorText, mapEntriesOf
 } from '../data/RespRead';
@@ -112,7 +110,6 @@ export struct PubSubPane {
   @State private manageOpen: boolean = false;
 
   @Prop @Watch('onEngineChanged') private engineCangjie: boolean = false;
-  private session: ExclusiveSession | null = null;
   private cjSubId: string = '';
   private engineSubs: SubscriptionSet = new SubscriptionSet();
   private messageScroller: Scroller = new Scroller();
@@ -155,22 +152,8 @@ export struct PubSubPane {
     }
   };
 
-  private onState: SubStateListener = (state: string, detail: string): void => {
-    this.subStatus = state + ' · ' + detail;
-  };
-
   private async ensureSession(): Promise<void> {
-    if (this.engineCangjie) {
-      await this.ensureEngineSession();
-      return;
-    }
-    if (this.session !== null && this.session.isActive()) {
-      return;
-    }
-    this.session = new ExclusiveSession();
-    const opts: ConnectionOptions = await this.optionsProvider();
-    await this.session.openWorkbench(opts, this.onRichMessage, this.onState);
-    this.subStatus = '订阅连接已建立';
+    await this.ensureEngineSession();
   }
 
   /** 仓颉引擎订阅会话：一次创建、增量订阅/退订，消息经主线程回调推送。 */
@@ -183,9 +166,12 @@ export struct PubSubPane {
     const callback: (kind: string, channel: string, message: string) => void =
       (kind: string, channel: string, message: string): void =>
       this.onEngineMessage(kind, channel, message);
+    // 三种拓扑都由引擎建订阅：集群走集群订阅器，哨兵订阅当前 master。
     const state: CangjieSessionState = opts.tls
-      ? cjSubCreateTlsValue(id, opts.host, opts.port, opts.host, opts.caPem, opts.password, callback)
-      : cjSubCreateValue(id, opts.host, opts.port, opts.password, callback);
+      ? cjSubCreateModeTlsValue(id, opts.topology, opts.host, opts.port, opts.masterName, opts.host,
+        opts.caPem, opts.password, callback)
+      : cjSubCreateModeValue(id, opts.topology, opts.host, opts.port, opts.masterName,
+        opts.password, callback);
     if (!state.ok) {
       throw new Error(state.errorCode + ': ' + state.errorMessage);
     }
@@ -234,24 +220,16 @@ export struct PubSubPane {
     this.busy = true;
     try {
       await this.ensureSession();
-      let added: boolean = false;
-      if (this.engineCangjie) {
-        added = this.engineSubs.add(this.subKind, name);
-        if (added) {
-          const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
-            this.subKind === SUB_PATTERN ? 'pattern' : 'exact', name);
-          if (!state.ok) {
-            this.engineSubs.remove(this.subKind, name);
-            throw new Error(state.errorCode + ': ' + state.errorMessage);
-          }
+      let added: boolean = this.engineSubs.add(this.subKind, name);
+      if (added) {
+        const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
+          this.subKind === SUB_PATTERN ? 'pattern' : 'exact', name);
+        if (!state.ok) {
+          this.engineSubs.remove(this.subKind, name);
+          throw new Error(state.errorCode + ': ' + state.errorMessage);
         }
-        this.subs = this.engineSubs.all();
-      } else {
-        added = this.subKind === SUB_PATTERN
-          ? await this.session!.addPattern(name)
-          : await this.session!.addChannel(name);
-        this.subs = this.session!.subscriptions();
       }
+      this.subs = this.engineSubs.all();
       this.subStatus = added ? '已订阅 ' + name : '已在订阅列表中';
       toastDone(this.subStatus);
       if (added) {
@@ -268,18 +246,10 @@ export struct PubSubPane {
   private async removeSubscription(s: Subscription): Promise<void> {
     this.busy = true;
     try {
-      if (this.engineCangjie && this.cjSubId.length > 0) {
+      if (this.cjSubId.length > 0) {
         this.engineSubs.remove(s.kind, s.name);
         cjSubUnsubscribeValue(this.cjSubId, s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
         this.subs = this.engineSubs.all();
-        this.persistSubs();
-      } else if (this.session !== null) {
-        if (s.kind === SUB_PATTERN) {
-          await this.session.removePattern(s.name);
-        } else {
-          await this.session.removeChannel(s.name);
-        }
-        this.subs = this.session.subscriptions();
         this.persistSubs();
       }
       this.subStatus = '已退订 ' + s.name;
@@ -844,10 +814,6 @@ export struct PubSubPane {
     this.restoring = false;
     this.restoredForConn = '';
     this.closeEngineSession();
-    if (this.session !== null) {
-      this.session.close();
-      this.session = null;
-    }
     this.subs = [];
     this.maybeRestore();
   }
@@ -899,25 +865,19 @@ export struct PubSubPane {
       await this.ensureSession();
       for (let i: number = 0; i < saved.length; i++) {
         const s: Subscription = saved[i];
-        if (this.engineCangjie) {
-          if (this.engineSubs.add(s.kind, s.name)) {
-            const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
-              s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
-            if (!state.ok) {
-              throw new Error(state.errorCode + ': ' + state.errorMessage);
-            }
+        if (this.engineSubs.add(s.kind, s.name)) {
+          const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
+            s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
+          if (!state.ok) {
+            throw new Error(state.errorCode + ': ' + state.errorMessage);
           }
-        } else if (s.kind === SUB_PATTERN) {
-          await this.session!.addPattern(s.name);
-        } else {
-          await this.session!.addChannel(s.name);
         }
       }
       if (seq !== this.restoreSeq) {
         // 期间换了连接：本次结果作废，交给新连接的恢复任务收尾
         return;
       }
-      this.subs = this.engineCangjie ? this.engineSubs.all() : this.session!.subscriptions();
+      this.subs = this.engineSubs.all();
       this.restoredForConn = key;
       this.subStatus = '已恢复 ' + saved.length.toString() + ' 条订阅';
     } catch (err) {
@@ -999,10 +959,6 @@ export struct PubSubPane {
     this.stopPolling();
     this.listening = false;
     this.closeEngineSession();
-    if (this.session !== null) {
-      this.session.close();
-      this.session = null;
-    }
     this.msgs = [];
     this.subs = [];
     this.unreadCount = 0;
@@ -1029,10 +985,6 @@ export struct PubSubPane {
   aboutToDisappear(): void {
     this.stopPolling();
     this.closeEngineSession();
-    if (this.session !== null) {
-      this.session.close();
-      this.session = null;
-    }
   }
 
   build() {

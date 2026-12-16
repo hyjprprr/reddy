@@ -10,8 +10,8 @@
  * 用户点几下「十六进制」就可能改坏数据。
  */
 
-import { RedisSession } from '../service/connection/Session';
-import { RespValue } from '../protocol/resp/RespValue';
+import { RedisSession } from '../service/session/Session';
+import { RespValue } from '../domain/resp/RespValue';
 import { BatchExecutor } from '../data/ValueReader';
 import { FormatController, prefixOfKey } from './Formatter';
 import { ViewPreferences } from './ViewPreferences';

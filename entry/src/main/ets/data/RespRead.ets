@@ -1,7 +1,7 @@
 import {
   RespValue, RespErrorReply, RespSimple, RespInteger, RespBulk, RespArray, RespSet,
   RespPush, RespMap, RespMapEntry, RespDouble, RespBoolean, RespBigNumber, RespVerbatim, RespNull
-} from '../protocol/resp/RespValue';
+} from '../domain/resp/RespValue';
 
 /**
  * 回复的取值工具。

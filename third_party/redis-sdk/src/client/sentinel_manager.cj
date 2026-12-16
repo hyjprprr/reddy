@@ -63,6 +63,11 @@ public open class SentinelManager {
 
     private let refCount = AtomicUInt64(0)
 
+    /** 对上层开放：按配置取得（必要时创建并初始化）哨兵管理器。 */
+    public static func openManager(sentinelConfig: SentinelRedisClientConfig): SentinelManager {
+        return getSentinelManager(sentinelConfig)
+    }
+
     static func getSentinelManager(sentinelConfig: SentinelRedisClientConfig): SentinelManager {
         synchronized(initManagerLock) {
             if (let Some(sentinelManager) <- sentinelManagers.get(sentinelConfig)) {
@@ -266,6 +271,29 @@ public open class SentinelManager {
         return tcpEndpoint
     }
 
+    /**
+     * 建一条订阅当前 master 的订阅连接。
+     *
+     * 复用 buildMasterEndPoint(true) 的握手与认证配置，供引擎在 Sentinel
+     * 拓扑下做频道订阅；主从切换后的重订阅由上层看门狗负责。
+     */
+    public func buildMasterSubscriber(): RedisSubscriber {
+        let endpoint = buildMasterEndPoint(true)
+        let commandExecutor = DefaultCommandExecutor(endpoint)
+        let subscribeHandler = RedisSubscriberHandler.getInstance()
+        let subscriber = RedisSubscriber(commandExecutor, subscribeHandler)
+        subscriber.setCheckSubscribeMessageInterval(sentinelConfig.checkSubscribeMessageInterval)
+        let handshakeInfo = RedisClientBuilder.getHandShakeInfo(sentinelConfig)
+        let clientInitializer: RedisClientInitializer = RedisClientInitializer(
+            commandExecutor.getRespVersionAware(),
+            handshakeInfo,
+            sentinelConfig.waitResponseTimeout
+        )
+        endpoint.setConnectionInitializer(clientInitializer)
+        endpoint.start()
+        RedisClientBuilder.validClientEndPoint(endpoint)
+        return subscriber
+    }
     private func getSentinelManagerStatus(): String {
         return "SentinelManager{id: ${id}, masterName: ${sentinelConfig.masterName}, reference count: ${refCount.load()}}"
     }

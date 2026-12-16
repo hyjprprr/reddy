@@ -11,8 +11,8 @@
  */
 
 import type { BatchExecutor } from '../data/ValueReader';
-import { RespValue } from '../protocol/resp/RespValue';
-import { utf8Decode } from '../protocol/resp/Utf8';
+import { RespValue } from '../domain/resp/RespValue';
+import { utf8Decode } from '../domain/resp/Utf8';
 import {
   Candidate, ChainStep, FormatRow, FormatState, F_BASE64, F_BINARY, F_GZIP, F_HEX,
   F_JSON, F_JPEG, F_JWT, F_PDF, F_PNG, F_TEXT, F_TIMESTAMP, F_URL, F_XML, F_ZLIB,

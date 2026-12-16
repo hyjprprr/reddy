@@ -20,7 +20,7 @@ import {
 } from './Magic';
 import { isBase64Text, base64Decode, Base64Result } from './Base64';
 import { parseJson, JsonParseResult, unwrapJsonString } from './JsonTree';
-import { utf8Decode, hasInvalidUtf8 } from '../protocol/resp/Utf8';
+import { utf8Decode, hasInvalidUtf8 } from '../domain/resp/Utf8';
 import { hexPreview, printableRatio } from './Hex';
 
 /** 控制字符与非法 UTF-8 判定：与数据层的 `Detect.looksBinary` 同义，但本层不依赖 data/。 */

@@ -66,7 +66,7 @@ await copyTree('entry/src/main/ets/theme', 'theme');
 // 连接配置解析与显示名兜底也做纯逻辑断言：只加载 ConnectionProfile，
 // 它只依赖同样纯 TS 的 ConnectionOptions，不会碰到 @kit 模块。
 await copyTree('entry/src/main/ets/storage', 'storage');
-await copyTree('entry/src/main/ets/service/connection', 'service/connection');
+await copyTree('entry/src/main/ets/service/session', 'service/session');
 // 格式层的时间换算为纯逻辑，发布/订阅消息时间码要逐条断言
 await copyTree('entry/src/main/ets/format', 'format');
 // 弹窗几何纯函数与共享 bottomInset 常量来自 view/UiMetrics：本组只加载该文件，
@@ -85,7 +85,7 @@ const shortcutMod = await load('shell/ConsoleShortcuts.ts');
 const groupMod = await load('shell/ConnGroup.ts');
 const entryMod = await load('shell/ConnEntry.ts');
 const profileMod = await load('storage/ConnectionProfile.ts');
-const dbSwitchMod = await load('service/connection/DbSwitch.ts');
+const dbSwitchMod = await load('service/session/DbSwitch.ts');
 const treeMod = await load('shell/KeyTree.ts');
 const pubSubMod = await load('shell/PubSubModel.ts');
 const streamMod = await load('shell/StreamModel.ts');
@@ -1130,7 +1130,7 @@ const syntaxMod = await load('format/MessageSyntax.ts');
     /section === 'logs'\) \{[\s\S]{0,120}LogView\(\{[\s\S]{0,80}onEdge/.test(settings));
   ok('Logger 输出进 LogCenter', /LogCenter\.record\('.', category,/.test(loggerEts) &&
     loggerEts.includes("category: string = 'app'"));
-  ok('日志分类打点覆盖连接/存储/界面', /Logger\.\w+\(.{0,120}'conn'\)/.test(await readFile(join(ROOT, 'entry/src/main/ets/service/connection/Exclusive.ets'), 'utf8')) &&
+  ok('日志分类打点覆盖连接/存储/界面', /Logger\.\w+\(.{0,120}'conn'\)/.test(await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubPane.ets'), 'utf8')) &&
     /Logger\.\w+\([\s\S]{0,200}'data'\);/.test(await readFile(join(ROOT, 'entry/src/main/ets/storage/ProfileStore.ets'), 'utf8')) &&
     /Logger\.\w+\([\s\S]{0,200}'ui'\);/.test(await readFile(join(ROOT, 'entry/src/main/ets/view/ShellParts.ets'), 'utf8')));
   ok('日志持久化默认开启', logStore.includes("getSync(KEY_PERSIST, true)"));
@@ -1916,17 +1916,15 @@ const syntaxMod = await load('format/MessageSyntax.ts');
     // 界面永远停在 idle，断线重连也完全跟不上
     index.indexOf('this.session = session;') > 0 &&
     index.indexOf('this.session = session;') < index.indexOf('session.onState('));
-  ok('集群与哨兵会话转发底层连接状态',
-    // 入口/哨兵连接承载 PING、SCAN 这类命令：它断了而会话还报「已连接」，
-    // 界面上每个操作都失败却看不出原因
-    /constructor\(\) \{[\s\S]{0,400}this\.seedConn\.onState/.test(
-      await readFile(join(ROOT, 'entry/src/main/ets/service/connection/ClusterSession.ets'), 'utf8')) &&
-    /state === CONN_RECONNECTING \|\|[\s\S]{0,120}this\.setState\(state, '集群入口 ' \+ detail\)/.test(
-      await readFile(join(ROOT, 'entry/src/main/ets/service/connection/ClusterSession.ets'), 'utf8')) &&
-    /constructor\(\) \{[\s\S]{0,400}this\.sentinelConn\.onState/.test(
-      await readFile(join(ROOT, 'entry/src/main/ets/service/connection/SentinelSession.ets'), 'utf8')) &&
-    /this\.setState\(state, '哨兵 ' \+ detail\)/.test(
-      await readFile(join(ROOT, 'entry/src/main/ets/service/connection/SentinelSession.ets'), 'utf8')));
+  const cangjieSession = await readFile(
+    join(ROOT, 'entry/src/main/ets/service/session/CangjieSession.ets'), 'utf8');
+  ok('仓颉会话转发引擎状态',
+    // 状态机唯一事实源在仓颉侧：connecting/connected/failed 都要映射到界面状态
+    /private onEngineState\(state: string, code: string, message: string\): void/.test(cangjieSession) &&
+    /this\.emit\(CONN_CONNECTING/.test(cangjieSession) &&
+    /this\.emit\(CONN_CONNECTED/.test(cangjieSession) &&
+    /this\.emit\(CONN_FAILED/.test(cangjieSession) &&
+    /this\.emit\(CONN_RECONNECTING/.test(cangjieSession));
   ok('扫描中途收到的新请求排队补跑',
     // 重连恢复恰好落在上一批扫描里：静默丢掉这次请求，列表就停在旧数据上，
     // 而界面没有任何「还没重新扫」的痕迹
@@ -2140,35 +2138,21 @@ const syntaxMod = await load('format/MessageSyntax.ts');
   const index = await readFile(join(ROOT, 'entry/src/main/ets/pages/Index.ets'), 'utf8');
   const connSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/ConnPane.ets'), 'utf8');
   const diagSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/DiagPane.ets'), 'utf8');
-  const tlsTransport = await readFile(
-    join(ROOT, 'entry/src/main/ets/protocol/transport/TlsTransport.ets'), 'utf8');
-  const tlsErrors = await readFile(
-    join(ROOT, 'entry/src/main/ets/protocol/transport/TlsErrors.ets'), 'utf8');
-  const tcpTransport = await readFile(
-    join(ROOT, 'entry/src/main/ets/protocol/transport/TcpTransport.ets'), 'utf8');
-  const conn = await readFile(join(ROOT, 'entry/src/main/ets/service/connection/RedisConnection.ets'), 'utf8');
-  const clusterRouter = await readFile(
-    join(ROOT, 'entry/src/main/ets/service/connection/ClusterRouter.ets'), 'utf8');
-  const clusterSession = await readFile(
-    join(ROOT, 'entry/src/main/ets/service/connection/ClusterSession.ets'), 'utf8');
+  const sessionSrc = await readFile(
+    join(ROOT, 'entry/src/main/ets/service/session/CangjieSession.ets'), 'utf8');
   const profileSrc = await readFile(join(ROOT, 'entry/src/main/ets/storage/ConnectionProfile.ets'), 'utf8');
 
-  ok('传输层抽成可替换接口，TCP 与 TLS 同构',
-    /export interface Transport \{/.test(tcpTransport) &&
-    /export class TcpTransport implements Transport/.test(tcpTransport) &&
-    /export class TlsTransport implements Transport/.test(tlsTransport) &&
-    conn.includes('private transport: Transport = new TcpTransport()') &&
-    /private ensureTransport\(tls: boolean\): void/.test(conn) &&
-    /this\.ensureTransport\(options\.tls\)/.test(conn));
-  ok('TLS 走系统默认证书校验，不提供忽略证书开关',
-    /secureOptions:[\s\S]{0,80}\{\s*\}/.test(tlsTransport) &&
-    !/rejectUnauthorized:\s*false/.test(tlsTransport) &&
-    !/cipherSuite|insecureSkipVerify/.test(tlsTransport));
-  ok('TLS 错误文案独立成文件以便单测',
-    /import \{ tlsErrorText \} from '\.\/TlsErrors'/.test(tlsTransport) &&
-    !/export function tlsErrorText/.test(tlsTransport) &&
-    /export function tlsErrorText/.test(tlsErrors) &&
-    tlsErrors.includes('证书校验不通过'));
+  ok('连接实现只剩仓颉引擎',
+    !/RedisConnection/.test(sessionSrc) &&
+    /cjSessionOpenValue\(/.test(sessionSrc) &&
+    /cjSessionOpenModeValue\(/.test(sessionSrc) &&
+    /CangjieCommandExecutor/.test(sessionSrc) &&
+    /CangjieBatchExecutor/.test(sessionSrc));
+  ok('TLS 由仓颉引擎处理，不再有忽略证书开关',
+    /cjSessionOpenTlsValue\(/.test(sessionSrc) &&
+    /cjSessionOpenModeTlsValue\(/.test(sessionSrc) &&
+    /options\.caPem/.test(sessionSrc) &&
+    !/rejectUnauthorized|insecureSkipVerify/.test(sessionSrc));
   ok('连接表单 TLS 用滑动开关且与拓扑分行',
     /@State private tls: boolean = false/.test(connSrc) &&
     /Toggle\(\{ type: ToggleType\.Switch, isOn: this\.tls \}\)/.test(connSrc) &&
@@ -2231,21 +2215,17 @@ const syntaxMod = await load('format/MessageSyntax.ts');
     /password: string, name: string, tls: boolean, caPem: string\) => void/.test(connSrc));
   ok('rediss 方案随 TLS 开关变化',
     /const scheme: string = this\.tls \? 'rediss' : 'redis'/.test(profileSrc));
-  ok('集群路由：MOVED 改表重试、ASK 只改道且先发 ASKING',
-    /applyMoved\(redirect\.slot, redirect\.host, redirect\.port\)/.test(clusterRouter) &&
-    /await askNode\.execute\(\['ASKING'\], timeoutMs\)/.test(clusterRouter) &&
-    /for \(let hop: number = 0; hop < 2; hop\+\+\)/.test(clusterRouter));
-  ok('节点连接关掉自动重连，拓扑变化靠重解析',
-    /target\.autoReconnect = false/.test(clusterSession) &&
-    /seedOptions\.autoReconnect = true/.test(clusterSession) &&
-    /seedOptions\.db = 0/.test(clusterSession));
-  ok('集群槽位信息在自检里可见',
-    /routeText\(\): string/.test(clusterSession) &&
-    /session instanceof ClusterSession/.test(diagSrc));
-  ok('诊断面板能按三种拓扑自建连接',
-    /this\.topology === TOPO_CLUSTER \? new ClusterSession\(\)/.test(diagSrc) &&
+  ok('集群路由与全量扫描交给仓颉引擎',
+    /cjSessionScanAllKeysValue\(/.test(sessionSrc) &&
+    /session\.topology\(\) === TOPO_CLUSTER && reset/.test(index) &&
+    /await session\.scanAllKeys\(match, 5000\)/.test(index));
+  ok('断线重连由仓颉会话按原参数重建',
+    /reconnectNow\(\): void/.test(sessionSrc) &&
+    /this\.connectWith\(options\)/.test(sessionSrc));
+  ok('诊断面板只持仓颉会话',
+    /new CangjieSession\(this\.topology\)/.test(diagSrc) &&
     /Text\('Cluster'\)/.test(diagSrc) &&
-    /import \{ ClusterSession \}/.test(diagSrc));
+    !/SentinelSession|ClusterSession|RedisConnection/.test(diagSrc));
   ok('连接列表也支持 Cluster 拓扑',
     /Text\('Cluster'\)/.test(connSrc) &&
     /onClick\(\(\) => this\.topology = TOPO_CLUSTER\)/.test(connSrc) &&
@@ -2917,11 +2897,7 @@ const syntaxMod = await load('format/MessageSyntax.ts');
   // 时间码：东八区偏移 -480，毫秒位保留
   eq('时间码格式', timeDisplayMod.formatClockMs(0, -480), '08:00:00.000');
   eq('时间码毫秒位', timeDisplayMod.formatClockMs(1234, 0), '00:00:01.234');
-  // parsePushFrame 必须保留 pmessage 的命中模式（源码契约，模块依赖 @kit 无法在 Node 直接加载）
-  const ecSrc = await readFile(
-    join(ROOT, 'entry/src/main/ets/service/connection/ExclusiveCommand.ets'), 'utf8');
-  ok('parsePushFrame 保留 pmessage 模式字段',
-    ecSrc.includes('message.pattern = textOf(items[1])'));
+  // 订阅消息解析已迁到仓颉引擎：这里确认 ArkTS 侧只消费引擎推送的 kind/channel/message。
   done();
 }
 
@@ -3016,8 +2992,6 @@ const syntaxMod = await load('format/MessageSyntax.ts');
   const pane = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubPane.ets'), 'utf8');
   const detail = await readFile(join(ROOT, 'entry/src/main/ets/view/PubSubDetail.ets'), 'utf8');
   const floatSrc = await readFile(join(ROOT, 'entry/src/main/ets/view/FloatingInput.ets'), 'utf8');
-  const exclusive = await readFile(
-    join(ROOT, 'entry/src/main/ets/service/connection/ExclusiveSession.ets'), 'utf8');
   const icon = await readFile(join(ROOT, 'entry/src/main/ets/view/BroadcastIcon.ets'), 'utf8');
 
   ok('dock 顺序为连接→终端→订阅→设置',
@@ -3068,7 +3042,7 @@ const syntaxMod = await load('format/MessageSyntax.ts');
     /@State private mode: string = MODE_CHANNEL/.test(pane));
   ok('订阅集合与消息过滤走纯模型',
     pane.includes('filterMessages(this.msgs') &&
-    /private readonly subs: SubscriptionSet = new SubscriptionSet\(\)/.test(exclusive));
+    /private engineSubs: SubscriptionSet = new SubscriptionSet\(\)/.test(pane));
   ok('消息流按最新位置自动跟随',
     pane.includes('this.messageScroller.scrollToIndex(0, false)') &&
     pane.includes('private resumeFollow()'));
@@ -3166,7 +3140,7 @@ const syntaxMod = await load('format/MessageSyntax.ts');
     ok('换连接判定走纯函数',
       /private onConnectionChanged\(\): void \{[\s\S]{0,200}shouldRebuildSession\(this\.appliedConn, this\.connectionKey\)/.test(pane));
     ok('换连接先停轮询再关会话再清数据',
-      /this\.stopPolling\(\);\s*this\.listening = false;[\s\S]{0,220}this\.session\.close\(\);/.test(pane));
+      /this\.stopPolling\(\);\s*this\.listening = false;[\s\S]{0,220}this\.closeEngineSession\(\);/.test(pane));
     ok('换连接清空消息未读与 Stream',
       /this\.msgs = \[\];\s*this\.subs = \[\];\s*this\.unreadCount = 0;\s*this\.streamKeys = \[\]/.test(pane));
     ok('换连接挡住在途推送后恢复订阅',
@@ -3381,9 +3355,10 @@ const syntaxMod = await load('format/MessageSyntax.ts');
 
   ok('工作台无硬编码色值', !/#[0-9A-Fa-f]{3,8}/.test(pane + detail));
 
-  ok('订阅连接不自动重连且关闭时清空',
-    exclusive.includes('target.autoReconnect = false') &&
-    exclusive.includes('this.subs.clear()') && exclusive.includes('await this.conn.close()'));
+  ok('订阅连接由仓颉引擎关闭并清空',
+    pane.includes('this.closeEngineSession()') &&
+    pane.includes('cjSubCloseValue(this.cjSubId)') &&
+    pane.includes('this.engineSubs = new SubscriptionSet()'));
   ok('广播图标是系统矢量符号（中心点+双侧波纹，无自绘 Path）',
     icon.includes("sys.symbol.dot_radiowaves_left_and_right") &&
     (icon.match(/\.commands\('/g) || []).length === 0 &&

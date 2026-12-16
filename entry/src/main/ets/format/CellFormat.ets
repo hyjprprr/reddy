@@ -14,7 +14,7 @@ import {
 import { ProbePipeline, bestCandidate } from './Probe';
 import { ChainResult, DecodeChain, stepLabel } from './DecodeChain';
 import { parseJson, flattenJson, JsonParseResult, J_OBJECT, J_ARRAY } from './JsonTree';
-import { utf8Encode } from '../protocol/resp/Utf8';
+import { utf8Encode } from '../domain/resp/Utf8';
 import { codecUtf8, codecBase64 } from './Codec';
 import { hexDump } from './Hex';
 import { formatBytes } from './Limits';

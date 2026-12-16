@@ -1,15 +1,17 @@
 import {
   cjInteropArrayValue, cjInteropBoolValue, cjInteropBytesValue, cjRedisPingValue, cjRedisTlsPingValue,
-  cjSessionCloseValue, cjSessionExecuteValue, cjSessionOpenValue,
-  cjSessionReadValueValue, cjSessionScanPageValue, cjSessionSetReadOnlyValue, cjSessionStateValue,
+  cjSessionCloseValue, cjSessionDrainStatesValue, cjSessionExecuteValue, cjSessionOpenValue,
+  cjSessionReadValueValue, cjSessionScanPageValue, cjSessionSetReadOnlyValue,
+  cjSessionStateValue,
   cjSubAwaitValue, cjSubCloseValue, cjSubOpenCallbackValue, cjSubOpenPatternValue, cjSubOpenValue,
-  CangjieCommandReply, CangjieScanReply, CangjieSessionState, CangjieSubMessage, CangjieValueReply
+  CangjieCommandReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState, CangjieSubMessage,
+  CangjieValueReply
 } from '../../cj/CangjieBridge';
 
 /**
  * 仓颉数据通道的连通性探针。
  *
- * 与 ArkTS 侧的 `RedisConnection` 完全独立：这里每次调用都会新建一条
+ * 与 ArkTS 侧的 `CangjieSession` 完全独立：这里每次调用都会新建一条
  * 仓颉 `redis-sdk` 连接，完成握手与 PING 后立即关闭，因此可以安全地
  * 用在诊断页，不会影响当前会话的库号、订阅与认证状态。
  */
@@ -70,6 +72,35 @@ function verifyTypeMapping(): string {
   return (boolOk ? 'b' : '-') + (arrayOk ? 'a' : '-') + (bytesOk ? 'n' : '-');
 }
 
+function hasState(states: string[], wanted: string): boolean {
+  for (let index: number = 0; index < states.length; index++) {
+    if (states[index] === wanted) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function appendStates(target: string[], drained: CangjieSessionEventItem[]): void {
+  for (let index: number = 0; index < drained.length; index++) {
+    target.push(drained[index].state);
+  }
+}
+
+function statesText(states: string[]): string {
+  let text: string = '';
+  for (let index: number = 0; index < states.length; index++) {
+    text = index === 0 ? states[index] : text + '>' + states[index];
+  }
+  return text.length === 0 ? 'none' : text;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise<void>((resolve: (value: void) => void) => {
+    setTimeout(() => resolve(), ms);
+  });
+}
+
 let probeSeq: number = 0;
 
 /**
@@ -82,9 +113,18 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
   }
   probeSeq++;
   const sessionId: string = 'diag-' + Date.now().toString() + '-' + probeSeq.toString();
-  const open: CangjieSessionState = cjSessionOpenValue(sessionId, host, port, password, 0, 5000);
+  const states: string[] = [];
+  // 回调随 open 传入：否则「连接中」事件在回调挂上之前就已经发生。
+  const open: CangjieSessionState = cjSessionOpenValue(sessionId, host, port, password, 0, 5000,
+    (state: string, code: string, message: string): void => {
+      states.push(state);
+    });
   if (!open.ok) {
-    return new CangjieProbeResult(false, 'open[' + open.errorCode + '] ' + open.errorMessage);
+    appendStates(states, cjSessionDrainStatesValue(sessionId));
+    const failedText: string = hasState(states, 'failed') ? 'ok' : 'missing';
+    return new CangjieProbeResult(false,
+      'open[' + open.errorCode + '] ' + open.errorMessage + ' states=' + statesText(states) +
+        ' failedEvent=' + failedText);
   }
   try {
     const noArgs: string[] = [];
@@ -111,6 +151,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     const guardText: string = blocked.ok ? 'unexpected-write' : blocked.errorCode;
     const state: CangjieSessionState = cjSessionStateValue(sessionId);
     const types: string = verifyTypeMapping();
+
     let pubsubText: string = 'skipped';
     let pubsubOk: boolean = true;
     const subId: string = sessionId + '-sub';
@@ -156,9 +197,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
       });
     if (push.ok) {
       cjSessionExecuteValue(sessionId, 'PUBLISH', [pushChannel, 'pushed'], 3000);
-      await new Promise<void>((resolve: (value: void) => void) => {
-        setTimeout(() => resolve(), 1000);
-      });
+      await delay(1000);
       pushText = pushed > 0 ? 'ok' : 'missing';
       if (pushed <= 0) {
         pubsubOk = false;
@@ -167,19 +206,80 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     } else {
       pushText = 'skipped:' + push.errorCode;
     }
-    const mute: CangjieCommandReply =
-      cjSessionExecuteValue(sessionId, 'MOCK', ['SILENT', '1200', 'PING'], 1000);
-    let timeoutText: string = 'n/a';
-    let timeoutOk: boolean = true;
-    if (mute.ok) {
-      const slow: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 300);
-      timeoutText = slow.ok ? 'unexpected' : slow.errorCode;
-      timeoutOk = !slow.ok && slow.errorCode === 'timeout';
+
+    // SCAN 增量：两页之间插入另一条命令，验证游标不会阻塞会话上的其他命令。
+    let scanConcText: string = 'skip';
+    let scanConcOk: boolean = true;
+    const firstPage: CangjieScanReply = cjSessionScanPageValue(sessionId, '0', 2, '', 5000);
+    if (firstPage.ok) {
+      const interleaved: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 5000);
+      const secondPage: CangjieScanReply = cjSessionScanPageValue(sessionId, firstPage.cursor, 2, '', 5000);
+      scanConcOk = interleaved.ok && secondPage.ok;
+      scanConcText = scanConcOk ? 'ok' : 'bad';
+    } else {
+      scanConcText = 'skip:' + firstPage.errorCode;
     }
+
+    // 逻辑库切换：在 db15 写入探针键并读回，验证后续命令确实作用于新库。
+    let selectText: string = 'skip';
+    let selectOk: boolean = true;
+    const probeKey: string = 'reddy:cj:probe:db';
+    const token: string = 'probe-' + Date.now().toString();
+    const sel: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'SELECT', ['15'], 5000);
+    if (sel.ok) {
+      try {
+        const wrote: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'SET', [probeKey, token], 5000);
+        const readBack: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'GET', [probeKey], 5000);
+        const removed: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'DEL', [probeKey], 5000);
+        selectOk = wrote.ok && readBack.ok && readBack.value === token && removed.ok;
+        selectText = selectOk ? 'ok' : 'bad';
+      } finally {
+        cjSessionExecuteValue(sessionId, 'SELECT', ['0'], 5000);
+      }
+    } else {
+      selectText = 'skip:' + sel.errorCode;
+    }
+
+    // 超时：用 CLIENT PAUSE 让服务端暂缓响应，另开一条会话验证短超时返回错误，
+    // 主会话在暂停结束后仍可用。集群不支持 SELECT/PAUSE 时按 skip 记录。
+    let timeoutText: string = 'skip';
+    let timeoutOk: boolean = true;
+    const timeoutId: string = sessionId + '-to';
+    const timeoutOpen: CangjieSessionState = cjSessionOpenValue(timeoutId, host, port, password, 0, 5000);
+    if (timeoutOpen.ok) {
+      const pause: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'CLIENT', ['PAUSE', '900'], 5000);
+      if (pause.ok) {
+        const slow: CangjieCommandReply = cjSessionExecuteValue(timeoutId, 'PING', noArgs, 300);
+        timeoutText = slow.ok ? 'unexpected' : slow.errorCode;
+        timeoutOk = !slow.ok && slow.errorCode === 'timeout';
+        cjSessionCloseValue(timeoutId);
+        await delay(1200);
+        const resume: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 5000);
+        if (!resume.ok) {
+          timeoutOk = false;
+          timeoutText = timeoutText + '/after-' + resume.errorCode;
+        }
+      } else {
+        timeoutText = 'skip:' + pause.errorCode;
+        cjSessionCloseValue(timeoutId);
+      }
+    } else {
+      timeoutText = 'skip:' + timeoutOpen.errorCode;
+    }
+
+    cjSessionCloseValue(sessionId);
+    await delay(120);
+    appendStates(states, cjSessionDrainStatesValue(sessionId));
+    const stateOk: boolean = hasState(states, 'connecting') && hasState(states, 'connected') &&
+      hasState(states, 'idle');
+
     const detail: string = 'ping=' + ping.value + ' dbsize=' + sizeText + ' scan=' + scanText +
       ' read=' + readText + ' raw=' + rawText + ' guard=' + guardText + ' types=' + types +
-      ' timeout=' + timeoutText + ' pubsub=' + pubsubText + ' pattern=' + patternText + ' push=' + pushText + ' session=' + state.state;
-    return new CangjieProbeResult(types === 'ban' && timeoutOk && pubsubOk, detail);
+      ' timeout=' + timeoutText + ' pubsub=' + pubsubText + ' pattern=' + patternText + ' push=' + pushText +
+      ' states=' + statesText(states) + ' scanConc=' + scanConcText + ' select=' + selectText +
+      ' session=' + state.state;
+    return new CangjieProbeResult(types === 'ban' && timeoutOk && pubsubOk && stateOk && scanConcOk && selectOk,
+      detail);
   } finally {
     cjSessionCloseValue(sessionId);
   }

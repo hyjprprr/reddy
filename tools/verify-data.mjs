@@ -67,14 +67,14 @@ function group(name) {
   };
 }
 
-await copyTree('entry/src/main/ets/protocol/resp', 'protocol/resp');
+await copyTree('entry/src/main/ets/domain/resp', 'domain/resp');
 await copyTree('entry/src/main/ets/data', 'data');
 // StringHandler 现在用 format/Limits 的 truncationHint 统一截断文案，拷贝清单要跟上
 await copyTree('entry/src/main/ets/format', 'format');
 
 const load = (rel) => import(pathToFileURL(join(OUT, rel)).href);
 
-const resp = await load('protocol/resp/RespValue.ts');
+const resp = await load('domain/resp/RespValue.ts');
 const types = await load('data/DataTypes.ts');
 const detect = await load('data/Detect.ts');
 const read = await load('data/RespRead.ts');

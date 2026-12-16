@@ -82,7 +82,7 @@ export function isSubcommandDangerous(args: string[]): boolean {
 /**
  * 只读护栏的全局开关：只有一条命令出口会真正发往服务端，切换连接时由
  * 外壳按新连接的设置覆盖。各拓扑的路由都先过 assertWritable，包括
- * Sentinel 的直接路由器——它绕开了 RedisConnection.execute。
+ * Sentinel 的直接路由器——它绕开了 会话层 execute。
  */
 let readOnlyGuard: boolean = false;
 

@@ -1,4 +1,4 @@
-import { RespValue, RespErrorReply } from '../../protocol/resp/RespValue';
+import { RespValue, RespErrorReply } from '../../domain/resp/RespValue';
 import { assertWritable } from '../../domain/policy/CommandPolicy';
 
 /**

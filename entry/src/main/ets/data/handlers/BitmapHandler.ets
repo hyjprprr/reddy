@@ -2,7 +2,7 @@ import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_TTL,
   T_BITMAP, T_HLL, SIZE_BYTES
 } from '../DataTypes';
-import { RespValue, RespBulk } from '../../protocol/resp/RespValue';
+import { RespValue, RespBulk } from '../../domain/resp/RespValue';
 import { at, intOf, errorText, isError, textOf } from '../RespRead';
 import { ValueHandler } from '../Handler';
 

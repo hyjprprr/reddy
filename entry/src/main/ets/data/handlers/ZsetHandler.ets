@@ -2,7 +2,7 @@ import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_INCR, W_TTL,
   T_ZSET, T_GEO, SIZE_COUNT, ORDER_MEMBER
 } from '../DataTypes';
-import { RespValue, RespArray } from '../../protocol/resp/RespValue';
+import { RespValue, RespArray } from '../../domain/resp/RespValue';
 import { at, intOf, itemsOf, textOf, numOf, errorText, isError, pairsOf, scoreText } from '../RespRead';
 import { ValueHandler } from '../Handler';
 import { decodeGeoScore, formatCoord, GeoPoint } from '../Detect';

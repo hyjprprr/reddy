@@ -1,5 +1,5 @@
 import { PageRequest, ValueView, WriteOp } from './DataTypes';
-import { RespValue } from '../protocol/resp/RespValue';
+import { RespValue } from '../domain/resp/RespValue';
 
 /**
  * 一类数据结构的读写契约。

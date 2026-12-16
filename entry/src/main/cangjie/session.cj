@@ -3,15 +3,91 @@ package ohos_app_cangjie_entry
 import std.collection.ArrayList
 import std.collection.HashMap
 import std.convert.Parsable
+import std.sync.Mutex
+import ohos.base.launch
+import ohos.ark_interop.{JSContext, JSFunction}
 import reddy_engine.*
 import redis_sdk.client.*
 import redis_sdk.client.api.*
 import stdx.net.tls.*
 
+/** 一次会话状态变迁：状态 + 可选的错误码/原因。 */
+public class SessionStateEvent {
+    let state: String
+    let code: String
+    let message: String
+
+    public init(state: String, code: String, message: String) {
+        this.state = state
+        this.code = code
+        this.message = message
+    }
+}
+
 class CangjieSessionSlot {
     var client: ?UnifiedRedisClient = None
-    var state: String = "closed"
+    var state: String = "idle"
     var readOnly: Bool = false
+    var mode: String = "standalone"
+    var host: String = ""
+    var port: UInt16 = 0
+    var credential: String = ""
+    var tlsConfig: ?TlsClientConfig = None
+    var callback: ?JSFunction = None
+    var context: ?JSContext = None
+    private let stateEvents = ArrayList<SessionStateEvent>()
+    private let eventMutex = Mutex()
+
+    /**
+     * 状态事件先入队（供拉取兜底），再经 `ohos.base.launch` 投递到主线程回调。
+     * 网络线程与主线程都可能调用它，所以队列与回调读取都走同一把锁。
+     */
+    func notify(code: String, message: String): Unit {
+        let snapshot = state
+        synchronized(eventMutex) {
+            stateEvents.add(SessionStateEvent(snapshot, code, message))
+        }
+        var callbackCopy: ?JSFunction = None
+        var contextCopy: ?JSContext = None
+        synchronized(eventMutex) {
+            callbackCopy = callback
+            contextCopy = context
+        }
+        if (let Some(cb) <- callbackCopy) {
+            if (let Some(ctx) <- contextCopy) {
+                let stateCopy = snapshot
+                launch {
+                    => try {
+                        let args = [ctx.string(stateCopy).toJSValue(), ctx.string(code).toJSValue(),
+                            ctx.string(message).toJSValue()]
+                        cb.call(args)
+                    } catch (err: Exception) {
+                        ()
+                    }
+                }
+            }
+        }
+    }
+
+    func setCallback(ctx: JSContext, cb: JSFunction): Unit {
+        synchronized(eventMutex) {
+            context = Some(ctx)
+            callback = Some(cb)
+        }
+    }
+
+    func drainEvents(): Array<SessionStateEvent> {
+        synchronized(eventMutex) {
+            let copy = stateEvents.toArray()
+            stateEvents.clear()
+            return copy
+        }
+    }
+}
+
+func setSessionState(slot: CangjieSessionSlot, state: String, code: String, message: String): Unit {
+    slot.state = state
+    slot.notify(code, message)
 }
 
 class RedisServerReplyException <: Exception {
@@ -41,7 +117,7 @@ func getOrCreateSlot(id: String): CangjieSessionSlot {
     }
 }
 
-func closeSlot(slot: CangjieSessionSlot): Unit {
+func releaseClient(slot: CangjieSessionSlot): Unit {
     if (let Some(client) <- slot.client) {
         try {
             client.close()
@@ -50,7 +126,11 @@ func closeSlot(slot: CangjieSessionSlot): Unit {
         }
         slot.client = None
     }
-    slot.state = "closed"
+}
+
+func closeSlot(slot: CangjieSessionSlot): Unit {
+    releaseClient(slot)
+    setSessionState(slot, "idle", "", "")
 }
 
 func selectDb(client: UnifiedRedisClient, db: Int64): Unit {
@@ -67,27 +147,39 @@ func openSession(id: String, host: String, port: UInt16, credential: String, db:
     tlsConfig: ?TlsClientConfig): String {
     let slot = getOrCreateSlot(id)
     closeSlot(slot)
-    let config = RedisClientConfig()
-    config.host = Some(host)
-    config.port = Some(port)
-    if (credential.size > 0) {
-        config.password = Some(credential.toArray())
+    slot.mode = "standalone"
+    slot.host = host
+    slot.port = port
+    slot.credential = credential
+    slot.tlsConfig = tlsConfig
+    setSessionState(slot, "connecting", "", "")
+    try {
+        let config = RedisClientConfig()
+        config.host = Some(host)
+        config.port = Some(port)
+        if (credential.size > 0) {
+            config.password = Some(credential.toArray())
+        }
+        if (timeoutMs > 0) {
+            config.waitResponseTimeout = Duration.millisecond * timeoutMs
+        }
+        if (let Some(tls) <- tlsConfig) {
+            config.tlsEnabled = true
+            config.tlsClientConfig = Some(tls)
+        }
+        let client = RedisClientBuilder.builder(config).build()
+        slot.client = Some(client)
+        client.ping()
+        if (db > 0) {
+            selectDb(client, db)
+        }
+        setSessionState(slot, "connected", "", "")
+        return slot.state
+    } catch (err: Exception) {
+        releaseClient(slot)
+        setSessionState(slot, "failed", "connect_failed", err.message)
+        throw err
     }
-    if (timeoutMs > 0) {
-        config.waitResponseTimeout = Duration.millisecond * timeoutMs
-    }
-    if (let Some(tls) <- tlsConfig) {
-        config.tlsEnabled = true
-        config.tlsClientConfig = Some(tls)
-    }
-    let client = RedisClientBuilder.builder(config).build()
-    slot.client = Some(client)
-    client.ping()
-    if (db > 0) {
-        selectDb(client, db)
-    }
-    slot.state = "connected"
-    return slot.state
 }
 
 func openSessionMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String,
@@ -95,43 +187,67 @@ func openSessionMode(id: String, mode: String, host: String, port: UInt16, maste
     if (mode == "sentinel") {
         let slot = getOrCreateSlot(id)
         closeSlot(slot)
-        let hosts = ArrayList<HostAndPort>()
-        hosts.add(HostAndPort(host, port))
-        let builder = SentinelRedisClientBuilder.builder(masterName)
-        builder.addSentinelHostAndPorts(hosts.toArray())
-        if (credential.size > 0) {
-            builder.masterPassword(credential)
+        slot.mode = mode
+        slot.host = host
+        slot.port = port
+        slot.credential = credential
+        slot.tlsConfig = tlsConfig
+        setSessionState(slot, "connecting", "", "")
+        try {
+            let hosts = ArrayList<HostAndPort>()
+            hosts.add(HostAndPort(host, port))
+            let builder = SentinelRedisClientBuilder.builder(masterName)
+            builder.addSentinelHostAndPorts(hosts.toArray())
+            if (credential.size > 0) {
+                builder.masterPassword(credential)
+            }
+            if (let Some(tls) <- tlsConfig) {
+                builder.tlsEnabled(true)
+                builder.tlsClientConfig(tls)
+            }
+            let client: RedisClient = builder.build()
+            slot.client = Some(client)
+            client.ping()
+            if (db > 0) {
+                selectDb(client, db)
+            }
+            setSessionState(slot, "connected", "", "")
+            return slot.state
+        } catch (err: Exception) {
+            releaseClient(slot)
+            setSessionState(slot, "failed", "connect_failed", err.message)
+            throw err
         }
-        if (let Some(tls) <- tlsConfig) {
-            builder.tlsEnabled(true)
-            builder.tlsClientConfig(tls)
-        }
-        let client: RedisClient = builder.build()
-        slot.client = Some(client)
-        client.ping()
-        if (db > 0) {
-            selectDb(client, db)
-        }
-        slot.state = "connected"
-        return slot.state
     }
     if (mode == "cluster") {
         let slot = getOrCreateSlot(id)
         closeSlot(slot)
-        let builder = ClusterRedisClientBuilder.builder()
-        builder.addClusterHostAndPort(host, port)
-        if (credential.size > 0) {
-            builder.password(credential)
+        slot.mode = mode
+        slot.host = host
+        slot.port = port
+        slot.credential = credential
+        slot.tlsConfig = tlsConfig
+        setSessionState(slot, "connecting", "", "")
+        try {
+            let builder = ClusterRedisClientBuilder.builder()
+            builder.addClusterHostAndPort(host, port)
+            if (credential.size > 0) {
+                builder.password(credential)
+            }
+            if (let Some(tls) <- tlsConfig) {
+                builder.tlsEnabled(true)
+                builder.tlsClientConfig(tls)
+            }
+            let client: ClusterRedisClient = builder.build()
+            slot.client = Some(client)
+            client.ping()
+            setSessionState(slot, "connected", "", "")
+            return slot.state
+        } catch (err: Exception) {
+            releaseClient(slot)
+            setSessionState(slot, "failed", "connect_failed", err.message)
+            throw err
         }
-        if (let Some(tls) <- tlsConfig) {
-            builder.tlsEnabled(true)
-            builder.tlsClientConfig(tls)
-        }
-        let client: ClusterRedisClient = builder.build()
-        slot.client = Some(client)
-        client.ping()
-        slot.state = "connected"
-        return slot.state
     }
     return openSession(id, host, port, credential, db, timeoutMs, tlsConfig)
 }
@@ -218,6 +334,142 @@ func scanOnSession(id: String, cursor: String, count: Int64, pattern: String, ti
             return (nextCursor, keys.toArray())
         case _ => throw RedisException("malformed SCAN reply")
     }
+}
+
+/** 从 `CLUSTER NODES` 文本里挑出所有主节点的地址。 */
+func clusterMasterAddresses(nodesText: String): ArrayList<HostAndPort> {
+    let result = ArrayList<HostAndPort>()
+    for (line in nodesText.split("\n")) {
+        if (line.size == 0) {
+            continue
+        }
+        let fields = line.split(" ")
+        if (fields.size < 3) {
+            continue
+        }
+        let flags = fields[2]
+        if (!flags.contains("master") || flags.contains("fail") || flags.contains("handshake")) {
+            continue
+        }
+        // 地址形如 `ip:port@busport`，只取客户端端口
+        let addrPart = fields[1].split("@")[0]
+        let hostPort = addrPart.split(":")
+        if (hostPort.size != 2) {
+            continue
+        }
+        try {
+            result.add(HostAndPort(hostPort[0], UInt16(Int64.parse(hostPort[1]))))
+        } catch (err: Exception) {
+            ()
+        }
+    }
+    return result
+}
+
+func openTempClient(slot: CangjieSessionSlot, host: String, port: UInt16): RedisClient {
+    let config = RedisClientConfig()
+    config.host = Some(host)
+    config.port = Some(port)
+    if (slot.credential.size > 0) {
+        config.password = Some(slot.credential.toArray())
+    }
+    if (let Some(tls) <- slot.tlsConfig) {
+        config.tlsEnabled = true
+        config.tlsClientConfig = Some(tls)
+    }
+    return RedisClientBuilder.builder(config).build()
+}
+
+/** 在单条连接上按游标扫完整个库。 */
+func scanAllWithClient(client: RedisClient, pattern: String, count: Int64, timeoutMs: Int64): ArrayList<String> {
+    let keys = ArrayList<String>()
+    var cursor = "0"
+    let executor = client.getCommandExecutor()
+    if (timeoutMs > 0) {
+        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+    }
+    while (true) {
+        let args = CommandArgs()
+        args.add(cursor)
+        args.add("COUNT")
+        args.add(count)
+        if (pattern.size > 0) {
+            args.add("MATCH")
+            args.add(pattern)
+        }
+        let reply = executor.executeCommand(RedisCommand(CommandType.SCAN, args))
+        match (reply) {
+            case arr: ArraysRedisMessage =>
+                let children = match (arr.getValue()) {
+                    case Some(list) => list
+                    case None => throw RedisException("empty SCAN reply")
+                }
+                if (children.size < 2) {
+                    break
+                }
+                cursor = children[0].toString()
+                match (children[1]) {
+                    case keysArray: ArraysRedisMessage =>
+                        if (let Some(list) <- keysArray.getValue()) {
+                            for (item in list) {
+                                keys.add(item.toString())
+                            }
+                        }
+                    case _ => ()
+                }
+            case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
+            case _ => throw RedisException("malformed SCAN reply")
+        }
+        if (cursor == "0") {
+            break
+        }
+    }
+    return keys
+}
+
+/**
+ * 全量扫键：单机/哨兵在当前连接上循环 SCAN；集群按 `CLUSTER NODES`
+ * 找到所有主节点，逐个建临时连接扫完再合并去重（单扫入口节点会漏键）。
+ */
+func scanAllOnSession(id: String, pattern: String, count: Int64, timeoutMs: Int64): Array<String> {
+    let slot = requireSlot(id)
+    var batch = count
+    if (batch <= 0) {
+        batch = 200
+    }
+    let result = ArrayList<String>()
+    if (slot.mode != "cluster") {
+        var cursor = "0"
+        while (true) {
+            let (next, page) = scanOnSession(id, cursor, batch, pattern, timeoutMs)
+            for (key in page) {
+                result.add(key)
+            }
+            cursor = next
+            if (cursor == "0") {
+                break
+            }
+        }
+        return result.toArray()
+    }
+    let client = requireClient(id)
+    let nodesReply = executeRaw(client, CommandType.CLUSTER, singleArg("NODES"), timeoutMs)
+    let masters = clusterMasterAddresses(nodesReply.toString())
+    let seen = HashMap<String, Bool>()
+    for (master in masters) {
+        let temp = openTempClient(slot, master.host, master.port)
+        try {
+            for (key in scanAllWithClient(temp, pattern, batch, timeoutMs)) {
+                if (!seen.contains(key)) {
+                    seen[key] = true
+                    result.add(key)
+                }
+            }
+        } finally {
+            temp.close()
+        }
+    }
+    return result.toArray()
 }
 
 class ReadValuePage {

@@ -1,7 +1,7 @@
 import { KeyMeta, PageRequest, ValueView } from './DataTypes';
 import { HandlerRegistry, TypeSample } from './HandlerRegistry';
 import { ValueHandler } from './Handler';
-import { RespValue } from '../protocol/resp/RespValue';
+import { RespValue } from '../domain/resp/RespValue';
 import { canSwitchView } from './ValueActions';
 
 /** 只暴露数据层需要的执行能力，便于用假执行器做单测。 */

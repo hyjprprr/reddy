@@ -1,11 +1,11 @@
 import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
-  cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
-  cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
-  cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
+  cjSessionDrainStates, cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
+  cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanAllKeys, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
+  cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
   cjSubUnsubscribe,
   CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
-  CangjieSessionStatus, CangjieSubEvent, CangjieValuePage
+  CangjieSessionEvent, CangjieSessionStatus, CangjieStateListener, CangjieSubEvent, CangjieValuePage
 } from 'libohos_app_cangjie_entry.so';
 
 export interface CangjieSessionState {
@@ -60,6 +60,12 @@ export interface CangjieWireNode {
 export interface CangjieBatchReply {
   ok: boolean;
   nodes: CangjieWireNode[];
+  errorCode: string;
+  errorMessage: string;
+}
+
+export interface CangjieSessionEventItem {
+  state: string;
   errorCode: string;
   errorMessage: string;
 }
@@ -197,25 +203,26 @@ export function cjInteropBytesValue(data: ArrayBuffer): ArrayBuffer {
 }
 
 export function cjSessionOpenValue(sessionId: string, host: string, port: number, password: string, db: number,
-  timeoutMs: number): CangjieSessionState {
-  return toSessionState(cjSessionOpen(sessionId, host, port, password, db, timeoutMs));
+  timeoutMs: number, onState?: CangjieStateListener): CangjieSessionState {
+  return toSessionState(cjSessionOpen(sessionId, host, port, password, db, timeoutMs, onState));
 }
 
 export function cjSessionOpenModeValue(sessionId: string, mode: string, host: string, port: number,
-  masterName: string, password: string, db: number, timeoutMs: number): CangjieSessionState {
-  return toSessionState(cjSessionOpenMode(sessionId, mode, host, port, masterName, password, db, timeoutMs));
+  masterName: string, password: string, db: number, timeoutMs: number,
+  onState?: CangjieStateListener): CangjieSessionState {
+  return toSessionState(cjSessionOpenMode(sessionId, mode, host, port, masterName, password, db, timeoutMs, onState));
 }
 
 export function cjSessionOpenModeTlsValue(sessionId: string, mode: string, host: string, port: number,
   masterName: string, verifyName: string, ca: string, password: string, db: number,
-  timeoutMs: number): CangjieSessionState {
+  timeoutMs: number, onState?: CangjieStateListener): CangjieSessionState {
   return toSessionState(cjSessionOpenModeTls(sessionId, mode, host, port, masterName,
-    verifyName, ca, password, db, timeoutMs));
+    verifyName, ca, password, db, timeoutMs, onState));
 }
 
 export function cjSessionOpenTlsValue(sessionId: string, host: string, port: number, verifyName: string, ca: string,
-  password: string, db: number, timeoutMs: number): CangjieSessionState {
-  return toSessionState(cjSessionOpenTls(sessionId, host, port, verifyName, ca, password, db, timeoutMs));
+  password: string, db: number, timeoutMs: number, onState?: CangjieStateListener): CangjieSessionState {
+  return toSessionState(cjSessionOpenTls(sessionId, host, port, verifyName, ca, password, db, timeoutMs, onState));
 }
 
 export function cjSessionCloseValue(sessionId: string): CangjieSessionState {
@@ -234,6 +241,11 @@ export function cjSessionExecuteValue(sessionId: string, commandName: string, ar
 export function cjSessionScanPageValue(sessionId: string, cursor: string, count: number, pattern: string,
   timeoutMs: number): CangjieScanReply {
   return toScanReply(cjSessionScanPage(sessionId, cursor, count, pattern, timeoutMs));
+}
+
+export function cjSessionScanAllKeysValue(sessionId: string, pattern: string, count: number,
+  timeoutMs: number): CangjieScanReply {
+  return toScanReply(cjSessionScanAllKeys(sessionId, pattern, count, timeoutMs));
 }
 
 export function cjSessionExecuteBatchValue(sessionId: string, commands: string[][],
@@ -255,6 +267,19 @@ export function cjSubCreateTlsValue(sessionId: string, host: string, port: numbe
   caPem: string, password: string,
   callback: (kind: string, channel: string, message: string) => void): CangjieSessionState {
   return toSessionState(cjSubCreateTls(sessionId, host, port, verifyName, caPem, password, callback));
+}
+
+export function cjSubCreateModeValue(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionState {
+  return toSessionState(cjSubCreateMode(sessionId, mode, host, port, masterName, password, callback));
+}
+
+export function cjSubCreateModeTlsValue(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, verifyName: string, caPem: string, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionState {
+  return toSessionState(cjSubCreateModeTls(sessionId, mode, host, port, masterName, verifyName, caPem,
+    password, callback));
 }
 
 export function cjSubSubscribeValue(sessionId: string, kind: string, name: string): CangjieSessionState {
@@ -302,4 +327,15 @@ export function cjSessionReadValueValue(sessionId: string, key: string, cursor: 
 
 export function cjSessionSetReadOnlyValue(sessionId: string, readOnly: boolean): CangjieSessionState {
   return toSessionState(cjSessionSetReadOnly(sessionId, readOnly));
+}
+
+/** 拉取兜底：回调可能因 App 未就绪而丢失，重连流程可主动取一次积压事件。 */
+export function cjSessionDrainStatesValue(sessionId: string): CangjieSessionEventItem[] {
+  const raw: CangjieSessionEvent[] = cjSessionDrainStates(sessionId);
+  const items: CangjieSessionEventItem[] = [];
+  for (let i: number = 0; i < raw.length; i++) {
+    const event: CangjieSessionEvent = raw[i];
+    items.push({ state: event.state, errorCode: event.errorCode, errorMessage: event.errorMessage });
+  }
+  return items;
 }

@@ -9,7 +9,7 @@
  * 这里挑出唯一一枚过线的结论做成角标；没有结论就老实写「文本」，不硬猜。
  */
 
-import { utf8Encode } from '../protocol/resp/Utf8';
+import { utf8Encode } from '../domain/resp/Utf8';
 import { looksBinary, ProbePipeline, bestCandidate } from './Probe';
 import { magicId } from './Magic';
 import { KIND_FALLBACK } from './FormatTypes';

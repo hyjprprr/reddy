@@ -2,7 +2,7 @@ import {
   PageRequest, ValueView, ValueRow, WriteOp, W_SET, W_TTL,
   T_STRING, T_JSON, SIZE_BYTES
 } from '../DataTypes';
-import { RespValue, RespBulk } from '../../protocol/resp/RespValue';
+import { RespValue, RespBulk } from '../../domain/resp/RespValue';
 import { at, intOf, textOf, errorText, isError } from '../RespRead';
 import { ValueHandler } from '../Handler';
 import { truncationHint } from '../../format/Limits';

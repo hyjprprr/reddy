@@ -29,11 +29,20 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Engine unit tests (requires DevEco Cangjie SDK)
+      - name: Prepare Cangjie SDK, verify version, run engine tests
         shell: pwsh
-        run: |
-          if (-not (Get-Command cjpm -ErrorAction SilentlyContinue)) {
-            Write-Host "::notice::Cangjie SDK not installed on this runner; skipping engine unit tests"
-            exit 0
-          }
-          ./tools/cj-test.ps1
+        env:
+          # 可选：提供 SDK 压缩包直链，CI 会在干净环境自行安装（推荐，版本与 cjpm.toml 对齐）。
+          CANGJIE_SDK_URL: ${{ secrets.CANGJIE_SDK_URL }}
+        run: ./tools/ci-cangjie.ps1
+
+  # 完整 HAP 复现依赖 DevEco Studio，普通托管 runner 不具备。
+  # 在带 DevEco 的自托管 runner 上启用：labels 加 [self-hosted, windows, deveco]。
+  cangjie-hap:
+    if: ${{ vars.ENABLE_DEVECO_RUNNER == '1' }}
+    runs-on: [self-hosted, windows, deveco]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cangjie tests + HAP build
+        shell: pwsh
+        run: ./tools/ci-cangjie.ps1 -BuildHap

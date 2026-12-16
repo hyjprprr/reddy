@@ -1,4 +1,4 @@
-import { ConnectionOptions, normalizePem } from '../service/connection/ConnectionOptions';
+import { ConnectionOptions, normalizePem } from '../service/session/ConnectionOptions';
 
 /**
  * 一条可持久化的连接配置。

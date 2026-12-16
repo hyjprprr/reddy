@@ -1,25 +1,21 @@
 import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
-import { RespStreamParser, ParseResult } from '../protocol/resp/RespParser';
-import { STATUS_VALUE, STATUS_NEED_MORE } from '../protocol/resp/RespParser';
-import { debugValue, escapeBytes } from '../protocol/resp/RespDebug';
-import { encodeCommand } from '../protocol/resp/RespEncoder';
-import { utf8Encode } from '../protocol/resp/Utf8';
 import { redactArgs } from '../common/logger/Redact';
-import { RedisConnection, replyText } from '../service/connection/RedisConnection';
-import { ConnectionOptions } from '../service/connection/ConnectionOptions';
-import { HandshakeResult, HandshakeError } from '../service/connection/Handshake';
-import { CommandRouter, TOPO_SENTINEL, TOPO_STANDALONE, TOPO_CLUSTER } from '../service/connection/Router';
-import { RedisSession } from '../service/connection/Session';
-import { SentinelSession } from '../service/connection/SentinelSession';
-import { ClusterSession } from '../service/connection/ClusterSession';
-import { stateLabel } from '../service/connection/ConnectionState';
+import { ConnectionOptions } from '../service/session/ConnectionOptions';
+import { HandshakeResult, HandshakeError } from '../service/session/Handshake';
+import { CommandRouter, TOPO_SENTINEL, TOPO_STANDALONE, TOPO_CLUSTER } from '../service/session/Router';
+import { RedisSession } from '../service/session/Session';
+import { CangjieSession } from '../service/session/CangjieSession';
+import { stateLabel } from '../service/session/ConnectionState';
 import { ConnectionProfile } from '../storage/ConnectionProfile';
 import { ProfileStore, profileId } from '../storage/ProfileStore';
-import { ExclusiveSession } from '../service/connection/Exclusive';
+import { replyText } from '../domain/resp/ReplyText';
+import {
+  cjSubCloseValue, cjSubCreateModeTlsValue, cjSubCreateModeValue, cjSubSubscribeValue, CangjieSessionState
+} from '../cj/CangjieBridge';
 import { DataSelfCheck } from '../data/DataSelfCheck';
-import { cangjieSessionProbe, CangjieProbeResult } from '../service/connection/CangjieProbe';
+import { cangjieSessionProbe, CangjieProbeResult } from '../service/session/CangjieProbe';
 import { FormatSelfCheck } from '../format/FormatSelfCheck';
-import { RespValue, RespBulk, RespErrorReply } from '../protocol/resp/RespValue';
+import { RespValue, RespBulk, RespErrorReply } from '../domain/resp/RespValue';
 import common from '@ohos.app.ability.common';
 import { toastDone, toastFail } from './ActionToast';
 
@@ -44,91 +40,19 @@ class CheckRow {
   }
 }
 
-function parseText(frame: string): string {
-  const parser: RespStreamParser = new RespStreamParser();
-  parser.push(utf8Encode(frame));
-  const result: ParseResult = parser.next();
-  if (result.status !== STATUS_VALUE) {
-    return '[' + result.status + ']' + (result.message.length > 0 ? ' ' + result.message : '');
-  }
-  const value = result.value;
-  return value === null ? '[null]' : debugValue(value);
-}
-
-function parseStatus(frame: string): string {
-  const parser: RespStreamParser = new RespStreamParser();
-  parser.push(utf8Encode(frame));
-  return parser.next().status;
-}
-
-function expect(title: string, actual: string, expected: string): CheckRow {
-  return new CheckRow(title, actual === expected, actual);
-}
-
 function toNumber(text: string, fallback: number): number {
   const value: number = Number(text);
   return isFinite(value) ? value : fallback;
 }
 
-function splitFeed(frame: string, expected: string): CheckRow {
-  const bytes: Uint8Array = utf8Encode(frame);
-  const parser: RespStreamParser = new RespStreamParser();
-  for (let i: number = 0; i < bytes.length - 1; i++) {
-    const one: Uint8Array = new Uint8Array(1);
-    one[0] = bytes[i];
-    parser.push(one);
-    if (parser.next().status !== STATUS_NEED_MORE) {
-      return new CheckRow('逐字节半包', false, '第 ' + i.toString() + ' 字节提前产出值');
-    }
-  }
-  const last: Uint8Array = new Uint8Array(1);
-  last[0] = bytes[bytes.length - 1];
-  parser.push(last);
-  const result: ParseResult = parser.next();
-  const actual: string = result.status === STATUS_VALUE && result.value !== null
-    ? debugValue(result.value) : '[' + result.status + ']';
-  return new CheckRow('逐字节半包', actual === expected, actual);
-}
-
+/**
+ * 自检项：协议编解码已随旧层退役，这里只保留仍由 ArkTS 持有的纯逻辑
+ * （日志脱敏）；Redis 侧能力统一由仓颉引擎自检覆盖。
+ */
 function runChecks(): CheckRow[] {
   const rows: CheckRow[] = [];
-
-  rows.push(expect('简单字符串', parseText('+OK\r\n'), '+OK'));
-  rows.push(expect('错误回复', parseText('-ERR bad\r\n'), '-ERR bad'));
-  rows.push(expect('整数', parseText(':42\r\n'), ':42'));
-  rows.push(expect('批量字符串', parseText('$5\r\nhello\r\n'), '$5:hello'));
-  rows.push(expect('空批量', parseText('$-1\r\n'), '_'));
-  rows.push(expect('数组', parseText('*2\r\n$1\r\na\r\n:1\r\n'), '*2[$1:a,:1]'));
-  rows.push(expect('RESP3 映射', parseText('%1\r\n+k\r\n,1.5\r\n'), '%1{+k=>,1.5}'));
-  rows.push(expect('RESP3 布尔', parseText('#t\r\n'), '#t'));
-  rows.push(splitFeed('*2\r\n%1\r\n+k\r\n,1.5\r\n~1\r\n+x\r\n', '*2[%1{+k=>,1.5},~1[+x]]'));
-
-  const parser: RespStreamParser = new RespStreamParser();
-  parser.push(utf8Encode('+OK\r\n:7\r\n'));
-  const first: ParseResult = parser.next();
-  const second: ParseResult = parser.next();
-  const pipelined: string = first.value === null ? '?' : debugValue(first.value);
-  const pipelined2: string = second.value === null ? '?' : debugValue(second.value);
-  rows.push(new CheckRow('粘包两条', pipelined === '+OK' && pipelined2 === ':7',
-    pipelined + ' / ' + pipelined2));
-
-  const bad: RespStreamParser = new RespStreamParser();
-  bad.push(utf8Encode('@nope\r\n'));
-  rows.push(expect('非法前缀防护', bad.next().status, 'error'));
-
-  let deep: string = '';
-  for (let i: number = 0; i < 80; i++) {
-    deep += '*1\r\n';
-  }
-  rows.push(expect('深度上限', parseStatus(deep + ':1\r\n'), 'error'));
-
-  const encoded: Uint8Array = encodeCommand(['SET', 'k', 'a b"c']);
-  rows.push(expect('命令编码', escapeBytes(encoded),
-    '*3\\x0D\\x0A$3\\x0D\\x0ASET\\x0D\\x0A$1\\x0D\\x0Ak\\x0D\\x0A$5\\x0D\\x0Aa b"c\\x0D\\x0A'));
-
   const masked: string[] = redactArgs(['AUTH', 'hunter2']);
   rows.push(new CheckRow('AUTH 脱敏', masked[1] === '<redacted>', masked.join(' ')));
-
   return rows;
 }
 
@@ -154,7 +78,7 @@ export struct DiagPane {
   @State savedHint: string = '';
   @State subState: string = '';
   @State subActive: boolean = false;
-  private exclusive: ExclusiveSession | null = null;
+  private subId: string = '';
   private session: RedisSession | null = null;
   private sessionTopology: string = '';
   private sessionSeq: number = 0;
@@ -186,9 +110,9 @@ export struct DiagPane {
     if (session !== null) {
       session.close();
     }
-    const exclusive: ExclusiveSession | null = this.exclusive;
-    if (exclusive !== null) {
-      exclusive.close();
+    if (this.subId.length > 0) {
+      cjSubCloseValue(this.subId);
+      this.subId = '';
     }
   }
 
@@ -203,8 +127,7 @@ export struct DiagPane {
       this.sessionSeq = seq;
       // 诊断面板自己持有一条连接，拓扑要和用户选的一致：
       // 集群连接用普通连接去跑带键命令会被 MOVED 打回来，自检必然红一片
-      this.session = this.topology === TOPO_SENTINEL ? new SentinelSession()
-        : (this.topology === TOPO_CLUSTER ? new ClusterSession() : new RedisConnection());
+      this.session = new CangjieSession(this.topology);
       this.sessionTopology = this.topology;
       this.session.onState((state: string, detail: string) => {
         if (seq !== this.sessionSeq) {
@@ -253,11 +176,11 @@ export struct DiagPane {
   }
 
   private async toggleSubscribe(): Promise<void> {
-    if (this.exclusive !== null) {
-      await this.exclusive.close();
-      this.exclusive = null;
+    if (this.subId.length > 0) {
+      cjSubCloseValue(this.subId);
+      this.subId = '';
       this.subActive = false;
-      this.subState = '已取消订阅（独占连接已关闭）';
+      this.subState = '已取消订阅（订阅连接已关闭）';
       toastDone(this.subState);
       return;
     }
@@ -266,27 +189,30 @@ export struct DiagPane {
     options.db = toNumber(this.dbIndex, 0);
     options.topology = this.topology;
     options.masterName = this.masterName;
-
-    if (this.topology === TOPO_SENTINEL && this.session instanceof SentinelSession) {
-      const master = (this.session as SentinelSession).getMaster();
-      if (master !== null) {
-        options.host = master.host;
-        options.port = master.port;
-      }
-    }
-
-    const session: ExclusiveSession = new ExclusiveSession();
+    const id: string = 'diag-sub-' + Date.now().toString();
+    const callback = (kind: string, channel: string, payload: string): void => {
+      this.subState = '收到 ' + channel + '：' + payload;
+    };
     this.subState = '订阅中…';
     try {
-      await session.subscribe(options, 'reddy:demo', (channel: string, payload: string) => {
-        this.subState = '收到 ' + channel + '：' + payload;
-      });
-      this.exclusive = session;
+      const status: CangjieSessionState = options.tls
+        ? cjSubCreateModeTlsValue(id, options.topology, options.host, options.port, options.masterName,
+          options.host, options.caPem, options.password, callback)
+        : cjSubCreateModeValue(id, options.topology, options.host, options.port, options.masterName,
+          options.password, callback);
+      if (!status.ok) {
+        throw new Error(status.errorCode + ': ' + status.errorMessage);
+      }
+      const subscribed: CangjieSessionState = cjSubSubscribeValue(id, 'exact', 'reddy:demo');
+      if (!subscribed.ok) {
+        cjSubCloseValue(id);
+        throw new Error(subscribed.errorCode + ': ' + subscribed.errorMessage);
+      }
+      this.subId = id;
       this.subActive = true;
       this.subState = '已订阅 reddy:demo（独立连接，主连接可继续执行命令）';
       toastDone('已订阅 reddy:demo');
     } catch (err) {
-      await session.close();
       this.subState = '订阅失败：' + (err as Error).message;
       toastFail(this.subState);
     }
@@ -362,11 +288,6 @@ export struct DiagPane {
       }
       lines.push('100×ECHO → ' + ordered.toString() + '/100 顺序一致，' +
         (Date.now() - startedAt).toString() + ' ms');
-      if (session instanceof SentinelSession) {
-        lines.push('拓扑 → ' + (session as SentinelSession).routeText());
-      } else if (session instanceof ClusterSession) {
-        lines.push('拓扑 → ' + (session as ClusterSession).routeText());
-      }
       this.reply = lines.join('\n');
     } catch (err) {
       this.reply = '失败：' + (err as Error).message;

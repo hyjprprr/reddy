@@ -23,18 +23,21 @@ export interface CangjieCommandResult {
   errorMessage: string
 }
 
+export type CangjieStateListener = (state: string, errorCode: string, errorMessage: string) => void
+
 export declare function cjSessionOpen(sessionId: string, host: string, port: number, password: string, db: number,
-  timeoutMs: number): CangjieSessionStatus
+  timeoutMs: number, onState?: CangjieStateListener): CangjieSessionStatus
 
 export declare function cjSessionOpenMode(sessionId: string, mode: string, host: string, port: number,
-  masterName: string, password: string, db: number, timeoutMs: number): CangjieSessionStatus
+  masterName: string, password: string, db: number, timeoutMs: number,
+  onState?: CangjieStateListener): CangjieSessionStatus
 
 export declare function cjSessionOpenModeTls(sessionId: string, mode: string, host: string, port: number,
   masterName: string, verifyName: string, ca: string, password: string, db: number,
-  timeoutMs: number): CangjieSessionStatus
+  timeoutMs: number, onState?: CangjieStateListener): CangjieSessionStatus
 
 export declare function cjSessionOpenTls(sessionId: string, host: string, port: number, verifyName: string, ca: string,
-  password: string, db: number, timeoutMs: number): CangjieSessionStatus
+  password: string, db: number, timeoutMs: number, onState?: CangjieStateListener): CangjieSessionStatus
 
 export declare function cjSessionClose(sessionId: string): CangjieSessionStatus
 
@@ -54,6 +57,9 @@ export declare function cjSessionExecute(sessionId: string, commandName: string,
 export declare function cjSessionScanPage(sessionId: string, cursor: string, count: number, pattern: string,
   timeoutMs: number): CangjieScanPage
 
+export declare function cjSessionScanAllKeys(sessionId: string, pattern: string, count: number,
+  timeoutMs: number): CangjieScanPage
+
 export interface CangjieValuePage {
   ok: boolean
   type: string
@@ -68,6 +74,14 @@ export declare function cjSessionReadValue(sessionId: string, key: string, curso
   timeoutMs: number): CangjieValuePage
 
 export declare function cjSessionSetReadOnly(sessionId: string, readOnly: boolean): CangjieSessionStatus
+
+export interface CangjieSessionEvent {
+  state: string
+  errorCode: string
+  errorMessage: string
+}
+
+export declare function cjSessionDrainStates(sessionId: string): CangjieSessionEvent[]
 
 export interface CangjieKeyMeta {
   key: string
@@ -121,6 +135,14 @@ export declare function cjSubCreate(sessionId: string, host: string, port: numbe
 
 export declare function cjSubCreateTls(sessionId: string, host: string, port: number, verifyName: string,
   caPem: string, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionStatus
+
+export declare function cjSubCreateMode(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, password: string,
+  callback: (kind: string, channel: string, message: string) => void): CangjieSessionStatus
+
+export declare function cjSubCreateModeTls(sessionId: string, mode: string, host: string, port: number,
+  masterName: string, verifyName: string, caPem: string, password: string,
   callback: (kind: string, channel: string, message: string) => void): CangjieSessionStatus
 
 export declare function cjSubSubscribe(sessionId: string, kind: string, name: string): CangjieSessionStatus

@@ -22,8 +22,8 @@ async function load(name) {
 }
 
 const cmd = await load('entry/src/main/ets/shell/ConsoleCommand.ets');
-await load('entry/src/main/ets/protocol/resp/Utf8.ets');
-const resp = await load('entry/src/main/ets/protocol/resp/RespValue.ets');
+await load('entry/src/main/ets/domain/resp/Utf8.ets');
+const resp = await load('entry/src/main/ets/domain/resp/RespValue.ets');
 await load('entry/src/main/ets/data/RespRead.ets');
 const line = await load('entry/src/main/ets/shell/ConsoleLine.ets');
 

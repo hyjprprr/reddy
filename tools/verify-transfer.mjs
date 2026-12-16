@@ -22,7 +22,7 @@ async function load(name) {
 
 await load('entry/src/main/ets/common/logger/Redact.ets');
 const diag = await load('entry/src/main/ets/format/Diagnostics.ets');
-await load('entry/src/main/ets/service/connection/ConnectionOptions.ets');
+await load('entry/src/main/ets/service/session/ConnectionOptions.ets');
 const profileMod = await load('entry/src/main/ets/storage/ConnectionProfile.ets');
 const transfer = await load('entry/src/main/ets/storage/ProfileTransfer.ets');
 

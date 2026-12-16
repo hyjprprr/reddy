@@ -89,7 +89,7 @@ function pseudoBytes(size, seed) {
   return out;
 }
 
-await copyTree('entry/src/main/ets/protocol/resp', 'protocol/resp');
+await copyTree('entry/src/main/ets/domain/resp', 'domain/resp');
 await copyTree('entry/src/main/ets/data', 'data');
 await copyTree('entry/src/main/ets/format', 'format');
 // Node 的 ESM 不能对 CommonJS 做具名导入；ArkTS 侧可以用，测试副本换成默认导入。
@@ -127,7 +127,7 @@ export function codecBase64Decode(text: string): Uint8Array {
 
 const load = (rel) => import(pathToFileURL(join(OUT, rel)).href);
 
-const respMod = await load('protocol/resp/RespValue.ts');
+const respMod = await load('domain/resp/RespValue.ts');
 const inflateMod = await load('format/Inflate.ts');
 const b64Mod = await load('format/Base64.ts');
 const jsonMod = await load('format/JsonTree.ts');

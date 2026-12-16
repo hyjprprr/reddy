@@ -5,6 +5,7 @@ import { LogCenter } from '../common/logger/LogCenter';
 import { syncSystemBars } from '../theme/ThemeStore';
 import { SettingsStore } from '../service/settings/SettingsStore';
 import { KEY_THEME } from '../service/settings/SettingsModel';
+import { isIntegrationRequest, runIntegrationProbe } from '../cj/CangjieIntegration';
 
 const DOMAIN = 0x0000;
 
@@ -28,6 +29,12 @@ export default class EntryAbility extends UIAbility {
       this.context.getApplicationContext().setColorMode(mode);
     } catch (err) {
       hilog.error(DOMAIN, 'testTag', 'Failed to apply startup theme. Cause: %{public}s', JSON.stringify(err));
+    }
+    // 集成测试入口：带参数拉起时先跑引擎自检，结果落盘供 hdc 取回。
+    if (isIntegrationRequest(want)) {
+      runIntegrationProbe(this.context, want).catch((err: Error): void => {
+        hilog.error(DOMAIN, 'cjProbe', 'integration probe failed: %{public}s', err.message);
+      });
     }
   }
 

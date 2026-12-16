@@ -1,5 +1,5 @@
 import { KeyMeta, T_UNKNOWN, SIZE_UNKNOWN, SIZE_BYTES } from './DataTypes';
-import { RespValue, RespBulk } from '../protocol/resp/RespValue';
+import { RespValue, RespBulk } from '../domain/resp/RespValue';
 import { at, intOf, itemsOf, numOf, textOf, errorText, isError } from './RespRead';
 import { HandlerRegistry, TypeSample } from './HandlerRegistry';
 

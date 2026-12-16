@@ -27,6 +27,8 @@ public class CangjieSubSlot {
     var context: ?JSContext = None
     var host: String = ""
     var port: UInt16 = 0
+    var mode: String = "standalone"
+    var masterName: String = ""
     var credential: String = ""
     var useTls: Bool = false
     var verifyName: String = ""
@@ -145,6 +147,43 @@ func buildSlotSubscriber(slot: CangjieSubSlot): RedisSubscriber {
     return subscriber
 }
 
+/** 哨兵/集群订阅：复用 SDK 的 master/集群订阅构建器。 */
+func buildModeSubscriber(slot: CangjieSubSlot): RedisSubscriber {
+    if (slot.mode == "sentinel") {
+        let config = SentinelRedisClientConfig(slot.masterName)
+        config.addSentinelHostAndPort(slot.host, slot.port)
+        if (slot.credential.size > 0) {
+            config.password = slot.credential.toArray()
+        }
+        if (slot.useTls) {
+            config.tlsEnabled = true
+            config.tlsClientConfig = Some(buildTlsConfig(slot.verifyName, slot.caPem))
+        }
+        let subscriber = SentinelManager.openManager(config).buildMasterSubscriber()
+        subscriber.setSubscriberListener(CangjieSubListener(slot))
+        return subscriber
+    }
+    let config = ClusterRedisClientConfig()
+    config.addClusterHostAndPort(slot.host, slot.port)
+    if (slot.credential.size > 0) {
+        config.password = slot.credential.toArray()
+    }
+    if (slot.useTls) {
+        config.tlsEnabled = true
+        config.tlsClientConfig = Some(buildTlsConfig(slot.verifyName, slot.caPem))
+    }
+    let subscriber = ClusterRedisSubscriberBuilder.builder(config).build()
+    subscriber.setSubscriberListener(CangjieSubListener(slot))
+    return subscriber
+}
+
+func buildSubscriberForSlot(slot: CangjieSubSlot): RedisSubscriber {
+    if (slot.mode == "sentinel" || slot.mode == "cluster") {
+        return buildModeSubscriber(slot)
+    }
+    return buildSlotSubscriber(slot)
+}
+
 func resubscribeAll(subscriber: RedisSubscriber, slot: CangjieSubSlot): Unit {
     for (channel in slot.channels) {
         subscriber.subscribe([channel])
@@ -171,7 +210,7 @@ func recoverSlotIfNeeded(_: String, slot: CangjieSubSlot): Unit {
             return
         }
         let previous = slot.subscriber
-        let subscriber = buildSlotSubscriber(slot)
+        let subscriber = buildSubscriberForSlot(slot)
         slot.subscriber = Some(subscriber)
         try {
             resubscribeAll(subscriber, slot)
@@ -304,6 +343,43 @@ func createSubscriberTls(id: String, host: String, port: UInt16, verifyName: Str
         subscriberIds.add(id)
     }
     ensureSubscriberWatchdog()
+}
+
+func registerSubscriberSlot(id: String, slot: CangjieSubSlot): Unit {
+    slot.subscriber = Some(buildSubscriberForSlot(slot))
+    synchronized(subRegistryMutex) {
+        cangjieSubscribers[id] = slot
+        subscriberIds.add(id)
+    }
+    ensureSubscriberWatchdog()
+}
+
+func createSubscriberMode(id: String, mode: String, host: String, port: UInt16, masterName: String,
+    credential: String): Unit {
+    closeSubscriber(id)
+    let slot = CangjieSubSlot()
+    slot.host = host
+    slot.port = port
+    slot.mode = mode
+    slot.masterName = masterName
+    slot.credential = credential
+    slot.useTls = false
+    registerSubscriberSlot(id, slot)
+}
+
+func createSubscriberModeTls(id: String, mode: String, host: String, port: UInt16, masterName: String,
+    verifyName: String, caPem: String, credential: String): Unit {
+    closeSubscriber(id)
+    let slot = CangjieSubSlot()
+    slot.host = host
+    slot.port = port
+    slot.mode = mode
+    slot.masterName = masterName
+    slot.credential = credential
+    slot.useTls = true
+    slot.verifyName = verifyName
+    slot.caPem = caPem
+    registerSubscriberSlot(id, slot)
 }
 
 func subscribeOnSubscriber(id: String, kind: String, name: String): Unit {

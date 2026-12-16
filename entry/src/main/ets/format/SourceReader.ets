@@ -10,7 +10,7 @@
  */
 
 import type { BatchExecutor } from '../data/ValueReader';
-import { RespValue, RespBulk } from '../protocol/resp/RespValue';
+import { RespValue, RespBulk } from '../domain/resp/RespValue';
 import { intOf, isError, errorText } from '../data/RespRead';
 import { FormatLimits, formatBytes } from './Limits';
 

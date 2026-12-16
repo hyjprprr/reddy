@@ -1,5 +1,5 @@
-import { RedisSession } from '../service/connection/Session';
-import { RespValue } from '../protocol/resp/RespValue';
+import { RedisSession } from '../service/session/Session';
+import { RespValue } from '../domain/resp/RespValue';
 import {
   KeyMeta, PageRequest, ValueView, WriteOp, WriteOutcome,
   T_STRING, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO, T_JSON,
