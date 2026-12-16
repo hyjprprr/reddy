@@ -397,14 +397,13 @@ func cjSessionDrainStatesImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue
     let id = callInfo[0].toString()
     let values = ArrayList<JSValue>()
     match (cangjieSessions.get(id)) {
-        case Some(slot) =>
-            for (event in slot.drainEvents()) {
-                let obj = runtime.object()
-                obj.setProperty("state", runtime.string(event.state).toJSValue())
-                obj.setProperty("errorCode", runtime.string(event.code).toJSValue())
-                obj.setProperty("errorMessage", runtime.string(event.message).toJSValue())
-                values.add(obj.toJSValue())
-            }
+        case Some(slot) => for (event in slot.drainEvents()) {
+            let obj = runtime.object()
+            obj.setProperty("state", runtime.string(event.state).toJSValue())
+            obj.setProperty("errorCode", runtime.string(event.code).toJSValue())
+            obj.setProperty("errorMessage", runtime.string(event.message).toJSValue())
+            values.add(obj.toJSValue())
+        }
         case None => ()
     }
     return runtime.array(values.toArray()).toJSValue()
@@ -808,5 +807,10 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjInteropBool"] = runtime.function(cjInteropBoolImpl).toJSValue()
         exports["cjInteropArray"] = runtime.function(cjInteropArrayImpl).toJSValue()
         exports["cjInteropBytes"] = runtime.function(cjInteropBytesImpl).toJSValue()
+        exports["cjHostInit"] = runtime.function(cjHostInitImpl).toJSValue()
+        exports["cjHostProbe"] = runtime.function(cjHostProbeImpl).toJSValue()
+        exports["cjHostAdapterProbe"] = runtime.function(cjHostAdapterProbeImpl).toJSValue()
+        exports["cjAsyncSetCallback"] = runtime.function(cjAsyncSetCallbackImpl).toJSValue()
+        exports["cjAsyncBegin"] = runtime.function(cjAsyncBeginImpl).toJSValue()
         ()
 }

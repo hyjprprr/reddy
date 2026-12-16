@@ -354,8 +354,7 @@ func registerSubscriberSlot(id: String, slot: CangjieSubSlot): Unit {
     ensureSubscriberWatchdog()
 }
 
-func createSubscriberMode(id: String, mode: String, host: String, port: UInt16, masterName: String,
-    credential: String): Unit {
+func createSubscriberMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String): Unit {
     closeSubscriber(id)
     let slot = CangjieSubSlot()
     slot.host = host

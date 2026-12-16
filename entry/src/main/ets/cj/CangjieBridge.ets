@@ -1,11 +1,13 @@
 import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
+  cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjSessionDrainStates, cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
   cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanAllKeys, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
   cjSubUnsubscribe,
   CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
-  CangjieSessionEvent, CangjieSessionStatus, CangjieStateListener, CangjieSubEvent, CangjieValuePage
+  CangjieSessionEvent, CangjieSessionStatus, CangjieStateListener, CangjieSubEvent, CangjieValuePage,
+  CangjieAsyncListener
 } from 'libohos_app_cangjie_entry.so';
 
 export interface CangjieSessionState {
@@ -338,4 +340,24 @@ export function cjSessionDrainStatesValue(sessionId: string): CangjieSessionEven
     items.push({ state: event.state, errorCode: event.errorCode, errorMessage: event.errorMessage });
   }
   return items;
+}
+
+export function cjHostInitValue(context: Object): string {
+  return cjHostInit(context);
+}
+
+export function cjHostProbeValue(): string {
+  return cjHostProbe();
+}
+
+export function cjAsyncSetCallbackValue(listener: CangjieAsyncListener): string {
+  return cjAsyncSetCallback(listener);
+}
+
+export function cjAsyncBeginValue(requestId: string, payload: string): string {
+  return cjAsyncBegin(requestId, payload);
+}
+
+export function cjHostAdapterProbeValue(): string {
+  return cjHostAdapterProbe();
 }

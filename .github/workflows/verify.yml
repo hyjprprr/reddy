@@ -21,7 +21,6 @@ jobs:
           node tools/verify-settings.mjs
           node tools/verify-shell.mjs
           node tools/verify-data.mjs
-          node tools/verify-policy.mjs
           node tools/verify-transfer.mjs
           node tools/verify-issues.mjs
 

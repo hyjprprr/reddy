@@ -6,6 +6,7 @@ import { syncSystemBars } from '../theme/ThemeStore';
 import { SettingsStore } from '../service/settings/SettingsStore';
 import { KEY_THEME } from '../service/settings/SettingsModel';
 import { isIntegrationRequest, runIntegrationProbe } from '../cj/CangjieIntegration';
+import { cjHostInitValue, cjHostProbeValue, cjHostAdapterProbeValue } from '../cj/CangjieBridge';
 
 const DOMAIN = 0x0000;
 
@@ -14,6 +15,11 @@ export default class EntryAbility extends UIAbility {
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');
     // 应用日志中心：越早初始化越好，后面的启动日志才能进缓冲与文件
     LogCenter.init(this.context);
+    try {
+      hilog.info(DOMAIN, 'cjHost', 'W0 host init: %{public}s', cjHostInitValue(this.context));
+    } catch (err) {
+      hilog.error(DOMAIN, 'cjHost', 'W0 host init failed: %{public}s', (err as Error).message);
+    }
     // 设置中心：首帧前同步读取外观偏好（唯一允许阻塞启动的读取），
     // 写入 AppStorage 后 Index 首帧即按最终外观渲染，避免深色冷启动闪白。
     SettingsStore.init(this.context);
@@ -56,6 +62,12 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+      try {
+        hilog.info(DOMAIN, 'cjHost', 'W0 host probe: %{public}s', cjHostProbeValue());
+        hilog.info(DOMAIN, 'cjAdapter', 'W1 adapter probe: %{public}s', cjHostAdapterProbeValue());
+      } catch (err) {
+        hilog.error(DOMAIN, 'cjHost', 'W0 host probe failed: %{public}s', (err as Error).message);
+      }
       // 沉浸式系统栏：越早开启越好，避免首帧出现系统默认的白/黑状态栏闪一下。
       // 前景色随应用主题的切换由 applyTheme -> syncSystemBars 负责；这里先把
       // 系统栏背景声明成透明并按浅色给黑字，读偏好前的首帧不会垫系统底色
