@@ -75,23 +75,36 @@ function decodeBase64Text(text: string): string {
   }
 }
 
-/** 走 UI 同款 CangjieSession：连接、类型化命令、全量 SCAN、切库。 */
-async function runSessionSmoke(host: string, port: number, password: string): Promise<string> {
+/** 走 UI 同款 CangjieSession：连接、类型化命令、全量 SCAN、切库/集群路由。 */
+async function runSessionSmoke(host: string, port: number, password: string, topology: string,
+  probeKey: string): Promise<string> {
   const options: ConnectionOptions = new ConnectionOptions(host, port);
   options.password = password;
   options.connectTimeoutMs = 5000;
-  const session: CangjieSession = new CangjieSession('standalone');
+  options.topology = topology;
+  const session: CangjieSession = new CangjieSession(topology);
   try {
     await session.connectWith(options);
     const ping: string = await session.ping(5000);
-    const size: RespValue = await session.execute(['DBSIZE'], 5000);
     const keys: string[] = await session.scanAllKeys('', 5000);
-    const router = session.getRouter();
-    await router.execute(['SELECT', '2'], 5000);
-    const db: number = router.currentDb();
-    await router.execute(['SELECT', '0'], 5000);
-    return 'ping:' + ping + ',dbsize:' + replyText(size) + ',keys:' + keys.length.toString() +
-      ',db:' + db.toString();
+    let extra: string = '';
+    if (topology === 'cluster') {
+      const info: RespValue = await session.execute(['CLUSTER', 'INFO'], 5000);
+      const state: string = replyText(info).includes('cluster_state:ok') ? 'ok' : 'bad';
+      extra = ',state:' + state;
+      if (probeKey.length > 0) {
+        const got: RespValue = await session.execute(['GET', probeKey], 5000);
+        extra = extra + ',get:' + replyText(got);
+      }
+    } else {
+      const size: RespValue = await session.execute(['DBSIZE'], 5000);
+      const router = session.getRouter();
+      await router.execute(['SELECT', '2'], 5000);
+      const db: number = router.currentDb();
+      await router.execute(['SELECT', '0'], 5000);
+      extra = ',dbsize:' + replyText(size) + ',db:' + db.toString();
+    }
+    return 'ping:' + ping + ',keys:' + keys.length.toString() + extra;
   } finally {
     await session.close();
   }
@@ -101,9 +114,14 @@ export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Wa
   const host: string = paramText(want, 'cjHost');
   const port: number = parsePortText(paramText(want, 'cjPort'));
   const password: string = paramText(want, 'cjPassword');
+  const topology: string = paramText(want, 'cjTopology').length > 0
+    ? paramText(want, 'cjTopology') : 'standalone';
   let result: CangjieProbeResult;
   if (host.length === 0 || port <= 0) {
     result = new CangjieProbeResult(false, 'missing cjHost/cjPort');
+  } else if (topology !== 'standalone') {
+    // 单机自检里的 SELECT/CLIENT PAUSE 不适用于集群；拓扑场景由下面的会话冒烟覆盖。
+    result = new CangjieProbeResult(true, 'topology=' + topology);
   } else {
     result = await cangjieSessionProbe(host, port, password);
   }
@@ -123,7 +141,8 @@ export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Wa
   }
   if (paramText(want, 'cjSessionSmoke') === '1' && host.length > 0 && port > 0) {
     try {
-      detail = detail + ' smoke=' + await runSessionSmoke(host, port, password);
+      detail = detail + ' smoke=' + await runSessionSmoke(host, port, password, topology,
+        paramText(want, 'cjProbeKey'));
     } catch (err) {
       detail = detail + ' smoke=error:' + (err as Error).message;
       ok = false;

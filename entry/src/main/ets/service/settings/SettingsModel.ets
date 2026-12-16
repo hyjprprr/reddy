@@ -27,7 +27,6 @@ export const KEY_PROBE_BYTES: string = 'limit.probeBytes';
 export const KEY_VIEW_BYTES: string = 'limit.viewBytes';
 export const KEY_HARD_BYTES: string = 'limit.hardBytes';
 export const KEY_READ_ONLY: string = 'connection.readOnly';
-export const KEY_ENGINE: string = 'connection.engine';
 export const KEY_SESSION_EXEMPT: string = 'session.confirmExempt';
 
 export interface SettingValue {
@@ -81,7 +80,6 @@ export function settingDefs(): SettingDef[] {
     new SettingDef(KEY_VIEW_BYTES, SCOPE_APP, '65536', []),
     new SettingDef(KEY_HARD_BYTES, SCOPE_APP, '67108864', []),
     new SettingDef(KEY_READ_ONLY, SCOPE_CONNECTION, 'false', ['true', 'false']),
-    new SettingDef(KEY_ENGINE, SCOPE_CONNECTION, 'arkts', ['arkts', 'cangjie']),
     new SettingDef(KEY_SESSION_EXEMPT, SCOPE_SESSION, 'false', ['true', 'false'])
   ];
 }

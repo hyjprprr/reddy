@@ -12,6 +12,8 @@
 - 工具链修正：确认仓颉构建必须用 `~/.cangjie-sdk/26.0`（1.2.0-beta）且不收集 SDK 的 `libohos.*` mock 存根；**当前仅连着模拟器，而模拟器镜像不含仓颉系统库，仓颉互操作无法在模拟器验证，需真机**。
 - 引擎唯一连接层：新增 `CangjieSession`（实现 `RedisSession`/`CommandRouter`，命令走结构化批量通道），`Index`/`DiagPane`/`PubSubPane` 不再持有 ArkTS 连接；引擎新增 Sentinel/Cluster 订阅构建与集群全量 SCAN；删除 `protocol/`、`service/connection/` 旧实现与 6 个退役脚本，适配器收拢到 `service/session/`。
 - 真机验收（Mate 80 Pro Max + Redis 8.12.2）：`verify-engine-integration.mjs` 12/12（状态事件/超时/SCAN 并发/切库/只读/精确+模式+回调订阅/跨界类型/`CangjieSession` 冒烟），`verify-engine-sni.mjs` 4/4（客户端 `sni=localhost` + 服务端观察到 `SNI:localhost`），不可达场景 `states=idle>connecting>failed failedEvent=ok`。
+- UI 点按回归（真机）：新建单机连接 → 概览 → 键列表 24 键 → 值 `tags` 可读 → 终端 `PING`→`PONG` → 订阅 `t:ui` 发布 `hello-ui` 并显示消息；新建 Cluster 连接（127.0.0.1:7001）→ 键列表 8 键（跨 3 主合并）→ 跨槽键 `ui:cluster:k1` 读到 `v1`；设置页已无引擎开关。
+- 本地集群：`tools/redis-cluster.ps1` 起 3 主（7001-7003，`cluster-bus-port-protected-mode no`），`verify-engine-cluster.mjs` 5/5：`smoke=ping:PONG,keys:8,state:ok,get:v1`。
 
 ## 历史进度快照（2026-12-14，feature/dev-cj）
 

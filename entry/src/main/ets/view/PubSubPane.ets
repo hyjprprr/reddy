@@ -109,7 +109,6 @@ export struct PubSubPane {
   /** 管理面板：建组/读新/读pending 收进这里，默认收起。 */
   @State private manageOpen: boolean = false;
 
-  @Prop @Watch('onEngineChanged') private engineCangjie: boolean = false;
   private cjSubId: string = '';
   private engineSubs: SubscriptionSet = new SubscriptionSet();
   private messageScroller: Scroller = new Scroller();
@@ -805,16 +804,6 @@ export struct PubSubPane {
     this.appliedConn = this.connectionKey;
     // 连接可能已就绪（从连接页进工作台），此时立即恢复订阅；
     // 未就绪则等 onConnectedChanged 在连接建立后触发。
-    this.maybeRestore();
-  }
-
-  /** 主连接就绪回调：连接从 false 变 true 时尝试恢复订阅。 */
-  private onEngineChanged(): void {
-    this.restoreSeq += 1;
-    this.restoring = false;
-    this.restoredForConn = '';
-    this.closeEngineSession();
-    this.subs = [];
     this.maybeRestore();
   }
 
