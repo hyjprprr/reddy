@@ -7,6 +7,10 @@ import { CangjieSession } from '../service/session/CangjieSession';
 import { ConnectionOptions } from '../service/session/ConnectionOptions';
 import { replyText } from '../domain/resp/ReplyText';
 import { RespValue } from '../domain/resp/RespValue';
+import {
+  cjSubAwaitValue, cjSubCloseValue, cjSubCreateModeValue, cjSubCreateValue, cjSubSubscribeValue,
+  CangjieSessionState, CangjieSubMessage
+} from './CangjieBridge';
 
 const DOMAIN = 0x0000;
 const TAG = 'cjProbe';
@@ -75,13 +79,14 @@ function decodeBase64Text(text: string): string {
   }
 }
 
-/** 走 UI 同款 CangjieSession：连接、类型化命令、全量 SCAN、切库/集群路由。 */
+/** 走 UI 同款 CangjieSession：连接、类型化命令、全量 SCAN、切库/集群/哨兵路由。 */
 async function runSessionSmoke(host: string, port: number, password: string, topology: string,
-  probeKey: string): Promise<string> {
+  masterName: string, probeKey: string): Promise<string> {
   const options: ConnectionOptions = new ConnectionOptions(host, port);
   options.password = password;
   options.connectTimeoutMs = 5000;
   options.topology = topology;
+  options.masterName = masterName;
   const session: CangjieSession = new CangjieSession(topology);
   try {
     await session.connectWith(options);
@@ -96,6 +101,13 @@ async function runSessionSmoke(host: string, port: number, password: string, top
         const got: RespValue = await session.execute(['GET', probeKey], 5000);
         extra = extra + ',get:' + replyText(got);
       }
+    } else if (topology === 'sentinel') {
+      const info: RespValue = await session.execute(['INFO', 'replication'], 5000);
+      const role: string = replyText(info).includes('role:master') ? 'master' : 'other';
+      await session.execute(['SET', 'ui:sentinel:smoke', 'v-sentinel'], 5000);
+      const got: RespValue = await session.execute(['GET', 'ui:sentinel:smoke'], 5000);
+      await session.execute(['DEL', 'ui:sentinel:smoke'], 5000);
+      extra = ',role:' + role + ',get:' + replyText(got);
     } else {
       const size: RespValue = await session.execute(['DBSIZE'], 5000);
       const router = session.getRouter();
@@ -108,6 +120,71 @@ async function runSessionSmoke(host: string, port: number, password: string, top
   } finally {
     await session.close();
   }
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise<void>((resolve: (value: void) => void) => {
+    setTimeout(() => resolve(), ms);
+  });
+}
+
+/** 三种拓扑的订阅冒烟：建订阅 → 发布 → 等主线程回调 → 退订。 */
+async function runSubSmoke(topology: string, host: string, port: number, masterName: string,
+  password: string): Promise<string> {
+  const id: string = 'sub-smoke-' + Date.now().toString();
+  const channel: string = 'ui:probe:' + topology;
+  const payload: string = 'hello-' + topology;
+  let received: string = '';
+  const callback = (kind: string, ch: string, msg: string): void => {
+    if (ch === channel) {
+      received = msg;
+    }
+  };
+  let state: CangjieSessionState;
+  if (topology === 'standalone') {
+    state = cjSubCreateValue(id, host, port, password, callback);
+  } else {
+    state = cjSubCreateModeValue(id, topology, host, port, masterName, password, callback);
+  }
+  if (!state.ok) {
+    return 'sub=create-failed:' + state.errorCode;
+  }
+  const subscribed: CangjieSessionState = cjSubSubscribeValue(id, 'exact', channel);
+  if (!subscribed.ok) {
+    cjSubCloseValue(id);
+    return 'sub=subscribe-failed:' + subscribed.errorCode;
+  }
+  // 哨兵订阅要等 master 订阅连接就绪；给订阅回执留出窗口再发布。
+  await delay(600);
+  const options: ConnectionOptions = new ConnectionOptions(host, port);
+  options.password = password;
+  options.connectTimeoutMs = 5000;
+  options.topology = topology;
+  options.masterName = masterName;
+  const publisher: CangjieSession = new CangjieSession(topology);
+  try {
+    await publisher.connectWith(options);
+    await publisher.execute(['PUBLISH', channel, payload], 5000);
+    const deadline: number = Date.now() + 4000;
+    while (Date.now() < deadline && received.length === 0) {
+      await delay(100);
+    }
+    if (received.length === 0) {
+      // 回调未命中时用拉取兜底，同时区分是投递问题还是回调问题。
+      const queued: CangjieSubMessage = cjSubAwaitValue(id, 2000);
+      if (queued.ok) {
+        received = queued.message + '#pull';
+      }
+    }
+  } catch (err) {
+    return 'sub=publish-failed:' + (err as Error).message;
+  } finally {
+    await publisher.close();
+    cjSubCloseValue(id);
+  }
+  const via: string = received.endsWith('#pull') ? '#pull' : '#callback';
+  return 'sub=' + (received.replace('#pull', '') === payload ? 'ok' : 'missing') + ':' + channel + ':' +
+    received + ':' + via;
 }
 
 export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Want): Promise<void> {
@@ -139,12 +216,25 @@ export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Wa
     detail = detail + ' tls=' + tls.detail;
     ok = ok && tls.ok && tls.detail.includes('sni=' + tlsName);
   }
+  const masterName: string = paramText(want, 'cjMasterName');
   if (paramText(want, 'cjSessionSmoke') === '1' && host.length > 0 && port > 0) {
     try {
       detail = detail + ' smoke=' + await runSessionSmoke(host, port, password, topology,
-        paramText(want, 'cjProbeKey'));
+        masterName, paramText(want, 'cjProbeKey'));
     } catch (err) {
       detail = detail + ' smoke=error:' + (err as Error).message;
+      ok = false;
+    }
+  }
+  if (paramText(want, 'cjSubSmoke') === '1' && host.length > 0 && port > 0) {
+    try {
+      const subResult: string = await runSubSmoke(topology, host, port, masterName, password);
+      detail = detail + ' ' + subResult;
+      if (!subResult.startsWith('sub=ok')) {
+        ok = false;
+      }
+    } catch (err) {
+      detail = detail + ' sub=error:' + (err as Error).message;
       ok = false;
     }
   }

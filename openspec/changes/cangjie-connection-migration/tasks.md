@@ -13,7 +13,9 @@
 - 引擎唯一连接层：新增 `CangjieSession`（实现 `RedisSession`/`CommandRouter`，命令走结构化批量通道），`Index`/`DiagPane`/`PubSubPane` 不再持有 ArkTS 连接；引擎新增 Sentinel/Cluster 订阅构建与集群全量 SCAN；删除 `protocol/`、`service/connection/` 旧实现与 6 个退役脚本，适配器收拢到 `service/session/`。
 - 真机验收（Mate 80 Pro Max + Redis 8.12.2）：`verify-engine-integration.mjs` 12/12（状态事件/超时/SCAN 并发/切库/只读/精确+模式+回调订阅/跨界类型/`CangjieSession` 冒烟），`verify-engine-sni.mjs` 4/4（客户端 `sni=localhost` + 服务端观察到 `SNI:localhost`），不可达场景 `states=idle>connecting>failed failedEvent=ok`。
 - UI 点按回归（真机）：新建单机连接 → 概览 → 键列表 24 键 → 值 `tags` 可读 → 终端 `PING`→`PONG` → 订阅 `t:ui` 发布 `hello-ui` 并显示消息；新建 Cluster 连接（127.0.0.1:7001）→ 键列表 8 键（跨 3 主合并）→ 跨槽键 `ui:cluster:k1` 读到 `v1`；设置页已无引擎开关。
-- 本地集群：`tools/redis-cluster.ps1` 起 3 主（7001-7003，`cluster-bus-port-protected-mode no`），`verify-engine-cluster.mjs` 5/5：`smoke=ping:PONG,keys:8,state:ok,get:v1`。
+- 本地集群：`tools/redis-cluster.ps1` 起 3 主（7001-7003，`cluster-bus-port-protected-mode no`），`verify-engine-cluster.mjs` 6/6：`smoke=ping:PONG,keys:8,state:ok,get:v1 sub=ok:ui:probe:cluster:hello-cluster`。
+- 本地哨兵：`tools/redis-sentinel.ps1` 起 1 主 6390 + 1 从 6391 + 3 哨兵；`verify-engine-sentinel.mjs` 6/6：`smoke=ping:PONG,keys:3,role:master,get:v-sentinel sub=ok:ui:probe:sentinel:hello-sentinel`；`SENTINEL_FAILOVER=1` 触发主从切换后 8/8 仍为 `role:master` 且读写、订阅正常。
+- 2.3 已取消：不采用托管 CI 复现 HAP（需长期维护自托管 DevEco runner）；单测/锁文件校验脚本保留。
 
 ## 历史进度快照（2026-12-14，feature/dev-cj）
 
@@ -41,7 +43,7 @@
 
 - [x] 2.1 在 `feature/dev-cangjie` 新建仓颉模块（`cjpm.toml` + `src/` 目录），entry 模块 `build-profile.json5` 声明 `cangjieOptions`（path/abiFilters=arm64-v8a/collectSDKLibs），验证 hvigor 一键构建产出含仓颉产物的 HAP
 - [x] 2.2 建立仓颉侧工程规范：新增 `tools/cj-lint.ps1`（cjfmt 就地格式化 + cjlint 强制级检查），engine 与 entry 仓颉源码已统一格式，cjlint 0 个 MANDATORY（余 91 条 SUGGESTIONS）；`cjpm build`/HAP 构建通过
-- [ ] 2.3（已新增 `tools/ci-cangjie.ps1`：解析 `CANGJIE_SDK_HOME`/`DEVECO_CANGJIE_HOME`，缺省可用 `CANGJIE_SDK_URL` 下载，校验 cjc 版本与 `entry/cjpm.toml` 一致，运行 `cjpm test` 并校验 `cjpm.lock` 未漂移；workflow 增加托管 runner 单测 job 与自托管 `[self-hosted, windows, deveco]` 的 HAP 构建 job；本地已实测 `ci-cangjie.ps1` 与 `-BuildHap` 全链路通过。未做：纯托管 runner 上安装 DevEco 复现 HAP（需自托管 runner 或 DevEco 安装包镜像））CI 适配：脚本化安装仓颉 SDK（cjc 1.2.0，与 cjpm.toml 对齐）与依赖锁定，验证全新环境可复现构建 HAP
+- [x] 2.3（**已取消，不采用托管 CI 复现 HAP**。已交付的部分保留：`tools/ci-cangjie.ps1` 负责 SDK 解析/下载、版本对齐 `entry/cjpm.toml`、`cjpm test` 与锁文件校验；workflow 保留托管 runner 单测 job 与自托管 `[self-hosted, windows, deveco]` HAP job；本地 `-BuildHap` 已验证通过。取消原因是托管 runner 无法安装 DevEco，需长期维护自托管 Windows runner，成本高于收益）CI 适配：脚本化安装仓颉 SDK 与依赖锁定，验证全新环境可复现构建 HAP
 - [x] 2.4 实测并记录 HAP 体积：debug 签名包双 ABI 78.35 MB，仅 arm64-v8a 53.71 MB（约 -31%）；最大项为 libredis_sdk 10.4/10.3 MB、libcangjie-std-ast 9.7/9.35 MB、OpenSSL 5.6 MB×2/ABI。当前保留双 ABI 以支持模拟器，arm64-only 可作为发布裁剪项
 
 ## 3. 互操作桥（阶段 1）

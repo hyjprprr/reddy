@@ -155,6 +155,12 @@ powershell -File tools/redis-cluster.ps1 start
 powershell -File tools/redis-cluster.ps1 seed
 DEVICE=<serial> REDIS_PASSWORD=<pwd> node tools/verify-engine-cluster.mjs
 powershell -File tools/redis-cluster.ps1 stop   # 用完可停
+# 哨兵：1 主 6390 + 1 从 6391 + 3 哨兵 26379-26381；可选触发主从切换
+powershell -File tools/redis-sentinel.ps1 start
+powershell -File tools/redis-sentinel.ps1 seed
+DEVICE=<serial> REDIS_PASSWORD=<pwd> node tools/verify-engine-sentinel.mjs
+SENTINEL_FAILOVER=1 DEVICE=<serial> REDIS_PASSWORD=<pwd> node tools/verify-engine-sentinel.mjs
+powershell -File tools/redis-sentinel.ps1 stop
 ```
 
 脚本用 `aa start --ps cjProbe 1` 拉起应用跑会话自检（状态事件 / 超时 / SCAN 并发 / 切库 / 只读 / 订阅 /

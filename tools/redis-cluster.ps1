@@ -24,8 +24,8 @@ function To-CygwinPath([string]$path) {
   return $normalized
 }
 
-function Invoke-Redis([int]$port, [string[]]$args) {
-  $all = @('-p', $port.ToString(), '-a', $Password) + $args
+function Invoke-Redis([int]$port, [string[]]$cliArgs) {
+  $all = @('-p', $port.ToString(), '-a', $Password) + $cliArgs
   $previous = $ErrorActionPreference
   $ErrorActionPreference = 'Continue'
   $output = & $cli @all 2>&1

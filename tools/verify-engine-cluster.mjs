@@ -80,7 +80,7 @@ async function main() {
     const startArgs = ['shell', 'aa', 'start', '-a', 'EntryAbility', '-b', bundle,
       '--ps', 'cjProbe', '1', '--ps', 'cjTopology', 'cluster',
       '--ps', 'cjHost', HOST, '--ps', 'cjPort', String(PORTS[0]),
-      '--ps', 'cjSessionSmoke', '1', '--ps', 'cjProbeKey', PROBE_KEY];
+      '--ps', 'cjSessionSmoke', '1', '--ps', 'cjProbeKey', PROBE_KEY, '--ps', 'cjSubSmoke', '1'];
     if (PASSWORD.length > 0) {
       startArgs.push('--ps', 'cjPassword', PASSWORD);
     }
@@ -111,6 +111,8 @@ async function main() {
     const keysMatch = detail.match(/,keys:(\d+)/);
     ok('cluster-wide SCAN covers all masters', keysMatch !== null && Number(keysMatch[1]) >= 8,
       keysMatch === null ? detail : keysMatch[1]);
+    ok('cluster subscription receives message',
+      /sub=ok:ui:probe:cluster:hello-cluster/.test(detail), detail);
   } finally {
     for (const port of created) {
       await hdc(['rport', 'rm', `tcp:${port} tcp:${port}`]).catch(() => '');
