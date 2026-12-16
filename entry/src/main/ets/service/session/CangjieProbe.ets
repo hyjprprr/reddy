@@ -197,7 +197,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
       });
     if (push.ok) {
       cjSessionExecuteValue(sessionId, 'PUBLISH', [pushChannel, 'pushed'], 3000);
-      await delay(1000);
+      await delay(2000);
       pushText = pushed > 0 ? 'ok' : 'missing';
       if (pushed <= 0) {
         pubsubOk = false;

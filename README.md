@@ -141,12 +141,18 @@ powershell -File tools/cj-lint.ps1
 powershell -File tools/cj-env.ps1
 devecocli build
 devecocli run --skip-build
-REDIS_HOST=<本机局域网 IP> REDIS_PORT=6379 node tools/verify-engine-integration.mjs
+# 设备无法直连主机时，用反向端口转发把主机 Redis 暴露给设备
+hdc -t <serial> rport tcp:16379 tcp:6379
+DEVICE=<serial> REDIS_HOST=127.0.0.1 REDIS_PORT=16379 REDIS_PASSWORD=<pwd> \
+  node tools/verify-engine-integration.mjs
+# SNI：本机起 mock-tls，脚本自动配 rport 并断言服务端回显的 SNI
+DEVICE=<serial> REDIS_HOST=127.0.0.1 REDIS_PORT=16379 REDIS_PASSWORD=<pwd> \
+  node tools/verify-engine-sni.mjs
 ```
 
-脚本用 `aa start --ps cjProbe 1` 拉起应用跑会话自检（状态事件 / 超时 / SCAN 并发 / 切库 / 只读 / 订阅），
-取回 `cj-probe.json` 断言结果。构建务必使用 `tools/cj-env.ps1` 指向的仓颉 SDK 1.2.0（与 `entry/cjpm.toml` 对齐）；
-不要混用 `cjc 1.2.1`，也不要收集 SDK 里的 `libohos.*` mock 存根。
+脚本用 `aa start --ps cjProbe 1` 拉起应用跑会话自检（状态事件 / 超时 / SCAN 并发 / 切库 / 只读 / 订阅 /
+UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必使用 `tools/cj-env.ps1` 指向的仓颉 SDK 1.2.0
+（与 `entry/cjpm.toml` 对齐）；不要混用 `cjc 1.2.1`，也不要收集 SDK 里的 `libohos.*` mock 存根。
 
 `tools/` 下提供按模块划分的 Node 验证脚本，例如：
 

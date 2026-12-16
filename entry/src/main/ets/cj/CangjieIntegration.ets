@@ -1,7 +1,12 @@
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { common, Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { cangjieSessionProbe, CangjieProbeResult } from '../service/session/CangjieProbe';
+import { util } from '@kit.ArkTS';
+import { cangjieSessionProbe, cangjieTlsPing, CangjieProbeResult } from '../service/session/CangjieProbe';
+import { CangjieSession } from '../service/session/CangjieSession';
+import { ConnectionOptions } from '../service/session/ConnectionOptions';
+import { replyText } from '../domain/resp/ReplyText';
+import { RespValue } from '../domain/resp/RespValue';
 
 const DOMAIN = 0x0000;
 const TAG = 'cjProbe';
@@ -57,6 +62,41 @@ function writeReport(ctx: common.UIAbilityContext, report: CangjieProbeReport): 
 }
 
 /** 按 Want 参数跑一次引擎自检；结果同时写沙箱文件与 hilog。 */
+function decodeBase64Text(text: string): string {
+  if (text.length === 0) {
+    return '';
+  }
+  try {
+    const bytes: Uint8Array = new util.Base64Helper().decodeSync(text);
+    const decoder: util.TextDecoder = util.TextDecoder.create('utf-8');
+    return decoder.decodeToString(bytes);
+  } catch (err) {
+    return '';
+  }
+}
+
+/** 走 UI 同款 CangjieSession：连接、类型化命令、全量 SCAN、切库。 */
+async function runSessionSmoke(host: string, port: number, password: string): Promise<string> {
+  const options: ConnectionOptions = new ConnectionOptions(host, port);
+  options.password = password;
+  options.connectTimeoutMs = 5000;
+  const session: CangjieSession = new CangjieSession('standalone');
+  try {
+    await session.connectWith(options);
+    const ping: string = await session.ping(5000);
+    const size: RespValue = await session.execute(['DBSIZE'], 5000);
+    const keys: string[] = await session.scanAllKeys('', 5000);
+    const router = session.getRouter();
+    await router.execute(['SELECT', '2'], 5000);
+    const db: number = router.currentDb();
+    await router.execute(['SELECT', '0'], 5000);
+    return 'ping:' + ping + ',dbsize:' + replyText(size) + ',keys:' + keys.length.toString() +
+      ',db:' + db.toString();
+  } finally {
+    await session.close();
+  }
+}
+
 export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Want): Promise<void> {
   const host: string = paramText(want, 'cjHost');
   const port: number = parsePortText(paramText(want, 'cjPort'));
@@ -67,12 +107,34 @@ export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Wa
   } else {
     result = await cangjieSessionProbe(host, port, password);
   }
+  let ok: boolean = result.ok;
+  let detail: string = result.detail;
+  // 可选 TLS/SNI 校验：脚本传入 base64 CA 与域名，服务端用 SNI 命令回显实际收到的名称。
+  const tlsPort: number = parsePortText(paramText(want, 'cjTlsPort'));
+  const tlsName: string = paramText(want, 'cjTlsName');
+  const tlsCa: string = decodeBase64Text(paramText(want, 'cjTlsCaB64'));
+  if (tlsPort > 0 && tlsName.length > 0 && tlsCa.length > 0) {
+    const tlsTarget: string = host.length > 0 ? host : '127.0.0.1';
+    // TLS 测试端点通常无鉴权：独立密码参数，避免拿 Redis 密码去打 mock 服务端。
+    const tlsPassword: string = paramText(want, 'cjTlsPassword');
+    const tls: CangjieProbeResult = cangjieTlsPing(tlsTarget, tlsPort, tlsName, tlsCa, tlsPassword);
+    detail = detail + ' tls=' + tls.detail;
+    ok = ok && tls.ok && tls.detail.includes('sni=' + tlsName);
+  }
+  if (paramText(want, 'cjSessionSmoke') === '1' && host.length > 0 && port > 0) {
+    try {
+      detail = detail + ' smoke=' + await runSessionSmoke(host, port, password);
+    } catch (err) {
+      detail = detail + ' smoke=error:' + (err as Error).message;
+      ok = false;
+    }
+  }
   const path: string = ctx.filesDir + '/cj-probe.json';
   const report: CangjieProbeReport = {
-    ok: result.ok,
+    ok: ok,
     host: host,
     port: port,
-    detail: result.detail,
+    detail: detail,
     path: path
   };
   writeReport(ctx, report);
