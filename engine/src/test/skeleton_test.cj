@@ -8,10 +8,13 @@ import std.unittest.testmacro.*
 
 @Test
 func testFormatSkeletonExposesKnownFormats(): Unit {
-    let formats = knownFormats()
-    @Expect(formats.size, 4)
-    @Expect(formats[0], FORMAT_TEXT)
-    @Expect(formats[1], FORMAT_JSON)
+    let formats = KNOWN_FORMATS
+    @Expect(formats.size, 14)
+    @Expect(formats[0], F_TEXT)
+    @Expect(formats[1], F_JSON)
+    @Expect(formats.contains(F_HEX), true)
+    @Expect(formats.contains(F_BINARY), true)
+    @Expect(confidenceText(0.973), "97%")
 }
 
 @Test
