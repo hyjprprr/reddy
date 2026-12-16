@@ -9,7 +9,7 @@ import {
 import { FolderRec, TreeNodeRef } from '../storage/ConnectionProfile';
 import { EmptyState, FolderHeader } from './ShellParts';
 import { FloatingInput } from './FloatingInput';
-import { TOPO_CLUSTER, TOPO_SENTINEL, TOPO_STANDALONE } from '../service/connection/Router';
+import { TOPO_CLUSTER, TOPO_SENTINEL, TOPO_STANDALONE } from '../service/session/Router';
 import { Logger } from '../common/logger/Logger';
 import { SettingsStore } from '../service/settings/SettingsStore';
 import { KEY_READ_ONLY, KEY_DANGER_CONFIRM } from '../service/settings/SettingsModel';

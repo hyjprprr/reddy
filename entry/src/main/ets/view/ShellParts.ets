@@ -10,7 +10,7 @@ import { componentUtils, curves } from '@kit.ArkUI';
 import { Logger } from '../common/logger/Logger';
 import { GlassTokens } from './GlassTokens';
 import { DockParticles } from './DockParticles';
-import { DbEntry } from '../service/connection/DbSwitch';
+import { DbEntry } from '../service/session/DbSwitch';
 import { ROW_H, CONTROL_H, COUNT_SLOT_W, RADIUS_CONTROL } from './UiMetrics';
 import { BroadcastIcon } from './BroadcastIcon';
 

@@ -44,8 +44,7 @@ reddy/
 │   │   ├── view/             UI 组件（连接、键、值、设置、控制台、诊断等）
 │   │   ├── service/          连接、数据、设置与反馈服务
 │   │   ├── cj/               仓颉互操作桥接
-│   │   ├── domain/           命令策略、拓扑与领域模型
-│   │   ├── protocol/         RESP 编解码与协议层
+│   │   ├── domain/           命令策略、RESP 值模型与领域模型
 │   │   ├── format/           内容探测、JSON/YAML 树与富文本渲染
 │   │   ├── storage/          连接配置、偏好与本地存储
 │   │   ├── theme/ shell/     主题、断点与快捷键
@@ -106,19 +105,21 @@ powershell -File tools/sign-use.ps1 -Device MatePad-11.5S
 
 > `local.properties` 保存本机 SDK / 工具链绝对路径，`entry/build` 下的 `BuildProfile` 由 hvigor 在构建时生成，二者均不入库。
 
-## 仓颉引擎开关
+## 仓颉后端
 
-设置 › 当前连接 ›「终端使用仓颉引擎」按连接生效。开启后以下路径改由仓颉会话执行，
-关闭时自动回退内置 ArkTS 协议层：
+除 ArkUI 界面与纯展示逻辑外，连接相关的后端能力全部由仓颉引擎承担（ArkTS 侧不再保留
+RESP 协议栈、TCP/TLS 传输与连接管理实现）：
 
+- 连接与会话：Standalone / Sentinel / Cluster，状态机与状态变迁事件
 - 终端命令（含 RESP 类型标注、错误码、SELECT 切库镜像）
-- 键列表（SCAN + TYPE/TTL 整页跨界）
+- 键列表（SCAN + TYPE/TTL 整页跨界；集群按主节点逐个扫描后合并）
 - 值读取与整值写回（元信息、格式化、列表/哈希等）
 - 概览（INFO / DBSIZE / CLUSTER NODES）
-- 订阅工作台（精确/模式订阅、发布、主线程回调推送）
+- 订阅工作台（精确/模式订阅、发布、主线程回调推送、断线重订阅）
 
-TLS 连接使用系统信任链；连接表单开启 TLS 后可粘贴自定义 CA（PEM，单行会自动折行）。未开启引擎时行为与旧版完全一致。诊断页的仓颉自检（PING/DBSIZE/SCAN/readValue/只读/超时/跨界类型/订阅推送）
-独立于该开关，可在「设置 › 诊断 › 自检命令」查看结果。
+TLS 连接使用系统信任链；连接表单开启 TLS 后可粘贴自定义 CA（PEM，单行会自动折行）。
+诊断页的仓颉自检（PING/DBSIZE/SCAN/readValue/只读/超时/跨界类型/订阅推送）可在
+「设置 › 诊断 › 自检命令」查看结果。
 
 ## 验证
 
@@ -133,6 +134,19 @@ powershell -File tools/cj-test.ps1
 ```bash
 powershell -File tools/cj-lint.ps1
 ```
+
+引擎集成测试（真实 Redis，需真机；模拟器镜像不含仓颉系统库，无法加载仓颉模块）：
+
+```bash
+powershell -File tools/cj-env.ps1
+devecocli build
+devecocli run --skip-build
+REDIS_HOST=<本机局域网 IP> REDIS_PORT=6379 node tools/verify-engine-integration.mjs
+```
+
+脚本用 `aa start --ps cjProbe 1` 拉起应用跑会话自检（状态事件 / 超时 / SCAN 并发 / 切库 / 只读 / 订阅），
+取回 `cj-probe.json` 断言结果。构建务必使用 `tools/cj-env.ps1` 指向的仓颉 SDK 1.2.0（与 `entry/cjpm.toml` 对齐）；
+不要混用 `cjc 1.2.1`，也不要收集 SDK 里的 `libohos.*` mock 存根。
 
 `tools/` 下提供按模块划分的 Node 验证脚本，例如：
 

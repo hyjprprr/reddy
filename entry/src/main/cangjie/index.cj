@@ -56,6 +56,22 @@ func sdkTcpRedisPing(host: String, port: UInt16, credential: String): String {
     }
 }
 
+/**
+ * 向支持回显的 TLS 测试端点查询服务端实际收到的 SNI。
+ * 真实 Redis 不认识该命令，返回错误时静默忽略，不影响 PING 结论。
+ */
+func tlsSniReport(client: RedisClient): String {
+    try {
+        let reply = client.getCommandExecutor().executeCommand(RedisCommand("SNI", CommandArgs()))
+        match (reply) {
+            case _: ErrorRedisMessage => return ""
+            case _ => return " sni=" + reply.toString()
+        }
+    } catch (err: Exception) {
+        return ""
+    }
+}
+
 func sdkTlsRedisPing(host: String, port: UInt16, verifyName: String, ca: String, credential: String): String {
     var client: ?RedisClient = None
     try {
@@ -68,8 +84,9 @@ func sdkTlsRedisPing(host: String, port: UInt16, verifyName: String, ca: String,
         let redis = RedisClientBuilder.builder(config).build()
         client = Some(redis)
         let pong = redis.ping()
+        let sni = tlsSniReport(redis)
         redis.close()
-        return "ping=${pong}"
+        return "ping=${pong}${sni}"
     } catch (err: Exception) {
         if (let Some(redis) <- client) {
             redis.close()
@@ -135,9 +152,27 @@ func parsePort(value: JSValue): ?UInt16 {
     return Some(UInt16(raw))
 }
 
+/**
+ * 会话状态回调随 open 一起传入，在建连前挂好，避免漏掉「连接中」事件。
+ * 不单独导出注册函数，是为了保持原生模块导出表稳定。
+ */
+func attachStateCallback(runtime: JSContext, id: String, callInfo: JSCallInfo, index: Int64): Unit {
+    // 不用 callInfo.count：部分 SDK 的 ark_interop 兼容层没有该访问器，
+    // 直接按下标取并在越界时忽略即可。
+    try {
+        let value = callInfo[index]
+        if (value.isFunction()) {
+            getOrCreateSlot(id).setCallback(runtime, value.asFunction())
+        }
+    } catch (err: Exception) {
+        ()
+    }
+}
+
 func cjSessionOpenImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let host = callInfo[1].toString()
+    attachStateCallback(runtime, id, callInfo, 6)
     let port = parsePort(callInfo[2])
     let credential = callInfo[3].toString()
     let db = Int64(callInfo[4].toNumber())
@@ -156,6 +191,7 @@ func cjSessionOpenImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 func cjSessionOpenTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let host = callInfo[1].toString()
+    attachStateCallback(runtime, id, callInfo, 8)
     let port = parsePort(callInfo[2])
     let verifyName = callInfo[3].toString()
     let ca = callInfo[4].toString()
@@ -177,6 +213,7 @@ func cjSessionOpenTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 func cjSessionOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let mode = callInfo[1].toString()
+    attachStateCallback(runtime, id, callInfo, 8)
     let host = callInfo[2].toString()
     let port = parsePort(callInfo[3])
     let masterName = callInfo[4].toString()
@@ -197,6 +234,7 @@ func cjSessionOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 func cjSessionOpenModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let mode = callInfo[1].toString()
+    attachStateCallback(runtime, id, callInfo, 10)
     let host = callInfo[2].toString()
     let port = parsePort(callInfo[3])
     let masterName = callInfo[4].toString()
@@ -292,6 +330,23 @@ func cjSessionScanPageImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
+func cjSessionScanAllKeysImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let pattern = callInfo[1].toString()
+    let count = Int64(callInfo[2].toNumber())
+    let timeoutMs = Int64(callInfo[3].toNumber())
+    try {
+        let keys = scanAllOnSession(id, pattern, count, timeoutMs)
+        return scanPageResult(runtime, true, "0", keys, "", "")
+    } catch (err: RedisTimeoutException) {
+        return scanPageResult(runtime, false, "0", emptyKeys(), "timeout", err.message)
+    } catch (err: RedisServerReplyException) {
+        return scanPageResult(runtime, false, "0", emptyKeys(), classifyServerError(err.reply), err.reply)
+    } catch (err: Exception) {
+        return scanPageResult(runtime, false, "0", emptyKeys(), "command_failed", err.message)
+    }
+}
+
 func readValueResult(runtime: JSContext, ok: Bool, valueType: String, cursor: String, values: Array<String>,
     truncated: Bool, code: String, message: String): JSValue {
     let items = ArrayList<JSValue>()
@@ -338,78 +393,89 @@ func cjSessionSetReadOnlyImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue
     }
 }
 
-func messageArrayToJS(runtime: JSContext, items: ArrayList<RedisMessage>): JSValue {
+func cjSessionDrainStatesImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
     let values = ArrayList<JSValue>()
-    for (item in items) {
-        values.add(messageToJS(runtime, item))
+    match (cangjieSessions.get(id)) {
+        case Some(slot) =>
+            for (event in slot.drainEvents()) {
+                let obj = runtime.object()
+                obj.setProperty("state", runtime.string(event.state).toJSValue())
+                obj.setProperty("errorCode", runtime.string(event.code).toJSValue())
+                obj.setProperty("errorMessage", runtime.string(event.message).toJSValue())
+                values.add(obj.toJSValue())
+            }
+        case None => ()
     }
     return runtime.array(values.toArray()).toJSValue()
 }
 
-func messageToJS(runtime: JSContext, message: RedisMessage): JSValue {
-    let obj = runtime.object()
+func messageNodesToWire(items: ArrayList<RedisMessage>): Array<WireNode> {
+    let nodes = ArrayList<WireNode>()
+    for (item in items) {
+        nodes.add(messageToWire(item))
+    }
+    return nodes.toArray()
+}
+
+/** 把 redis-sdk 的消息树映射成跨界 DTO；映射规则见 `reddy_engine.wire`。 */
+func messageToWire(message: RedisMessage): WireNode {
     match (message) {
-        case item: IntegerRedisMessage =>
-            obj.setProperty("t", runtime.string("i").toJSValue())
-            obj.setProperty("v", runtime.string(item.getValue().toString()).toJSValue())
-        case item: StringRedisMessage =>
-            obj.setProperty("t", runtime.string("s").toJSValue())
-            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
+        case item: IntegerRedisMessage => return wireInt(item.getValue())
+        case item: StringRedisMessage => return wireText(item.getValue())
         case item: BulkStringRedisMessage => match (item.getByteArray()) {
-            case Some(bytes) =>
-                obj.setProperty("t", runtime.string("b").toJSValue())
-                obj.setProperty("b", runtime.arrayBuffer(bytes).toJSValue())
-            case None => obj.setProperty("t", runtime.string("n").toJSValue())
+            case Some(bytes) => return wireBytes(bytes)
+            case None => return wireNull()
         }
-        case item: ErrorRedisMessage =>
-            obj.setProperty("t", runtime.string("e").toJSValue())
-            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
-        case item: BulkErrorRedisMessage =>
-            obj.setProperty("t", runtime.string("e").toJSValue())
-            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
-        case _: NullRedisMessage => obj.setProperty("t", runtime.string("n").toJSValue())
-        case _: NullArraysRedisMessage => obj.setProperty("t", runtime.string("n").toJSValue())
-        case item: BooleanRedisMessage =>
-            obj.setProperty("t", runtime.string("bool").toJSValue())
-            obj.setProperty("v", runtime.string(if (item.getValue()) {
-                "true"
-            } else {
-                "false"
-            }).toJSValue())
-        case item: DoubleRedisMessage =>
-            obj.setProperty("t", runtime.string("d").toJSValue())
-            obj.setProperty("v", runtime.string(item.toString()).toJSValue())
-        case item: BigNumberRedisMessage =>
-            obj.setProperty("t", runtime.string("bignum").toJSValue())
-            obj.setProperty("v", runtime.string(item.getValue()).toJSValue())
-        case item: VerbatimRedisMessage =>
-            obj.setProperty("t", runtime.string("verb").toJSValue())
-            obj.setProperty("v", runtime.string(item.getStringContent()).toJSValue())
-        case item: ArraysRedisMessage =>
-            obj.setProperty("t", runtime.string("a").toJSValue())
-            match (item.getValue()) {
-                case Some(children) => obj.setProperty("nodes", messageArrayToJS(runtime, children))
-                case None => obj.setProperty("t", runtime.string("n").toJSValue())
-            }
-        case item: SetRedisMessage =>
-            obj.setProperty("t", runtime.string("set").toJSValue())
-            obj.setProperty("nodes", messageArrayToJS(runtime, item.getValue()))
-        case item: PushesRedisMessage =>
-            obj.setProperty("t", runtime.string("push").toJSValue())
-            obj.setProperty("nodes", messageArrayToJS(runtime, item.getValue()))
+        case item: ErrorRedisMessage => return wireError(item.getValue())
+        case item: BulkErrorRedisMessage => return wireError(item.getValue())
+        case _: NullRedisMessage => return wireNull()
+        case _: NullArraysRedisMessage => return wireNull()
+        case item: BooleanRedisMessage => return wireBool(item.getValue())
+        case item: DoubleRedisMessage => return wireDouble(item.getValue())
+        case item: BigNumberRedisMessage => return wireBigNumber(item.getValue())
+        case item: VerbatimRedisMessage => return wireVerbatim(item.getStringContent())
+        case item: ArraysRedisMessage => match (item.getValue()) {
+            case Some(children) => return wireArray(messageNodesToWire(children))
+            case None => return wireNull()
+        }
+        case item: SetRedisMessage => return wireSet(messageNodesToWire(item.getValue()))
+        case item: PushesRedisMessage => return wirePush(messageNodesToWire(item.getValue()))
         case item: MapRedisMessage =>
-            let pairs = ArrayList<JSValue>()
+            let pairs = ArrayList<WireNode>()
             for (pair in item.getValue()) {
-                pairs.add(messageToJS(runtime, pair.getKey()))
-                pairs.add(messageToJS(runtime, pair.getValue()))
+                pairs.add(messageToWire(pair.getKey()))
+                pairs.add(messageToWire(pair.getValue()))
             }
-            obj.setProperty("t", runtime.string("m").toJSValue())
-            obj.setProperty("nodes", runtime.array(pairs.toArray()).toJSValue())
-        case _ =>
-            obj.setProperty("t", runtime.string("s").toJSValue())
-            obj.setProperty("v", runtime.string(message.toString()).toJSValue())
+            return wireMap(pairs.toArray())
+        case _ => return wireText(message.toString())
+    }
+}
+
+func wireNodesToJS(runtime: JSContext, nodes: Array<WireNode>): JSValue {
+    let values = ArrayList<JSValue>()
+    for (node in nodes) {
+        values.add(wireToJS(runtime, node))
+    }
+    return runtime.array(values.toArray()).toJSValue()
+}
+
+/** DTO 到 JS 对象：标签必带，二进制与子节点/文本按标签择一挂载。 */
+func wireToJS(runtime: JSContext, node: WireNode): JSValue {
+    let obj = runtime.object()
+    obj.setProperty("t", runtime.string(node.t).toJSValue())
+    if (node.t == "b") {
+        obj.setProperty("b", runtime.arrayBuffer(node.b).toJSValue())
+    } else if (node.nodes.size > 0) {
+        obj.setProperty("nodes", wireNodesToJS(runtime, node.nodes))
+    } else if (node.v.size > 0) {
+        obj.setProperty("v", runtime.string(node.v).toJSValue())
     }
     return obj.toJSValue()
+}
+
+func messageToJS(runtime: JSContext, message: RedisMessage): JSValue {
+    return wireToJS(runtime, messageToWire(message))
 }
 
 func emptyNodes(): Array<JSValue> {
@@ -537,6 +603,52 @@ func cjSubCreateTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
         case Some(parsedPort) => try {
             createSubscriberTls(id, host, parsedPort, verifyName, caPem, credential)
             setSubscriberCallback(id, runtime, callInfo[6].asFunction())
+            return sessionStatusResult(runtime, true, "ready", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubCreateModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let mode = callInfo[1].toString()
+    let host = callInfo[2].toString()
+    let port = parsePort(callInfo[3])
+    let masterName = callInfo[4].toString()
+    let credential = callInfo[5].toString()
+    if (!callInfo[6].isFunction()) {
+        return sessionStatusResult(runtime, false, "closed", "invalid_argument", "callback is not a function")
+    }
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            createSubscriberMode(id, mode, host, parsedPort, masterName, credential)
+            setSubscriberCallback(id, runtime, callInfo[6].asFunction())
+            return sessionStatusResult(runtime, true, "ready", "", "")
+        } catch (err: Exception) {
+            return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
+        }
+    }
+}
+
+func cjSubCreateModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let id = callInfo[0].toString()
+    let mode = callInfo[1].toString()
+    let host = callInfo[2].toString()
+    let port = parsePort(callInfo[3])
+    let masterName = callInfo[4].toString()
+    let verifyName = callInfo[5].toString()
+    let caPem = callInfo[6].toString()
+    let credential = callInfo[7].toString()
+    if (!callInfo[8].isFunction()) {
+        return sessionStatusResult(runtime, false, "closed", "invalid_argument", "callback is not a function")
+    }
+    match (port) {
+        case None => return sessionStatusResult(runtime, false, "closed", "invalid_argument", "port out of range")
+        case Some(parsedPort) => try {
+            createSubscriberModeTls(id, mode, host, parsedPort, masterName, verifyName, caPem, credential)
+            setSubscriberCallback(id, runtime, callInfo[8].asFunction())
             return sessionStatusResult(runtime, true, "ready", "", "")
         } catch (err: Exception) {
             return sessionStatusResult(runtime, false, "closed", "subscribe_failed", err.message)
@@ -676,10 +788,13 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjSessionState"] = runtime.function(cjSessionStateImpl).toJSValue()
         exports["cjSessionExecute"] = runtime.function(cjSessionExecuteImpl).toJSValue()
         exports["cjSessionScanPage"] = runtime.function(cjSessionScanPageImpl).toJSValue()
+        exports["cjSessionScanAllKeys"] = runtime.function(cjSessionScanAllKeysImpl).toJSValue()
         exports["cjSessionReadValue"] = runtime.function(cjSessionReadValueImpl).toJSValue()
         exports["cjSessionKeyMeta"] = runtime.function(cjSessionKeyMetaImpl).toJSValue()
         exports["cjSessionExecuteBatch"] = runtime.function(cjSessionExecuteBatchImpl).toJSValue()
         exports["cjSubCreateTls"] = runtime.function(cjSubCreateTlsImpl).toJSValue()
+        exports["cjSubCreateMode"] = runtime.function(cjSubCreateModeImpl).toJSValue()
+        exports["cjSubCreateModeTls"] = runtime.function(cjSubCreateModeTlsImpl).toJSValue()
         exports["cjSubCreate"] = runtime.function(cjSubCreateImpl).toJSValue()
         exports["cjSubSubscribe"] = runtime.function(cjSubSubscribeImpl).toJSValue()
         exports["cjSubUnsubscribe"] = runtime.function(cjSubUnsubscribeImpl).toJSValue()
@@ -689,6 +804,7 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjSubAwait"] = runtime.function(cjSubAwaitImpl).toJSValue()
         exports["cjSubClose"] = runtime.function(cjSubCloseImpl).toJSValue()
         exports["cjSessionSetReadOnly"] = runtime.function(cjSessionSetReadOnlyImpl).toJSValue()
+        exports["cjSessionDrainStates"] = runtime.function(cjSessionDrainStatesImpl).toJSValue()
         exports["cjInteropBool"] = runtime.function(cjInteropBoolImpl).toJSValue()
         exports["cjInteropArray"] = runtime.function(cjInteropArrayImpl).toJSValue()
         exports["cjInteropBytes"] = runtime.function(cjInteropBytesImpl).toJSValue()

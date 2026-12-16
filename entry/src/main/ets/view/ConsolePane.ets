@@ -3,7 +3,7 @@ import pasteboard from '@ohos.pasteboard';
 import { EmptyState } from './ShellParts';
 import { ConsoleLine } from '../shell/ConsoleLine';
 import { Logger } from '../common/logger/Logger';
-import { DbEntry } from '../service/connection/DbSwitch';
+import { DbEntry } from '../service/session/DbSwitch';
 
 /** KeyCode 枚举在部分 SDK 版本未随 ArkUI 全局导出，沿用 Shortcuts 的数值约定。 */
 const KEY_DOWN: number = 1 << 11;

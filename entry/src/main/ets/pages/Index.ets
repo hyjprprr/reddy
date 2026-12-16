@@ -2,19 +2,17 @@ import display from '@ohos.display';
 import deviceInfo from '@ohos.deviceInfo';
 import common from '@ohos.app.ability.common';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
-import { RedisConnection } from '../service/connection/RedisConnection';
-import { ConnectionOptions, normalizePem } from '../service/connection/ConnectionOptions';
-import { HandshakeError, HandshakeResult } from '../service/connection/Handshake';
-import { TOPO_CLUSTER, TOPO_SENTINEL } from '../service/connection/Router';
+import { ConnectionOptions, normalizePem } from '../service/session/ConnectionOptions';
+import { HandshakeError, HandshakeResult } from '../service/session/Handshake';
+import { TOPO_CLUSTER, TOPO_SENTINEL } from '../service/session/Router';
 import { DbEntry, buildDbEntries, normalizeDbAliases, parseKeyspaceLine,
-  selectSucceeded } from '../service/connection/DbSwitch';
-import { RedisSession } from '../service/connection/Session';
-import { SessionBatchExecutor, SessionCommandExecutor } from '../service/connection/SessionExecutor';
-import { SentinelSession } from '../service/connection/SentinelSession';
-import { ClusterSession } from '../service/connection/ClusterSession';
+  selectSucceeded } from '../service/session/DbSwitch';
+import { RedisSession } from '../service/session/Session';
+import { CangjieSession } from '../service/session/CangjieSession';
+import { SessionBatchExecutor, SessionCommandExecutor } from '../service/session/SessionExecutor';
 import {
   stateLabel, CONN_CLOSED, CONN_CONNECTED, CONN_FAILED, CONN_IDLE, CONN_RECONNECTING
-} from '../service/connection/ConnectionState';
+} from '../service/session/ConnectionState';
 import { ConnectionProfile } from '../storage/ConnectionProfile';
 import { FolderRec, TreeNodeRef, newFolderId } from '../storage/ConnectionProfile';
 import { ProfileStore, profileId } from '../storage/ProfileStore';
@@ -24,7 +22,7 @@ import { defaultExpanded } from '../shell/KeyTree';
 import {
   toggleExpanded, moveNode, addFolder, renameFolder, deleteFolder, folderSubtreeIds
 } from '../shell/ConnGroup';
-import { RespValue, RespInteger, RespErrorReply } from '../protocol/resp/RespValue';
+import { RespValue, RespInteger, RespErrorReply } from '../domain/resp/RespValue';
 import { Logger } from '../common/logger/Logger';
 import { curves, componentUtils, KeyboardAvoidMode } from '@kit.ArkUI';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -112,10 +110,10 @@ import { ServerPane } from '../view/ServerPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ConsolePane } from '../view/ConsolePane';
 import {
-  cjSessionCloseValue, cjSessionExecuteValue, cjSessionKeyMetaValue, cjSessionOpenModeTlsValue, cjSessionOpenModeValue,
-  cjSessionOpenTlsValue, cjSessionOpenValue,
+  cjSessionCloseValue, cjSessionDrainStatesValue, cjSessionExecuteValue, cjSessionKeyMetaValue,
+  cjSessionOpenModeTlsValue, cjSessionOpenModeValue, cjSessionOpenTlsValue, cjSessionOpenValue,
   cjSessionScanPageValue, cjSessionSetReadOnlyValue, CangjieKeyMetaItem,
-  CangjieKeyMetaReply, CangjieScanReply, CangjieSessionState
+  CangjieKeyMetaReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState
 } from '../cj/CangjieBridge';
 import {
   DropdownPanel, ModalCard, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_DB, OVERLAY_CONTEXT,
@@ -1300,9 +1298,8 @@ struct Index {
     const options: ConnectionOptions = new ConnectionOptions(profile.host, profile.port);
     profile.applyTo(options);
     options.connectTimeoutMs = 5000;
-    const session: RedisSession = profile.topology === TOPO_SENTINEL
-      ? new SentinelSession()
-      : (profile.topology === TOPO_CLUSTER ? new ClusterSession() : new RedisConnection());
+    // 唯一连接实现：三种拓扑都由仓颉引擎承担，ArkTS 只保留展示镜像。
+    const session: RedisSession = new CangjieSession(profile.topology);
     const seq: number = this.sessionSeq + 1;
     this.sessionSeq = seq;
     // 先把这个会话挂成「当前会话」，再注册状态监听：握手期间就会发出
@@ -1977,10 +1974,9 @@ struct Index {
       const match: string = scanMatch(this.keyFilter);
       const rows: KeyRow[] = [];
       let nextCursor: string = '0';
-      if (session instanceof ClusterSession && reset) {
-        // 集群 SCAN 是节点本地命令：逐个主节点扫完再合并，单扫入口节点会漏键
-        const cluster: ClusterSession = session;
-        const names: string[] = await cluster.scanAllKeys(match, 5000);
+      if (session instanceof CangjieSession && session.topology() === TOPO_CLUSTER && reset) {
+        // 集群 SCAN 是节点本地命令：引擎按 CLUSTER NODES 逐个主节点扫完再合并
+        const names: string[] = await session.scanAllKeys(match, 5000);
         nextCursor = '0';
         if (names.length > 0) {
           const metaCommands: string[][] = [];
@@ -2704,27 +2700,47 @@ struct Index {
     let status: CangjieSessionState;
     const modeTopology: boolean =
       options.topology === 'sentinel' || options.topology === 'cluster';
+    // 状态机唯一事实源在仓颉侧：回调在建连前随 open 传入，只做渲染镜像。
+    // 回调由仓颉侧中转至主线程，无需轮询。
+    const onState = (state: string, code: string, message: string): void => {
+      this.onCjSessionState(id, state, code, message);
+    };
     if (options.tls && modeTopology) {
       status = cjSessionOpenModeTlsValue(id, options.topology, options.host, options.port,
-        options.masterName, options.host, options.caPem, options.password, this.currentDb, 8000);
+        options.masterName, options.host, options.caPem, options.password, this.currentDb, 8000, onState);
     } else if (options.tls) {
       status = cjSessionOpenTlsValue(id, options.host, options.port, options.host, options.caPem,
-        options.password, this.currentDb, 8000);
+        options.password, this.currentDb, 8000, onState);
     } else if (modeTopology) {
       status = cjSessionOpenModeValue(id, options.topology, options.host, options.port,
-        options.masterName, options.password, this.currentDb, 8000);
+        options.masterName, options.password, this.currentDb, 8000, onState);
     } else {
-      status = cjSessionOpenValue(id, options.host, options.port, options.password, this.currentDb, 8000);
+      status = cjSessionOpenValue(id, options.host, options.port, options.password, this.currentDb, 8000, onState);
     }
     if (!status.ok) {
       Logger.warn('仓颉终端会话建立失败：' + status.errorCode + ' ' + status.errorMessage, 'data');
       return;
     }
     this.cjConsoleId = id;
+    // 拉取兜底：事件回调是异步投递，这一轮可能还在队列里。
+    const pending: CangjieSessionEventItem[] = cjSessionDrainStatesValue(id);
+    for (let index: number = 0; index < pending.length; index++) {
+      const item: CangjieSessionEventItem = pending[index];
+      this.onCjSessionState(id, item.state, item.errorCode, item.errorMessage);
+    }
     if (this.currentReadOnly) {
       cjSessionSetReadOnlyValue(id, true);
     }
     Logger.info('仓颉终端会话已建立：' + id, 'data');
+  }
+
+  /** 仓颉会话状态镜像：失败即摘掉终端会话，后续命令自动回退 ArkTS 通道。 */
+  private onCjSessionState(id: string, state: string, code: string, message: string): void {
+    const suffix: string = code.length > 0 ? ' [' + code + '] ' + message : '';
+    Logger.info('仓颉终端会话状态：' + state + suffix, 'data');
+    if (state === 'failed' && this.cjConsoleId === id) {
+      this.cjConsoleId = '';
+    }
   }
 
   /** 终端命令走仓颉会话；返回 false 表示未启用，调用方回退原 ArkTS 通道。 */

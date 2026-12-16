@@ -1,9 +1,9 @@
 /**
  * 发布/订阅工作台的纯逻辑：订阅集合、去重、消息过滤与送达回执。
  *
- * 刻意放在 shell 层且不依赖 socket：DiagPane 用的 ExclusiveSession 绑定
+ * 刻意放在 shell 层且不依赖 socket：DiagPane 用的订阅会话绑定
  * @ohos.net.socket 只能在真机跑，而这些「看起来对但行为不对」的集合与过滤
- * 逻辑必须能在 Node 里单测钉死。连接编排仍由 ExclusiveSession 负责。
+ * 逻辑必须能在 Node 里单测钉死。连接编排仍由仓颉订阅会话负责。
  */
 
 /** 订阅来源：精确频道或模式。 */
@@ -140,7 +140,7 @@ export function filterMessages(msgs: PubMessage[], channel: string, keyword: str
  * 否则消息列表里会混进协议噪音。
  *
  * RESP2: ['message', channel, payload] / ['pmessage', pattern, channel, payload]
- * RESP3 的 Push 帧在 ExclusiveCommand.parsePushFrame 里已被摊平成同样数组。
+ * RESP3 的 Push 帧由仓颉引擎摊平成同样的消息数组。
  */
 export function messageFromFrame(items: string[], time: string): PubMessage | null {
   if (items.length === 0) {

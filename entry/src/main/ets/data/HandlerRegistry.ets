@@ -3,7 +3,7 @@ import {
   PageRequest, ValueView, WriteOp, T_STRING, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM,
   T_BITMAP, T_HLL, T_GEO, T_JSON, T_UNKNOWN, SIZE_UNKNOWN
 } from './DataTypes';
-import { RespValue } from '../protocol/resp/RespValue';
+import { RespValue } from '../domain/resp/RespValue';
 import { isHllHead, looksBinary, looksLikeGeoScore } from './Detect';
 import { StringHandler, JsonHandler } from './handlers/StringHandler';
 import { HashHandler } from './handlers/HashHandler';

@@ -1,13 +1,13 @@
 import {
   RespValue, RespErrorReply, RespSimple, RespBulk, RespInteger, RespMap, RespArray
-} from '../../protocol/resp/RespValue';
-import { RespMapEntry } from '../../protocol/resp/RespValue';
+} from '../../domain/resp/RespValue';
+import { RespMapEntry } from '../../domain/resp/RespValue';
 import { ConnectionOptions, RESP2, RESP3 } from './ConnectionOptions';
 
 /**
  * 连接握手：协议协商 + 认证 + 选库。
  *
- * 这段逻辑之所以独立于 `RedisConnection`，是因为它的正确性完全取决于
+ * 这段逻辑之所以独立于 `CangjieSession`，是因为它的正确性完全取决于
  * 「服务端返回了哪一条错误」，而错误分类是纯判断。把它做成 `exec` 注入的纯函数，
  * 就能在 Node 里用假服务端覆盖十几种真实世界的错误组合（Redis 5、requirepass、
  * ACL、无密码却给了密码……），不必为每种情况启动一个实例。

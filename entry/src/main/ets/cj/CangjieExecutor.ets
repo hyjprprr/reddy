@@ -2,10 +2,10 @@ import { BatchExecutor } from '../data/ValueReader';
 import {
   RespValue, RespSimple, RespErrorReply, RespInteger, RespBulk, RespNull, RespArray, RespMap, RespMapEntry,
   RespSet, RespPush, RespDouble, RespBoolean, RespBigNumber, RespVerbatim
-} from '../protocol/resp/RespValue';
+} from '../domain/resp/RespValue';
 import { CommandExecutor } from '../data/ValueWriter';
 import {
-  cjSessionExecuteBatchValue, cjSessionExecuteValue, CangjieBatchReply, CangjieCommandReply, CangjieWireNode
+  cjSessionExecuteBatchValue, CangjieBatchReply, CangjieWireNode
 } from './CangjieBridge';
 
 function childrenOf(node: CangjieWireNode): RespValue[] {
@@ -105,14 +105,20 @@ export class CangjieCommandExecutor implements CommandExecutor {
       throw new Error('空命令');
     }
     const limit: number = timeoutMs === undefined ? this.timeoutMs : timeoutMs;
-    const reply: CangjieCommandReply =
-      cjSessionExecuteValue(this.sessionId, args[0], args.slice(1), limit);
+    // 走批量通道拿结构化节点：单命令也保留 RESP 类型（DBSIZE 的整数、
+    // INFO 的 bulk 等），不能被压成一句简单字符串。
+    const reply: CangjieBatchReply = cjSessionExecuteBatchValue(this.sessionId, [args], limit);
     if (!reply.ok) {
-      if (reply.errorCode === 'server_error' || reply.errorCode === 'read_only') {
+      if (reply.errorCode === 'server_error' || reply.errorCode === 'read_only' ||
+        reply.errorCode === 'wrong_type' || reply.errorCode === 'auth_failed' ||
+        reply.errorCode === 'invalid_argument') {
         return new RespErrorReply(reply.errorMessage);
       }
       throw new Error('仓颉命令失败[' + reply.errorCode + '] ' + reply.errorMessage);
     }
-    return new RespSimple(reply.value);
+    if (reply.nodes.length === 0) {
+      throw new Error('仓颉命令无返回');
+    }
+    return nodeToResp(reply.nodes[0]);
   }
 }

@@ -2,7 +2,7 @@ import { ConnectionOptions } from './ConnectionOptions';
 import { HandshakeResult } from './Handshake';
 import { CommandRouter } from './Router';
 import { StateListener } from './ConnectionState';
-import { RespValue } from '../../protocol/resp/RespValue';
+import { RespValue } from '../../domain/resp/RespValue';
 
 /**
  * 会话接口。

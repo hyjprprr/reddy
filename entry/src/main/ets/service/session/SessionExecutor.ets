@@ -1,5 +1,5 @@
 import { RedisSession } from './Session';
-import { RespValue } from '../../protocol/resp/RespValue';
+import { RespValue } from '../../domain/resp/RespValue';
 import { BatchExecutor } from '../../data/ValueReader';
 import { CommandExecutor } from '../../data/ValueWriter';
 

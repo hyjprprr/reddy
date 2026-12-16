@@ -7,7 +7,7 @@
  */
 import {
   RespValue, RespErrorReply, RespArray, RespSet, RespPush, RespMap, RespNull, RespBulk
-} from '../protocol/resp/RespValue';
+} from '../domain/resp/RespValue';
 import { textOf } from '../data/RespRead';
 
 export class ConsoleLine {

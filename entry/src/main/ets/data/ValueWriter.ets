@@ -2,7 +2,7 @@ import {
   WriteOp, WriteOutcome, W_SET, W_ADD, W_UPDATE, W_REMOVE, W_TRIM, W_INCR, W_TTL
 } from './DataTypes';
 import { ValueHandler } from './Handler';
-import { RespValue } from '../protocol/resp/RespValue';
+import { RespValue } from '../domain/resp/RespValue';
 import { errorText, isError } from './RespRead';
 
 /** 只暴露写命令需要的执行能力。 */
