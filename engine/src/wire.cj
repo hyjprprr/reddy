@@ -49,6 +49,16 @@ public func wireInt(value: Int64): WireNode {
     return leaf("i", value.toString())
 }
 
+/** 保留服务端原始十进制文本构造整数节点。 */
+public func wireIntRaw(raw: String): WireNode {
+    return leaf("i", raw)
+}
+
+/** 保留服务端原始文本构造浮点节点（inf / -inf / nan 也原样保留）。 */
+public func wireDoubleRaw(raw: String): WireNode {
+    return leaf("d", raw)
+}
+
 public func wireText(value: String): WireNode {
     return leaf("s", value)
 }

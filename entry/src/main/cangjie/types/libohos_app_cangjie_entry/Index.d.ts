@@ -161,3 +161,103 @@ export declare function cjInteropBool(value: boolean): boolean
 export declare function cjInteropArray(values: string[]): string[]
 
 export declare function cjInteropBytes(data: ArrayBuffer): ArrayBuffer
+
+export declare function cjHostInit(context: Object): string
+
+export declare function cjHostProbe(): string
+
+export type CangjieAsyncListener = (requestId: string, result: string) => void
+
+export declare function cjAsyncSetCallback(listener: CangjieAsyncListener): string
+
+export declare function cjAsyncBegin(requestId: string, payload: string): string
+
+export declare function cjHostAdapterProbe(): string
+
+// 跨域 DTO 族：统一扁平结构，数值一律以原文字符串承载（保证 int64 与大数精度），
+// 二进制仅在确实需要时用 ArrayBuffer；调用方不得假设对象引用共享。
+
+export interface CangjieFormatRow {
+  indent: number
+  label: string
+  value: string
+  kind: string
+}
+
+export interface CangjieFormatState {
+  ok: boolean
+  format: string
+  layer: number
+  truncated: boolean
+  loadedBytes: string
+  totalBytes: string
+  rows: CangjieFormatRow[]
+  notice: string
+  errorCode: string
+  errorMessage: string
+}
+
+export interface CangjieValueRow {
+  type: string
+  name: string
+  value: string
+  meta: string
+}
+
+export interface CangjieValuePage {
+  ok: boolean
+  key: string
+  type: string
+  total: string
+  cursor: string
+  hasMore: boolean
+  rows: CangjieValueRow[]
+  notice: string
+  errorCode: string
+  errorMessage: string
+}
+
+export interface CangjieKeyMetaItem {
+  key: string
+  type: string
+  encoding: string
+  ttl: string
+  size: string
+  missing: boolean
+}
+
+export interface CangjieKeyMetaPage {
+  ok: boolean
+  items: CangjieKeyMetaItem[]
+  errorCode: string
+  errorMessage: string
+}
+
+export interface CangjieTreeRow {
+  kind: string
+  path: string
+  label: string
+  count: string
+}
+
+export interface CangjieTreePage {
+  ok: boolean
+  rows: CangjieTreeRow[]
+  errorCode: string
+  errorMessage: string
+}
+
+export interface CangjieConsoleLine {
+  kind: string
+  text: string
+  detail: string
+  elapsedMs: string
+  isError: boolean
+}
+
+export interface CangjieConsoleResult {
+  ok: boolean
+  lines: CangjieConsoleLine[]
+  errorCode: string
+  errorMessage: string
+}

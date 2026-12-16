@@ -9,7 +9,7 @@ import { replyText } from '../domain/resp/ReplyText';
 import { RespValue } from '../domain/resp/RespValue';
 import {
   cjSubAwaitValue, cjSubCloseValue, cjSubCreateModeValue, cjSubCreateValue, cjSubSubscribeValue,
-  CangjieSessionState, CangjieSubMessage
+  CangjieSessionState, CangjieSubMessage, cjAsyncBeginValue, cjAsyncSetCallbackValue
 } from './CangjieBridge';
 
 const DOMAIN = 0x0000;
@@ -128,6 +128,35 @@ function delay(ms: number): Promise<void> {
   });
 }
 
+/** W0 原型：5000 次异步请求，校验主线程回调不丢失、不重复。 */
+const ASYNC_TOTAL: number = 5000;
+
+async function runAsyncCheck(): Promise<string> {
+  const seen: Set<string> = new Set<string>();
+  let received: number = 0;
+  let duplicated: number = 0;
+  cjAsyncSetCallbackValue((requestId: string, result: string): void => {
+    received = received + 1;
+    if (seen.has(requestId)) {
+      duplicated = duplicated + 1;
+    } else {
+      seen.add(requestId);
+    }
+    if (result.length === 0) {
+      duplicated = duplicated + 1;
+    }
+  });
+  for (let i: number = 0; i < ASYNC_TOTAL; i++) {
+    cjAsyncBeginValue('req-' + i.toString(), 'p');
+  }
+  const deadline: number = Date.now() + 15000;
+  while (Date.now() < deadline && received < ASYNC_TOTAL) {
+    await delay(50);
+  }
+  return 'async=sent:' + ASYNC_TOTAL.toString() + ',recv:' + received.toString() +
+    ',dup:' + duplicated.toString() + ',lost:' + (ASYNC_TOTAL - received).toString();
+}
+
 /** 三种拓扑的订阅冒烟：建订阅 → 发布 → 等主线程回调 → 退订。 */
 async function runSubSmoke(topology: string, host: string, port: number, masterName: string,
   password: string): Promise<string> {
@@ -194,8 +223,10 @@ export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Wa
   const topology: string = paramText(want, 'cjTopology').length > 0
     ? paramText(want, 'cjTopology') : 'standalone';
   let result: CangjieProbeResult;
+  const asyncOnly: boolean = paramText(want, 'cjAsyncProbe') === '1';
   if (host.length === 0 || port <= 0) {
-    result = new CangjieProbeResult(false, 'missing cjHost/cjPort');
+    result = asyncOnly ? new CangjieProbeResult(true, 'async-only')
+      : new CangjieProbeResult(false, 'missing cjHost/cjPort');
   } else if (topology !== 'standalone') {
     // 单机自检里的 SELECT/CLIENT PAUSE 不适用于集群；拓扑场景由下面的会话冒烟覆盖。
     result = new CangjieProbeResult(true, 'topology=' + topology);
@@ -235,6 +266,17 @@ export async function runIntegrationProbe(ctx: common.UIAbilityContext, want: Wa
       }
     } catch (err) {
       detail = detail + ' sub=error:' + (err as Error).message;
+      ok = false;
+    }
+  }
+  if (asyncOnly) {
+    try {
+      const asyncResult: string = await runAsyncCheck();
+      detail = detail + ' ' + asyncResult;
+      ok = ok && asyncResult.includes('recv:5000') && asyncResult.includes('dup:0') &&
+        asyncResult.includes('lost:0');
+    } catch (err) {
+      detail = detail + ' async=error:' + (err as Error).message;
       ok = false;
     }
   }
