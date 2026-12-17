@@ -110,9 +110,9 @@ import { ServerPane } from '../view/ServerPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ConsolePane } from '../view/ConsolePane';
 import {
-  cjSessionCloseValue, cjSessionDrainStatesValue, cjSessionExecuteValue, cjSessionKeyMetaValue,
-  cjSessionOpenModeTlsValue, cjSessionOpenModeValue, cjSessionOpenTlsValue, cjSessionOpenValue,
-  cjSessionScanPageValue, cjSessionSetReadOnlyValue, CangjieKeyMetaItem,
+  cjConnCloseValue, cjConnDrainStatesValue, cjCmdExecuteValue, cjValueKeyMetaValue,
+  cjConnOpenModeTlsValue, cjConnOpenModeValue, cjConnOpenTlsValue, cjConnOpenValue,
+  cjKeyScanPageValue, cjConnSetReadOnlyValue, CangjieKeyMetaItem,
   CangjieKeyMetaReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState
 } from '../cj/CangjieBridge';
 import {
@@ -1993,12 +1993,12 @@ struct Index {
       } else if (this.cjConsoleId.length > 0) {
         // 仓颉引擎一次跨界带回整页键名，再一次带回整页 TYPE/TTL，避免逐键往返
         const page: CangjieScanReply =
-          cjSessionScanPageValue(this.cjConsoleId, cursor, 200, match, 5000);
+          cjKeyScanPageValue(this.cjConsoleId, cursor, 200, match, 5000);
         if (!page.ok) {
           throw new Error('仓颉 SCAN 失败[' + page.errorCode + '] ' + page.errorMessage);
         }
         nextCursor = page.cursor;
-        const metas: CangjieKeyMetaReply = cjSessionKeyMetaValue(this.cjConsoleId, page.keys, 5000);
+        const metas: CangjieKeyMetaReply = cjValueKeyMetaValue(this.cjConsoleId, page.keys, 5000);
         if (!metas.ok) {
           throw new Error('仓颉 TYPE/TTL 失败[' + metas.errorCode + '] ' + metas.errorMessage);
         }
@@ -2686,7 +2686,7 @@ struct Index {
   /** 关掉终端侧仓颉会话；连接切换、断开、重连都会调用。 */
   private closeCjConsole(): void {
     if (this.cjConsoleId.length > 0) {
-      cjSessionCloseValue(this.cjConsoleId);
+      cjConnCloseValue(this.cjConsoleId);
       this.cjConsoleId = '';
     }
   }
@@ -2704,16 +2704,16 @@ struct Index {
       this.onCjSessionState(id, state, code, message);
     };
     if (options.tls && modeTopology) {
-      status = cjSessionOpenModeTlsValue(id, options.topology, options.host, options.port,
+      status = cjConnOpenModeTlsValue(id, options.topology, options.host, options.port,
         options.masterName, options.host, options.caPem, options.password, this.currentDb, 8000, onState);
     } else if (options.tls) {
-      status = cjSessionOpenTlsValue(id, options.host, options.port, options.host, options.caPem,
+      status = cjConnOpenTlsValue(id, options.host, options.port, options.host, options.caPem,
         options.password, this.currentDb, 8000, onState);
     } else if (modeTopology) {
-      status = cjSessionOpenModeValue(id, options.topology, options.host, options.port,
+      status = cjConnOpenModeValue(id, options.topology, options.host, options.port,
         options.masterName, options.password, this.currentDb, 8000, onState);
     } else {
-      status = cjSessionOpenValue(id, options.host, options.port, options.password, this.currentDb, 8000, onState);
+      status = cjConnOpenValue(id, options.host, options.port, options.password, this.currentDb, 8000, onState);
     }
     if (!status.ok) {
       Logger.warn('仓颉终端会话建立失败：' + status.errorCode + ' ' + status.errorMessage, 'data');
@@ -2721,13 +2721,13 @@ struct Index {
     }
     this.cjConsoleId = id;
     // 拉取兜底：事件回调是异步投递，这一轮可能还在队列里。
-    const pending: CangjieSessionEventItem[] = cjSessionDrainStatesValue(id);
+    const pending: CangjieSessionEventItem[] = cjConnDrainStatesValue(id);
     for (let index: number = 0; index < pending.length; index++) {
       const item: CangjieSessionEventItem = pending[index];
       this.onCjSessionState(id, item.state, item.errorCode, item.errorMessage);
     }
     if (this.currentReadOnly) {
-      cjSessionSetReadOnlyValue(id, true);
+      cjConnSetReadOnlyValue(id, true);
     }
     Logger.info('仓颉终端会话已建立：' + id, 'data');
   }
@@ -3139,7 +3139,7 @@ struct Index {
       session.getRouter().setCurrentDb(db);
       // 终端/浏览切到仓颉引擎时，引擎会话是独立连接，切库必须同步过去
       if (this.cjConsoleId.length > 0) {
-        cjSessionExecuteValue(this.cjConsoleId, 'SELECT', [db.toString()], 5000);
+        cjCmdExecuteValue(this.cjConsoleId, 'SELECT', [db.toString()], 5000);
       }
       this.syncCurrentDb(true, db);
       this.pushConsole([textLine(fromTag + 'SELECT ' + db.toString(), 'cmd'),
@@ -3834,7 +3834,7 @@ struct Index {
                     this.currentReadOnly = true;
                     setReadOnlyGuard(true);
                     if (this.cjConsoleId.length > 0) {
-                      cjSessionSetReadOnlyValue(this.cjConsoleId, true);
+                      cjConnSetReadOnlyValue(this.cjConsoleId, true);
                     }
                     this.editing = false;
                     this.refreshValue(true);
@@ -3845,7 +3845,7 @@ struct Index {
               this.currentReadOnly = false;
               setReadOnlyGuard(false);
               if (this.cjConsoleId.length > 0) {
-                cjSessionSetReadOnlyValue(this.cjConsoleId, false);
+                cjConnSetReadOnlyValue(this.cjConsoleId, false);
               }
               this.refreshValue(true);
             }

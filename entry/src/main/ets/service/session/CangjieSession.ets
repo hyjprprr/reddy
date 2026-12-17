@@ -8,8 +8,8 @@ import { assertWritable } from '../../domain/policy/CommandPolicy';
 import { RespBulk, RespErrorReply, RespSimple, RespValue } from '../../domain/resp/RespValue';
 import { CangjieBatchExecutor, CangjieCommandExecutor } from '../../cj/CangjieExecutor';
 import {
-  cjSessionCloseValue, cjSessionOpenModeTlsValue, cjSessionOpenModeValue, cjSessionOpenTlsValue, cjSessionOpenValue,
-  cjSessionScanAllKeysValue, CangjieScanReply, CangjieSessionState
+  cjConnCloseValue, cjConnOpenModeTlsValue, cjConnOpenModeValue, cjConnOpenTlsValue, cjConnOpenValue,
+  cjKeyScanAllKeysValue, CangjieScanReply, CangjieSessionState
 } from '../../cj/CangjieBridge';
 
 /** 三种拓扑对界面暴露同一个路由器；真正的路由在仓颉引擎内部完成。 */
@@ -96,17 +96,17 @@ export class CangjieSession implements RedisSession {
     const modeTopology: boolean = this.topologyName === TOPO_SENTINEL || this.topologyName === TOPO_CLUSTER;
     let status: CangjieSessionState;
     if (options.tls && modeTopology) {
-      status = cjSessionOpenModeTlsValue(this.sessionId, this.topologyName, options.host, options.port,
+      status = cjConnOpenModeTlsValue(this.sessionId, this.topologyName, options.host, options.port,
         options.masterName, options.host, options.caPem, options.password, options.db,
         options.connectTimeoutMs, onState);
     } else if (options.tls) {
-      status = cjSessionOpenTlsValue(this.sessionId, options.host, options.port, options.host, options.caPem,
+      status = cjConnOpenTlsValue(this.sessionId, options.host, options.port, options.host, options.caPem,
         options.password, options.db, options.connectTimeoutMs, onState);
     } else if (modeTopology) {
-      status = cjSessionOpenModeValue(this.sessionId, this.topologyName, options.host, options.port,
+      status = cjConnOpenModeValue(this.sessionId, this.topologyName, options.host, options.port,
         options.masterName, options.password, options.db, options.connectTimeoutMs, onState);
     } else {
-      status = cjSessionOpenValue(this.sessionId, options.host, options.port, options.password, options.db,
+      status = cjConnOpenValue(this.sessionId, options.host, options.port, options.password, options.db,
         options.connectTimeoutMs, onState);
     }
     if (!status.ok) {
@@ -163,7 +163,7 @@ export class CangjieSession implements RedisSession {
     if (this.sessionId.length === 0) {
       throw new Error('仓颉会话未连接');
     }
-    const reply: CangjieScanReply = cjSessionScanAllKeysValue(this.sessionId, match, 200, timeoutMs);
+    const reply: CangjieScanReply = cjKeyScanAllKeysValue(this.sessionId, match, 200, timeoutMs);
     if (!reply.ok) {
       throw new Error('仓颉全量 SCAN 失败[' + reply.errorCode + '] ' + reply.errorMessage);
     }
@@ -199,7 +199,7 @@ export class CangjieSession implements RedisSession {
   async close(): Promise<void> {
     this.closing = true;
     if (this.sessionId.length > 0) {
-      cjSessionCloseValue(this.sessionId);
+      cjConnCloseValue(this.sessionId);
       this.sessionId = '';
     }
     this.emit(CONN_CLOSED, '已断开');

@@ -8,7 +8,7 @@
 
 import { KeyMeta, PageRequest, ValueRow, ValueView } from '../data/DataTypes';
 import { engineAsync } from '../format/FormatEngine';
-import { cjSessionSelectValue, cjValueMetaValue, cjValuePageValue } from '../cj/CangjieBridge';
+import { cjConnSelectValue, cjValueMetaValue, cjValuePageValue } from '../cj/CangjieBridge';
 
 interface RawMeta {
   key: string;
@@ -122,7 +122,7 @@ export class ValueEngine {
   static async select(sessionId: string, db: number): Promise<boolean> {
     const requestId: string = ValueEngine.nextId();
     const text: string = await engineAsync(requestId,
-      (): string => cjSessionSelectValue(requestId, sessionId, db), 8000);
+      (): string => cjConnSelectValue(requestId, sessionId, db), 8000);
     if (text.length === 0) {
       throw new Error("切换库请求超时");
     }

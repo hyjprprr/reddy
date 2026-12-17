@@ -171,7 +171,7 @@ func attachStateCallback(runtime: JSContext, id: String, callInfo: JSCallInfo, i
     }
 }
 
-func cjSessionOpenImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnOpenImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let host = callInfo[1].toString()
     attachStateCallback(runtime, id, callInfo, 6)
@@ -190,7 +190,7 @@ func cjSessionOpenImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func cjSessionOpenTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnOpenTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let host = callInfo[1].toString()
     attachStateCallback(runtime, id, callInfo, 8)
@@ -212,7 +212,7 @@ func cjSessionOpenTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func cjSessionOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let mode = callInfo[1].toString()
     attachStateCallback(runtime, id, callInfo, 8)
@@ -233,7 +233,7 @@ func cjSessionOpenModeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func cjSessionOpenModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnOpenModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let mode = callInfo[1].toString()
     attachStateCallback(runtime, id, callInfo, 10)
@@ -257,7 +257,7 @@ func cjSessionOpenModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue
     }
 }
 
-func cjSessionCloseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnCloseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     match (cangjieSessions.get(id)) {
         case Some(slot) => closeSlot(slot)
@@ -266,7 +266,7 @@ func cjSessionCloseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     return sessionStatusResult(runtime, true, "closed", "", "")
 }
 
-func cjSessionStateImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnStateImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     match (cangjieSessions.get(id)) {
         case Some(slot) => return sessionStatusResult(runtime, true, slot.state, "", "")
@@ -274,7 +274,7 @@ func cjSessionStateImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func cjSessionExecuteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjCmdExecuteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let commandName = callInfo[1].toString()
     let args = readStringArray(callInfo[2])
@@ -311,7 +311,7 @@ func scanPageResult(runtime: JSContext, ok: Bool, cursor: String, keys: Array<St
     return obj.toJSValue()
 }
 
-func cjSessionScanPageImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjKeyScanPageImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let cursor = callInfo[1].toString()
     let count = Int64(callInfo[2].toNumber())
@@ -332,7 +332,7 @@ func cjSessionScanPageImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func cjSessionScanAllKeysImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjKeyScanAllKeysImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let pattern = callInfo[1].toString()
     let count = Int64(callInfo[2].toNumber())
@@ -366,7 +366,7 @@ func readValueResult(runtime: JSContext, ok: Bool, valueType: String, cursor: St
     return obj.toJSValue()
 }
 
-func cjSessionReadValueImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjValueReadPageImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let key = callInfo[1].toString()
     let cursor = callInfo[2].toString()
@@ -384,7 +384,7 @@ func cjSessionReadValueImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func cjSessionSetReadOnlyImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnSetReadOnlyImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let readOnly = callInfo[1].toBoolean()
     try {
@@ -395,7 +395,7 @@ func cjSessionSetReadOnlyImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue
     }
 }
 
-func cjSessionDrainStatesImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnDrainStatesImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let values = ArrayList<JSValue>()
     match (cangjieSessions.get(id)) {
@@ -492,7 +492,7 @@ func batchResult(runtime: JSContext, ok: Bool, nodes: Array<JSValue>, code: Stri
     return obj.toJSValue()
 }
 
-func cjSessionExecuteBatchImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjCmdExecuteBatchImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let raw = callInfo[1].asArray()
     let commands = ArrayList<Array<String>>()
@@ -537,7 +537,7 @@ func keyMetaResult(runtime: JSContext, ok: Bool, items: Array<SessionKeyMeta>, c
     return root.toJSValue()
 }
 
-func cjSessionKeyMetaImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjValueKeyMetaImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let keys = readStringArray(callInfo[1])
     let timeoutMs = Int64(callInfo[2].toNumber())
@@ -781,18 +781,18 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjPing"] = runtime.function(cjPingImpl).toJSValue()
         exports["cjRedisPing"] = runtime.function(cjRedisPingImpl).toJSValue()
         exports["cjRedisTlsPing"] = runtime.function(cjRedisTlsPingImpl).toJSValue()
-        exports["cjSessionOpenMode"] = runtime.function(cjSessionOpenModeImpl).toJSValue()
-        exports["cjSessionOpenModeTls"] = runtime.function(cjSessionOpenModeTlsImpl).toJSValue()
-        exports["cjSessionOpen"] = runtime.function(cjSessionOpenImpl).toJSValue()
-        exports["cjSessionOpenTls"] = runtime.function(cjSessionOpenTlsImpl).toJSValue()
-        exports["cjSessionClose"] = runtime.function(cjSessionCloseImpl).toJSValue()
-        exports["cjSessionState"] = runtime.function(cjSessionStateImpl).toJSValue()
-        exports["cjSessionExecute"] = runtime.function(cjSessionExecuteImpl).toJSValue()
-        exports["cjSessionScanPage"] = runtime.function(cjSessionScanPageImpl).toJSValue()
-        exports["cjSessionScanAllKeys"] = runtime.function(cjSessionScanAllKeysImpl).toJSValue()
-        exports["cjSessionReadValue"] = runtime.function(cjSessionReadValueImpl).toJSValue()
-        exports["cjSessionKeyMeta"] = runtime.function(cjSessionKeyMetaImpl).toJSValue()
-        exports["cjSessionExecuteBatch"] = runtime.function(cjSessionExecuteBatchImpl).toJSValue()
+        exports["cjConnOpenMode"] = runtime.function(cjConnOpenModeImpl).toJSValue()
+        exports["cjConnOpenModeTls"] = runtime.function(cjConnOpenModeTlsImpl).toJSValue()
+        exports["cjConnOpen"] = runtime.function(cjConnOpenImpl).toJSValue()
+        exports["cjConnOpenTls"] = runtime.function(cjConnOpenTlsImpl).toJSValue()
+        exports["cjConnClose"] = runtime.function(cjConnCloseImpl).toJSValue()
+        exports["cjConnState"] = runtime.function(cjConnStateImpl).toJSValue()
+        exports["cjCmdExecute"] = runtime.function(cjCmdExecuteImpl).toJSValue()
+        exports["cjKeyScanPage"] = runtime.function(cjKeyScanPageImpl).toJSValue()
+        exports["cjKeyScanAllKeys"] = runtime.function(cjKeyScanAllKeysImpl).toJSValue()
+        exports["cjValueReadPage"] = runtime.function(cjValueReadPageImpl).toJSValue()
+        exports["cjValueKeyMeta"] = runtime.function(cjValueKeyMetaImpl).toJSValue()
+        exports["cjCmdExecuteBatch"] = runtime.function(cjCmdExecuteBatchImpl).toJSValue()
         exports["cjSubCreateTls"] = runtime.function(cjSubCreateTlsImpl).toJSValue()
         exports["cjSubCreateMode"] = runtime.function(cjSubCreateModeImpl).toJSValue()
         exports["cjSubCreateModeTls"] = runtime.function(cjSubCreateModeTlsImpl).toJSValue()
@@ -804,8 +804,8 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjSubOpenCallback"] = runtime.function(cjSubOpenCallbackImpl).toJSValue()
         exports["cjSubAwait"] = runtime.function(cjSubAwaitImpl).toJSValue()
         exports["cjSubClose"] = runtime.function(cjSubCloseImpl).toJSValue()
-        exports["cjSessionSetReadOnly"] = runtime.function(cjSessionSetReadOnlyImpl).toJSValue()
-        exports["cjSessionDrainStates"] = runtime.function(cjSessionDrainStatesImpl).toJSValue()
+        exports["cjConnSetReadOnly"] = runtime.function(cjConnSetReadOnlyImpl).toJSValue()
+        exports["cjConnDrainStates"] = runtime.function(cjConnDrainStatesImpl).toJSValue()
         exports["cjInteropBool"] = runtime.function(cjInteropBoolImpl).toJSValue()
         exports["cjInteropArray"] = runtime.function(cjInteropArrayImpl).toJSValue()
         exports["cjInteropBytes"] = runtime.function(cjInteropBytesImpl).toJSValue()
@@ -826,7 +826,7 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjValueMeta"] = runtime.function(cjValueMetaImpl).toJSValue()
         exports["cjValuePage"] = runtime.function(cjValuePageImpl).toJSValue()
         exports["cjServerProbe"] = runtime.function(cjServerProbeImpl).toJSValue()
-        exports["cjSessionSelect"] = runtime.function(cjSessionSelectImpl).toJSValue()
+        exports["cjConnSelect"] = runtime.function(cjConnSelectImpl).toJSValue()
         exports["cjConsoleRun"] = runtime.function(cjConsoleRunImpl).toJSValue()
         exports["cjKeyTreeFlat"] = runtime.function(cjKeyTreeFlatImpl).toJSValue()
         ()
