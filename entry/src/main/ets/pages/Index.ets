@@ -9,7 +9,7 @@ import { DbEntry, buildDbEntries, normalizeDbAliases, parseKeyspaceLine,
   selectSucceeded } from '../service/session/DbSwitch';
 import { RedisSession } from '../service/session/Session';
 import { CangjieSession } from '../service/session/CangjieSession';
-import { SessionBatchExecutor, SessionCommandExecutor } from '../service/session/SessionExecutor';
+import { SessionCommandExecutor } from '../service/session/SessionExecutor';
 import {
   stateLabel, CONN_CLOSED, CONN_CONNECTED, CONN_FAILED, CONN_IDLE, CONN_RECONNECTING
 } from '../service/session/ConnectionState';
@@ -73,10 +73,9 @@ import {
 import { window } from '@kit.ArkUI';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { itemsOf, textOf, intOf } from '../data/RespRead';
-import { KeyMetaReader } from '../data/KeyMetaReader';
 import { HandlerRegistry, TypeSample } from '../data/HandlerRegistry';
 import { ValueHandler } from '../data/Handler';
-import { BatchExecutor, ValueReader } from '../data/ValueReader';
+import { ValueEngine } from '../data/ValueEngine';
 import { CangjieBatchExecutor, CangjieCommandExecutor } from '../cj/CangjieExecutor';
 import { CommandExecutor, ValueWriter } from '../data/ValueWriter';
 import {
@@ -94,6 +93,7 @@ import {
   numeric as numericOf
 } from '../data/ServerInfo';
 import { ServerTrend, TrendSample } from '../data/ServerTrend';
+import { ServerEngine, ServerProbeResult } from '../data/ServerEngine';
 import { ViewPreferences } from '../format/ViewPreferences';
 import { ViewPreferenceStore } from '../format/ViewPreferenceStore';
 import { formatTtl, TIME_RELATIVE } from '../format/TimeDisplay';
@@ -453,6 +453,8 @@ struct Index {
   @State serverStatus: string = '';
   @State serverLoading: boolean = false;
   @State dbSize: number = -1;
+  /** 服务端配置的逻辑库总数；-1 表示 CONFIG 不可用。 */
+  @State serverDbTotal: number = -1;
   /** 概览 Keyspace 表格高亮用：采样时从会话 router 读当前实际库号。 */
   @State serverActiveDb: number = 0;
   /**
@@ -1411,12 +1413,11 @@ struct Index {
    */
   private async refreshEntryInfo(entry: ConnEntry, session: RedisSession, seq: number): Promise<void> {
     try {
-      const reply: RespValue = await session.execute(['INFO'], 3000);
-      if (seq !== this.sessionSeq || this.session !== session || entry.status !== CS_OK) {
+      const probe: ServerProbeResult = await ServerEngine.probe(this.formatSessionId(), false);
+      if (seq !== this.sessionSeq || this.session !== session || entry.status !== CS_OK || !probe.ok) {
         return;
       }
-      const info: ServerSnapshot = parseInfo(textOf(reply));
-      if (entry.applyServerInfo(info.version, info.role, info.mode)) {
+      if (entry.applyServerInfo(probe.snapshot.version, probe.snapshot.role, probe.snapshot.mode)) {
         this.syncEntries();
       }
     } catch (err) {
@@ -2101,22 +2102,11 @@ struct Index {
 
   /** 元信息两轮读取：先 TYPE/ENCODING/TTL，再按类型取低成本体积与判定样本。 */
   private async readMeta(key: string, seq: number): Promise<KeyMeta> {
-    const executor: BatchExecutor = this.valueExecutor();
-    const first = KeyMetaReader.phaseOnePlan([key]);
-    const metas: KeyMeta[] = KeyMetaReader.decodePhaseOne(
-      first, await executor.executeBatch(first.commands(), 5000), [key]);
-    let meta: KeyMeta = metas[0];
-    if (meta.exists) {
-      const second = KeyMetaReader.phaseTwoPlan(metas, this.registry);
-      if (second.steps.length > 0) {
-        meta = KeyMetaReader.decodePhaseTwo(
-          second, await executor.executeBatch(second.commands(), 5000), metas, this.registry)[0];
-      }
-    }
+    const metas: KeyMeta[] = await ValueEngine.readMeta(this.formatSessionId(), true, [key]);
     if (seq !== this.valueSeq) {
       throw new Error('STALE');
     }
-    return meta;
+    return metas[0];
   }
 
   private limits(): FormatLimits {
@@ -2195,9 +2185,8 @@ struct Index {
         this.assignValueView(ValueView.empty(viewType));
         this.commitValue(meta, ttl, stamp);
       } else {
-        const reader: ValueReader = new ValueReader(
-          this.valueExecutor(), this.registry);
-        const view: ValueView = await reader.read(meta, this.valuePage, this.viewOverride());
+        const view: ValueView = await ValueEngine.readPage(
+          this.formatSessionId(), true, meta, this.valuePage, this.viewOverride());
         if (seq !== this.valueSeq) {
           return;
         }
@@ -2353,9 +2342,9 @@ struct Index {
       return;
     }
     this.valuePage = this.valuePage.next(this.valueView.cursor, this.valueView.rows.length);
-    const reader: ValueReader = new ValueReader(this.valueExecutor(), this.registry);
     try {
-      const next: ValueView = await reader.read(this.keyMeta, this.valuePage, this.viewOverride());
+      const next: ValueView = await ValueEngine.readPage(
+        this.formatSessionId(), true, this.keyMeta, this.valuePage, this.viewOverride());
       this.assignValueView(this.appendView(this.valueView, next));
     } catch (err) {
       this.valueStatus = '加载更多失败：' + (err as Error).message;
@@ -2381,9 +2370,9 @@ struct Index {
     if (session === null || !this.connected || this.selectedKey.length === 0) {
       return;
     }
-    const reader: ValueReader = new ValueReader(this.valueExecutor(), this.registry);
     try {
-      const view: ValueView = await reader.read(this.keyMeta, this.valuePage, this.viewOverride());
+      const view: ValueView = await ValueEngine.readPage(
+        this.formatSessionId(), true, this.keyMeta, this.valuePage, this.viewOverride());
       this.assignValueView(view);
     } catch (err) {
       this.valueStatus = '读取失败：' + (err as Error).message;
@@ -2417,13 +2406,6 @@ struct Index {
   }
 
   /** 值读取/格式化的批量通道：优先走终端仓颉会话，否则走主仓颉会话。 */
-  private valueExecutor(): BatchExecutor {
-    if (this.cjConsoleId.length > 0) {
-      return new CangjieBatchExecutor(this.cjConsoleId);
-    }
-    return new SessionBatchExecutor(this.session as RedisSession);
-  }
-
   private refreshValue(silent: boolean): Promise<void> {
     if (this.selectedKey.length === 0 || this.editing) {
       return Promise.resolve();
@@ -2995,7 +2977,7 @@ struct Index {
     const cluster: boolean = session !== null && session.getRouter().topology() === TOPO_CLUSTER;
     // 集群只有一个逻辑库：选择器里连 db1..db15 都不该出现，
     // 否则用户点完才发现「支持」是假的（Router 的 setCurrentDb 在集群下是空实现）。
-    const maxDb: number = cluster ? 0 : 15;
+    const maxDb: number = cluster ? 0 : (this.serverDbTotal > 0 ? this.serverDbTotal - 1 : 15);
     let entries: DbEntry[] = buildDbEntries(aliases, counts, this.currentDb, maxDb);
     if (cluster) {
       entries = entries.filter((entry: DbEntry) => entry.db === 0);
@@ -3139,10 +3121,10 @@ struct Index {
     }
     this.dbSwitchStatus = '';
     try {
-      // 必须走 Router：standalone 的 session.execute 直达连接队列，会绕过
-      // nextDbAfter 的 SELECT 跟踪，Router 的库号就永远停在旧值
-      const reply: RespValue = await session.getRouter().execute(['SELECT', db.toString()], 5000);
-      if (!selectSucceeded(textOf(reply), reply instanceof RespErrorReply)) {
+      // SELECT 的执行与 +OK 判定在引擎内完成；Router 的库号由下面显式推进，
+      // 不依赖 execute 内部的隐式 observe
+      const ok: boolean = await ValueEngine.select(this.formatSessionId(), db);
+      if (!ok) {
         this.dbSwitchStatus = '切换失败：服务端未确认 SELECT ' + db.toString();
         return;
       }
@@ -3588,13 +3570,21 @@ struct Index {
     const seq: number = this.infoSeq + 1;
     this.infoSeq = seq;
     this.serverLoading = true;
+    const profile: ConnectionProfile | null = this.activeProfile();
+    const cluster: boolean = profile !== null && profile.topology === TOPO_CLUSTER;
+    const engineId: string = this.formatSessionId();
     try {
-      const reply: RespValue = await this.serverCommand(['INFO'], 5000, session);
+      const probe: ServerProbeResult = await ServerEngine.probe(engineId, cluster);
       if (seq !== this.infoSeq) {
         return;
       }
-      const text: string = textOf(reply);
-      this.serverSnapshot = parseInfo(text);
+      if (!probe.ok) {
+        throw new Error(probe.errorMessage);
+      }
+      this.serverSnapshot = probe.snapshot;
+      this.serverNodes = probe.nodes;
+      this.dbSize = probe.dbSize;
+      this.serverDbTotal = probe.dbTotal;
       // 概览页本来就要取 INFO，顺手把连接列表悬浮卡片的信息刷新掉
       const active: ConnEntry | null = this.entryOf(this.sessionId);
       if (active !== null &&
@@ -3623,33 +3613,9 @@ struct Index {
       }
       const reason: string = infoBlockReason((err as Error).message);
       this.serverStatus = reason.length > 0 ? reason : 'INFO 读取失败：' + (err as Error).message;
-    }
-    try {
-      const size: RespValue = await this.serverCommand(['DBSIZE'], 3000, session);
-      if (seq === this.infoSeq && size instanceof RespInteger) {
-        this.dbSize = size.value;
-      }
-    } catch (err) {
-      if (seq === this.infoSeq) {
-        this.dbSize = -1;
-      }
-    }
-    const profile: ConnectionProfile | null = this.activeProfile();
-    if (profile !== null && profile.topology === TOPO_CLUSTER) {
-      try {
-        const nodes: RespValue = await this.serverCommand(['CLUSTER', 'NODES'], 5000, session);
-        if (seq === this.infoSeq) {
-          this.serverNodes = parseClusterNodes(textOf(nodes));
-        }
-      } catch (err) {
-        if (seq === this.infoSeq) {
-          this.serverNodes = [];
-        }
-      }
-    } else if (seq === this.infoSeq) {
+      this.dbSize = -1;
       this.serverNodes = [];
-    }
-    if (seq === this.infoSeq) {
+    }    if (seq === this.infoSeq) {
       this.serverLoading = false;
     }
   }
@@ -3682,6 +3648,7 @@ struct Index {
       trend: this.serverTrend,
       status: this.serverStatus,
       dbSize: this.dbSize,
+      dbTotal: this.serverDbTotal,
       activeDb: this.serverActiveDb,
       clusterNodes: this.serverNodes,
       loading: this.serverLoading,

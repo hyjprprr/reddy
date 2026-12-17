@@ -1,4 +1,4 @@
-package reddy_engine
+package reddy_engine.core
 
 import std.collection.ArrayList
 

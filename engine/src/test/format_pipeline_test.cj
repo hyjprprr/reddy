@@ -1,6 +1,6 @@
 package reddy_engine.test
 
-import reddy_engine.utf8Encode
+import reddy_engine.core.utf8Encode
 import reddy_engine.format.*
 import std.collection.ArrayList
 import std.collection.HashMap

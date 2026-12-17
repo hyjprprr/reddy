@@ -317,3 +317,8 @@ export function runFormatSelfCheck(): Promise<FormatSelfCheckItem[]> {
       return out;
     });
 }
+
+/** 通用异步通道：与格式化共用 requestId → 回调映射，值页/元信息也走同一条路。 */
+export function engineAsync(requestId: string, start: () => string, timeoutMs: number): Promise<string> {
+  return FormatAsyncHub.sendRaw(requestId, start, timeoutMs);
+}

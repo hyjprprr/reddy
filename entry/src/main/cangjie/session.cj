@@ -632,7 +632,7 @@ func executeBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs
     return results.toArray()
 }
 
-class KeyMeta {
+class SessionKeyMeta {
     let key: String
     let valueType: String
     let ttl: Int64
@@ -644,9 +644,9 @@ class KeyMeta {
     }
 }
 
-func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<KeyMeta> {
+func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<SessionKeyMeta> {
     let client = requireClient(id)
-    let result = ArrayList<KeyMeta>()
+    let result = ArrayList<SessionKeyMeta>()
     for (key in keys) {
         let typeReply = executeRaw(client, CommandType.TYPE, singleArg(key), timeoutMs)
         var typeName = typeReply.toString()
@@ -660,7 +660,7 @@ func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<
         } catch (err: Exception) {
             ttl = -1
         }
-        result.add(KeyMeta(key, typeName, ttl))
+        result.add(SessionKeyMeta(key, typeName, ttl))
     }
     return result.toArray()
 }

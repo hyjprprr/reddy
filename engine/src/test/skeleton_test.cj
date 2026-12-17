@@ -1,7 +1,7 @@
 package reddy_engine.test
 
+import reddy_engine.*
 import reddy_engine.format.*
-import reddy_engine.data.*
 import reddy_engine.shell.*
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -19,10 +19,11 @@ func testFormatSkeletonExposesKnownFormats(): Unit {
 
 @Test
 func testDataSkeletonPageRequest(): Unit {
-    let request = PageRequest("user:1", "0", 64)
-    @Expect(request.key, "user:1")
+    let request = PageRequest.first(64)
+    request.cursor = "0"
     @Expect(request.cursor, "0")
-    @Expect(request.count, 64)
+    @Expect(request.offset, 0)
+    @Expect(request.limit, 64)
     @Expect(knownTypes().contains(T_UNKNOWN), true)
 }
 

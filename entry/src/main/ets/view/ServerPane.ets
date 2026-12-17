@@ -1,7 +1,7 @@
 import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
 import { EmptyState } from './ShellParts';
 import {
-  ServerSnapshot, KeyspaceStat, ClusterNodeView, allKeyspaces, dbNumber
+  ServerSnapshot, KeyspaceStat, ClusterNodeView, InfoField, allKeyspaces, dbNumber
 } from '../data/ServerInfo';
 import { ServerTrend, TrendSample } from '../data/ServerTrend';
 import { formatBytes } from '../format/Limits';
@@ -14,17 +14,28 @@ import { CONTROL_H, RADIUS_MICRO, RADIUS_CONTROL, RADIUS_CARD } from './UiMetric
  * 上每行只塞得下三张，第四张孤零零掉到下一行，是之前 3+1 残缺布局的根因。
  */
 @Builder
-function metricCard(label: string, value: string, hint: string, scale: number) {
+function metricCard(label: string, value: string, hint: string, scale: number, scrollValue: boolean = false) {
   Column({ space: 4 }) {
     Text(label)
       .fontSize(scaledFont(10, scale))
       .fontColor($r('app.color.text_secondary'))
-    Text(value)
-      .fontSize(scaledFont(16, scale))
-      .fontWeight(FontWeight.Medium)
-      .fontColor($r('app.color.text_primary'))
-      .maxLines(1)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
+    if (scrollValue) {
+      // 长文本（如操作系统版本）超出时自动跑马灯，不截断、不占用手势
+      Text(value)
+        .fontSize(scaledFont(16, scale))
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.MARQUEE })
+        .marqueeOptions({ start: true, step: 2, loop: -1, fromStart: true, delay: 800 })
+    } else {
+      Text(value)
+        .fontSize(scaledFont(16, scale))
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('app.color.text_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
     if (hint.length > 0) {
       Text(hint)
         .fontSize(scaledFont(9, scale))
@@ -46,7 +57,7 @@ function metricGrid(cards: string[][], scale: number) {
   Grid() {
     ForEach(cards, (card: string[]) => {
       GridItem() {
-        metricCard(card[0], card[1], card[2], scale)
+        metricCard(card[0], card[1], card[2], scale, card.length > 3 && card[3] === 'scroll')
       }
     }, (card: string[], index: number) => 'metric-' + index.toString())
   }
@@ -70,6 +81,8 @@ export struct ServerPane {
   @Prop trend: ServerTrend = new ServerTrend();
   @Prop status: string = '';
   @Prop dbSize: number = -1;
+  /** 服务端配置的逻辑库总数；-1 表示 CONFIG 不可用，退回非空库数。 */
+  @Prop dbTotal: number = -1;
   /** 当前会话所在逻辑库号，Keyspace 表格据此高亮当前库行。 */
   @Prop activeDb: number = 0;
   @Prop clusterNodes: ClusterNodeView[] = [];
@@ -93,6 +106,62 @@ export struct ServerPane {
     return this.snapshot.hitRate < 0 ? '—' : (this.snapshot.hitRate * 100).toFixed(1) + '%';
   }
 
+  /** 该库的 dbN_distrib_* 分组（Redis 8）。 */
+  private distributionOf(db: string): InfoField[] {
+    for (let i: number = 0; i < this.snapshot.distributions.length; i++) {
+      if (this.snapshot.distributions[i].db === db) {
+        return this.snapshot.distributions[i].groups;
+      }
+    }
+    return [];
+  }
+
+  /** 分布分组的键数：把 `2=1,4=2` 这类桶的计数相加。 */
+  private groupKeyCount(value: string): number {
+    let total: number = 0;
+    const buckets: string[] = value.split(',');
+    for (let i: number = 0; i < buckets.length; i++) {
+      const parts: string[] = buckets[i].split('=');
+      if (parts.length !== 2) {
+        continue;
+      }
+      const count: number = Number(parts[1]);
+      if (isFinite(count)) {
+        total += count;
+      }
+    }
+    return total;
+  }
+
+  /** 表格行：真实库行后紧跟它的分布分组行，统一按库/键数/过期/平均 TTL 展示。 */
+  private flatKeyspaces(): KeyspaceStat[] {
+    const out: KeyspaceStat[] = [];
+    const bases: KeyspaceStat[] = allKeyspaces(this.snapshot.keyspaces);
+    for (let i: number = 0; i < bases.length; i++) {
+      const base: KeyspaceStat = bases[i];
+      out.push(base);
+      const groups: InfoField[] = this.distributionOf(base.db);
+      for (let g: number = 0; g < groups.length; g++) {
+        const group: InfoField = groups[g];
+        const row: KeyspaceStat = new KeyspaceStat(base.db + '_distrib_' + group.key);
+        row.keys = this.groupKeyCount(group.value);
+        row.expires = base.expires;
+        row.avgTtl = base.avgTtl;
+        out.push(row);
+      }
+    }
+    return out;
+  }
+
+  private currentHasKeyspace(): boolean {
+    for (let i: number = 0; i < this.snapshot.keyspaces.length; i++) {
+      if (dbNumber(this.snapshot.keyspaces[i].db) === this.activeDb) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   @Builder
   keyspaceRow(stat: KeyspaceStat) {
     Row({ space: 8 }) {
@@ -101,15 +170,16 @@ export struct ServerPane {
         .fontFamily('HarmonyOS Sans Mono')
         .fontColor($r('app.color.accent'))
         .fontWeight(dbNumber(stat.db) === this.activeDb ? FontWeight.Medium : FontWeight.Normal)
-        .width(60)
+        .width(150)
+        .maxLines(1)
       Text(this.unknown(stat.keys))
         .fontSize(scaledFont(11, this.fontScale))
         .fontColor($r('app.color.text_primary'))
-        .width(64)
+        .width(48)
       Text(this.unknown(stat.expires))
         .fontSize(scaledFont(11, this.fontScale))
         .fontColor($r('app.color.text_secondary'))
-        .width(64)
+        .width(48)
       Text(this.unknown(stat.avgTtl))
         .fontSize(scaledFont(11, this.fontScale))
         .fontColor($r('app.color.text_tertiary'))
@@ -289,8 +359,10 @@ export struct ServerPane {
                 }
                 Blank()
                 Text('db' + this.activeDb.toString() +
-                  (this.snapshot.keyspaces.length > 0
-                    ? ' / ' + this.snapshot.keyspaces.length.toString() + ' 库' : ''))
+                  (this.dbTotal > 0
+                    ? ' / ' + this.dbTotal.toString() + ' 库'
+                    : (this.snapshot.keyspaces.length > 0
+                      ? ' / ' + this.snapshot.keyspaces.length.toString() + ' 个非空库' : '')))
                   .fontSize(scaledFont(10, this.fontScale))
                   .fontColor($r('app.color.text_tertiary'))
               }
@@ -311,7 +383,7 @@ export struct ServerPane {
                     ['角色', this.snapshot.role.length > 0 ? this.snapshot.role : '—',
                       '端口 ' + (this.snapshot.port.length > 0 ? this.snapshot.port : '—')],
                     ['运行时长', this.unknown(this.snapshot.uptimeSeconds) + ' s', 'uptime_in_seconds'],
-                    ['操作系统', this.snapshot.os.length > 0 ? this.snapshot.os : '—', 'os']
+                    ['操作系统', this.snapshot.os.length > 0 ? this.snapshot.os : '—', 'os', 'scroll']
                   ], this.fontScale)
                 }
                 .width('100%')
@@ -338,20 +410,39 @@ export struct ServerPane {
               .alignItems(HorizontalAlign.Start)
             }
 
-            if (this.snapshot.keyspaces.length > 0) {
+            if (this.snapshot.keyspaces.length > 0 || !this.currentHasKeyspace()) {
               Column({ space: 4 }) {
                 Text('Keyspace')
                   .fontSize(scaledFont(11, this.fontScale))
                   .fontColor($r('app.color.text_secondary'))
                 Row({ space: 8 }) {
-                  Text('库').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary')).width(60)
-                  Text('键数').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary')).width(64)
-                  Text('过期').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary')).width(64)
+                  Text('库').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary')).width(150)
+                  Text('键数').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary')).width(48)
+                  Text('过期').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary')).width(48)
                   Text('平均 TTL').fontSize(scaledFont(9.5, this.fontScale)).fontColor($r('app.color.text_tertiary'))
                 }
-                ForEach(allKeyspaces(this.snapshot.keyspaces), (stat: KeyspaceStat) => {
+                ForEach(this.flatKeyspaces(), (stat: KeyspaceStat) => {
                   this.keyspaceRow(stat)
                 }, (stat: KeyspaceStat) => 'db-' + stat.db)
+                if (!this.currentHasKeyspace()) {
+                  Column({ space: 2 }) {
+                    Row({ space: 8 }) {
+                      Text('db' + this.activeDb.toString() + ' · 当前')
+                        .fontSize(scaledFont(11, this.fontScale))
+                        .fontColor($r('app.color.accent'))
+                        .fontWeight(FontWeight.Medium)
+                        .width(60)
+                      Text('无键')
+                        .fontSize(scaledFont(11, this.fontScale))
+                        .fontColor($r('app.color.text_tertiary'))
+                    }
+                    .width('100%')
+                    .padding({ top: 5, bottom: 5, left: 4, right: 4 })
+                    .backgroundColor($r('app.color.accent_soft'))
+                    .borderRadius(RADIUS_MICRO)
+                  }
+                  .width('100%')
+                }
               }
               .width('100%')
               .alignItems(HorizontalAlign.Start)

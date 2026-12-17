@@ -279,4 +279,31 @@ export declare function cjFormatClose(requestId: string): string
 export declare function cjFormatCell(requestId: string, text: string, format: string, layer: number): string
 export declare function cjFormatSelfCheck(requestId: string): string
 
+export interface CangjieSelfCheckItem {
+  name: string
+  ok: boolean
+  detail: string
+  category: string
+}
+
+export interface CangjieValueSelfCheckResult {
+  ok: boolean
+  items: CangjieSelfCheckItem[]
+  summary: string
+  errorCode: string
+  errorMessage: string
+}
+
+export declare function cjValueSelfCheck(sessionId: string, hasJson: boolean, prefix: string): string
+
+export declare function cjValueMeta(requestId: string, sessionId: string, keys: string[], hasJson: boolean): string
+
+export declare function cjServerProbe(requestId: string, sessionId: string, cluster: boolean): string
+
+export declare function cjSessionSelect(requestId: string, sessionId: string, db: number): string
+
+export declare function cjValuePage(requestId: string, sessionId: string, hasJson: boolean, key: string,
+  rawType: string, typeId: string, encoding: string, cursor: string, offset: number, limit: number,
+  pattern: string, order: string, desc: boolean, override: string): string
+
 export declare function cjFormatRememberMessage(requestId: string): string

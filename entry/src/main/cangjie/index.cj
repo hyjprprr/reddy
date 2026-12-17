@@ -5,6 +5,7 @@ import ohos.ark_interop.JSContext
 import ohos.ark_interop.JSCallInfo
 import ohos.ark_interop.JSValue
 import std.collection.ArrayList
+import reddy_engine.core.*
 import stdx.net.tls.*
 import stdx.net.tls.common.*
 import stdx.crypto.x509.*
@@ -12,6 +13,7 @@ import stdx.crypto.common.*
 import redis_sdk.client.*
 import redis_sdk.client.api.*
 import reddy_engine.*
+import reddy_engine.core.*
 
 func cjAddImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let a: Float64 = callInfo[0].toNumber()
@@ -518,7 +520,7 @@ func cjSessionExecuteBatchImpl(runtime: JSContext, callInfo: JSCallInfo): JSValu
     }
 }
 
-func keyMetaResult(runtime: JSContext, ok: Bool, items: Array<KeyMeta>, code: String, message: String): JSValue {
+func keyMetaResult(runtime: JSContext, ok: Bool, items: Array<SessionKeyMeta>, code: String, message: String): JSValue {
     let values = ArrayList<JSValue>()
     for (item in items) {
         let obj = runtime.object()
@@ -551,8 +553,8 @@ func cjSessionKeyMetaImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
 }
 
-func emptyKeyMeta(): Array<KeyMeta> {
-    return ArrayList<KeyMeta>().toArray()
+func emptyKeyMeta(): Array<SessionKeyMeta> {
+    return ArrayList<SessionKeyMeta>().toArray()
 }
 
 func subEventResult(runtime: JSContext, ok: Bool, kind: String, channel: String, message: String, code: String,
@@ -820,5 +822,10 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjFormatClose"] = runtime.function(cjFormatCloseImpl).toJSValue()
         exports["cjFormatCell"] = runtime.function(cjFormatCellImpl).toJSValue()
         exports["cjFormatSelfCheck"] = runtime.function(cjFormatSelfCheckImpl).toJSValue()
+        exports["cjValueSelfCheck"] = runtime.function(cjValueSelfCheckImpl).toJSValue()
+        exports["cjValueMeta"] = runtime.function(cjValueMetaImpl).toJSValue()
+        exports["cjValuePage"] = runtime.function(cjValuePageImpl).toJSValue()
+        exports["cjServerProbe"] = runtime.function(cjServerProbeImpl).toJSValue()
+        exports["cjSessionSelect"] = runtime.function(cjSessionSelectImpl).toJSValue()
         ()
 }

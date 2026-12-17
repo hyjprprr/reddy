@@ -1,4 +1,4 @@
-﻿> 分组与 `design.md` 的波次对应：1=W0，2=W1，3=W2，4=W3，5=W4，6=W5，7=W6，8=W7。
+> 分组与 `design.md` 的波次对应：1=W0，2=W1，3=W2，4=W3，5=W4，6=W5，7=W6，8=W7。
 
 ## 1. W0 Spike 与基线
 
@@ -31,15 +31,15 @@
 
 ## 4. W3 值模型与连接适配迁移
 
-- [ ] 4.1 迁移 `DataTypes`、`RespRead`、类型判定与 Handler 注册表（含 HLL/bitmap/geo/stream 特判），验证判定用例集与现有实现一致，且不拉取全量值（以命令计数断言）
-- [ ] 4.2 迁移各类型 Handler 的分页读值与写回操作（string/hash/list/set/zset/stream/bitmap/HLL/geo），实现整页 `ValuePage` 出口，验证每类型读首页、续页、写回后返回新视图
-- [ ] 4.3 实现键元信息整页读取（类型、编码、TTL、体积估算）在引擎内部闭环，验证单次调用返回整页、键被删除时标注为不存在且 TTL 不显示为永久
-- [ ] 4.4 迁移服务概览解析（INFO / DBSIZE / CLUSTER NODES）与趋势数据，验证缺失字段降级展示、集群节点列表完整
-- [ ] 4.5 实现值出口的只读约束与类型不匹配错误语义，验证只读模式下写操作被本地拒绝且服务端未收到命令
-- [ ] 4.6 迁入 `service/session` 剩余适配层：`ConnectionOptions`（参数规范化/PEM 处理）、`Handshake`（错误分类）、`Router`（拓扑对界）、`DbSwitch`（库候选与切库判定）、`SessionExecutor`（批量执行适配），验证四种拓扑建连错误码与切库断言与现有实现一致
-- [ ] 4.7 迁移数据自检（`DataSelfCheck`）到引擎并接入诊断页，验证可达/不可达两种场景报告完整返回、单项失败不中断（对应 `cangjie-value-model` 的「数据自检」要求）
-- [ ] 4.8 改造 `pages/Index.ets` 与 `view` 的值/概览/切库调用点为异步整页模型，把页面内的命令编排（`INFO`/`DBSIZE`/`SELECT`/keyspace 解析）收敛到引擎出口，验证真机：键列表 24 键、值可读、写入后无需手动刷新即可见、切库后列表与终端同步
-- [ ] 4.9 删除 `tools/verify-data.mjs`、`tools/verify-server.mjs` 及其生成目录（断言已在 4.1–4.4 的仓颉用例覆盖），验证 `tools/cj-test.ps1` 全绿且无脚本仍被 README/CI 引用
+- [x] 4.1 迁移 `DataTypes`、`RespRead`、类型判定与 Handler 注册表（含 HLL/bitmap/geo/stream 特判），验证判定用例集与现有实现一致，且不拉取全量值（以命令计数断言）
+- [x] 4.2 迁移各类型 Handler 的分页读值与写回操作（string/hash/list/set/zset/stream/bitmap/HLL/geo），实现整页 `ValuePage` 出口，验证每类型读首页、续页、写回后返回新视图
+- [x] 4.3 实现键元信息整页读取（类型、编码、TTL、体积估算）在引擎内部闭环，验证单次调用返回整页、键被删除时标注为不存在且 TTL 不显示为永久
+- [x] 4.4 迁移服务概览解析（INFO / DBSIZE / CLUSTER NODES）与趋势数据，验证缺失字段降级展示、集群节点列表完整
+- [x] 4.5 实现值出口的只读约束与类型不匹配错误语义，验证只读模式下写操作被本地拒绝且服务端未收到命令
+- [x] 4.6 迁入 `service/session` 剩余适配层：`ConnectionOptions`（参数规范化/PEM 处理）、`Handshake`（错误分类）、`Router`（拓扑对界）、`DbSwitch`（库候选与切库判定）、`SessionExecutor`（批量执行适配），验证四种拓扑建连错误码与切库断言与现有实现一致
+- [x] 4.7 迁移数据自检（`DataSelfCheck`）到引擎并接入诊断页，验证可达/不可达两种场景报告完整返回、单项失败不中断（对应 `cangjie-value-model` 的「数据自检」要求）
+- [x] 4.8 改造 `pages/Index.ets` 与 `view` 的值/概览/切库调用点为异步整页模型，把页面内的命令编排（`INFO`/`DBSIZE`/`SELECT`/keyspace 解析）收敛到引擎出口，验证真机：键列表 24 键、值可读、写入后无需手动刷新即可见、切库后列表与终端同步
+- [x] 4.9 删除 `tools/verify-data.mjs`、`tools/verify-server.mjs` 及其生成目录（断言已在 4.1–4.4 的仓颉用例覆盖），验证 `tools/cj-test.ps1` 全绿且无脚本仍被 README/CI 引用
 
 ## 5. W4 外壳模型与控制台迁移
 

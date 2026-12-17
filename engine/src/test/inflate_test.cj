@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.core.*
 import reddy_engine.format.*
 import std.unittest.*
 import std.unittest.testmacro.*

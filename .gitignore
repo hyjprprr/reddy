@@ -103,7 +103,6 @@ desktop.ini
 *~
 
 # 数据层单测/压测的临时转译产物（可随时手删）
-/.verify-data
 /.verify-bench
 /.verify-format
 /.verify-shell
