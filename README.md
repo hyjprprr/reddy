@@ -105,6 +105,20 @@ powershell -File tools/sign-use.ps1 -Device MatePad-11.5S
 
 > `local.properties` 保存本机 SDK / 工具链绝对路径，`entry/build` 下的 `BuildProfile` 由 hvigor 在构建时生成，二者均不入库。
 
+## 构建与分发
+
+按 ABI 构建统一走一个入口，默认只产出真机/发布用的 arm64：
+
+```bash
+powershell -File tools/build-abi.ps1               # 默认 arm64-v8a
+powershell -File tools/build-abi.ps1 -Abi x86_64   # 仅模拟器开发
+```
+
+- 产物归档到 `dist/reddy-<version>-<abi>.hap`，两份产物互不覆盖。
+- 构建时脚本会临时收窄 `cangjieOptions.abiFilters` 并暂存另一架构的 `entry/libs`，结束后自动恢复；仓库默认配置只保留 `arm64-v8a`。
+- `x86_64` 仅用于模拟器开发，不具备真机运行能力；发布与分发只取 `arm64-v8a`。
+- CI 的 `cangjie-hap` 任务按 `arm64-v8a` / `x86_64` 矩阵分别产出并上传归档。
+
 ## 仓颉后端
 
 除 ArkUI 界面与纯展示逻辑外，连接相关的后端能力全部由仓颉引擎承担（ArkTS 侧不再保留

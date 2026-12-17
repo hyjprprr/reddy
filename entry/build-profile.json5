@@ -4,8 +4,7 @@
     "cangjieOptions": {
       "path": "./cjpm.toml",
       "abiFilters": [
-        "arm64-v8a",
-        "x86_64"
+        "arm64-v8a"
       ],
       // 不收集 SDK 运行时库：真机系统已提供 libcangjie-runtime.so 与
       // libohos.ark_interop.so；SDK 里的是 14 KB 的 mock 存根，打进包会因缺符号
