@@ -1,3 +1,4 @@
+import { utf8Encode, utf8Decode, hasInvalidUtf8 } from '../common/utils/Utf8Text';
 /**
  * 值编码 / 类型的初步判断（纯函数，无网络、无 UI）。
  *
@@ -9,7 +10,6 @@
  * 这里挑出唯一一枚过线的结论做成角标；没有结论就老实写「文本」，不硬猜。
  */
 
-import { utf8Encode } from '../domain/resp/Utf8';
 import { looksBinary, ProbePipeline, bestCandidate } from './Probe';
 import { magicId } from './Magic';
 import { KIND_FALLBACK } from './FormatTypes';

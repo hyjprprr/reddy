@@ -1,8 +1,8 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import {
   PageRequest, ValueView, ValueRow, WriteOp, W_SET, W_TTL,
   T_STRING, T_JSON, SIZE_BYTES
 } from '../DataTypes';
-import { RespValue, RespBulk } from '../../domain/resp/RespValue';
 import { at, intOf, textOf, errorText, isError } from '../RespRead';
 import { ValueHandler } from '../Handler';
 import { truncationHint } from '../../format/Limits';
@@ -44,7 +44,7 @@ export class StringHandler extends ValueHandler {
     ];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_STRING);
     view.label = this.label();
     view.columns = ['值'];
@@ -54,8 +54,8 @@ export class StringHandler extends ValueHandler {
     }
     const total: number = intOf(replies[0]);
     view.total = total;
-    const chunk: RespValue | null = at(replies, 1);
-    view.text = chunk instanceof RespBulk ? (chunk as RespBulk).text() : textOf(chunk === null ? replies[0] : chunk);
+    const chunk: CangjieWireNode | null = at(replies, 1);
+    view.text = textOf(chunk === null ? replies[0] : chunk);
     if (chunk !== null && isError(chunk)) {
       view.note = errorText(chunk);
       view.text = '';
@@ -110,11 +110,11 @@ export class JsonHandler extends ValueHandler {
     return [['JSON.GET', key]];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_JSON);
     view.label = this.label();
     view.columns = ['JSON'];
-    const reply: RespValue | null = at(replies, 0);
+    const reply: CangjieWireNode | null = at(replies, 0);
     if (reply === null) {
       return view;
     }

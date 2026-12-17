@@ -8,14 +8,15 @@ import { CangjieSession } from '../service/session/CangjieSession';
 import { stateLabel } from '../service/session/ConnectionState';
 import { ConnectionProfile } from '../storage/ConnectionProfile';
 import { ProfileStore, profileId } from '../storage/ProfileStore';
-import { replyText } from '../domain/resp/ReplyText';
 import {
   cjSubCloseValue, cjSubCreateModeTlsValue, cjSubCreateModeValue, cjSubSubscribeValue, CangjieSessionState
 } from '../cj/CangjieBridge';
 import { DataSelfCheck } from '../data/DataSelfCheck';
 import { cangjieSessionProbe, CangjieProbeResult } from '../service/session/CangjieProbe';
+import { CangjieWireNode } from '../cj/CangjieBridge';
+import { replyText } from '../cj/WireReplyText';
+import { isError, textOf } from '../data/RespRead';
 import { FormatSelfCheck } from '../format/FormatSelfCheck';
-import { RespValue, RespBulk, RespErrorReply } from '../domain/resp/RespValue';
 import common from '@ohos.app.ability.common';
 import { toastDone, toastFail } from './ActionToast';
 
@@ -252,21 +253,21 @@ export struct DiagPane {
 
       const key: string = 'reddy:selfcheck:' + Date.now().toString();
       await router.execute(['SET', key, 'hello'], 5000);
-      const got: RespValue = await router.execute(['GET', key], 5000);
+      const got: CangjieWireNode = await router.execute(['GET', key], 5000);
       lines.push('SET/GET → ' + replyText(got));
-      const removed: RespValue = await router.execute(['DEL', key], 5000);
+      const removed: CangjieWireNode = await router.execute(['DEL', key], 5000);
       lines.push('DEL → ' + replyText(removed) + '（探针键已清理）');
 
       const origin: number = router.currentDb();
-      const size: RespValue = await router.execute(['DBSIZE'], 5000);
+      const size: CangjieWireNode = await router.execute(['DBSIZE'], 5000);
       lines.push('DBSIZE(db' + origin.toString() + ') → ' + replyText(size));
 
       const target: number = origin === 2 ? 3 : 2;
-      const switched: RespValue = await router.execute(['SELECT', target.toString()], 5000);
-      if (switched instanceof RespErrorReply) {
+      const switched: CangjieWireNode = await router.execute(['SELECT', target.toString()], 5000);
+      if (isError(switched)) {
         lines.push('SELECT ' + target.toString() + ' → ' + replyText(switched) + '（集群仅支持 db0）');
       } else {
-        const size2: RespValue = await router.execute(['DBSIZE'], 5000);
+        const size2: CangjieWireNode = await router.execute(['DBSIZE'], 5000);
         lines.push('SELECT ' + target.toString() + ' → 当前 db' + router.currentDb().toString() +
           '，DBSIZE → ' + replyText(size2));
         await router.execute(['SELECT', origin.toString()], 5000);
@@ -274,15 +275,15 @@ export struct DiagPane {
       }
 
       const startedAt: number = Date.now();
-      const tasks: Promise<RespValue>[] = [];
+      const tasks: Promise<CangjieWireNode>[] = [];
       for (let i: number = 0; i < 100; i++) {
         tasks.push(router.execute(['ECHO', i.toString()], 5000));
       }
-      const replies: RespValue[] = await Promise.all(tasks);
+      const replies: CangjieWireNode[] = await Promise.all(tasks);
       let ordered: number = 0;
       for (let i: number = 0; i < replies.length; i++) {
-        const reply: RespValue = replies[i];
-        if (reply instanceof RespBulk && reply.text() === i.toString()) {
+        const reply: CangjieWireNode = replies[i];
+        if (reply.t === 'b' && textOf(reply) === i.toString()) {
           ordered += 1;
         }
       }

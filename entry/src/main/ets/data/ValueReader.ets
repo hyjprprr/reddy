@@ -1,12 +1,12 @@
+import { CangjieWireNode } from '../cj/CangjieBridge';
 import { KeyMeta, PageRequest, ValueView } from './DataTypes';
 import { HandlerRegistry, TypeSample } from './HandlerRegistry';
 import { ValueHandler } from './Handler';
-import { RespValue } from '../domain/resp/RespValue';
 import { canSwitchView } from './ValueActions';
 
 /** 只暴露数据层需要的执行能力，便于用假执行器做单测。 */
 export interface BatchExecutor {
-  executeBatch(commands: string[][], timeoutMs?: number): Promise<RespValue[]>;
+  executeBatch(commands: string[][], timeoutMs?: number): Promise<CangjieWireNode[]>;
 }
 
 /**
@@ -53,7 +53,7 @@ export class ValueReader {
       view.note = '该类型暂无内容视图';
       return view;
     }
-    const replies: RespValue[] = await this.executor.executeBatch(commands, this.timeoutMs);
+    const replies: CangjieWireNode[] = await this.executor.executeBatch(commands, this.timeoutMs);
     const view: ValueView = handler.decode(replies, page);
     view.type = handler.id();
     return view;

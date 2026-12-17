@@ -1,8 +1,8 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_REMOVE, W_TTL,
   T_STREAM, SIZE_COUNT
 } from '../DataTypes';
-import { RespValue, RespArray, RespMap } from '../../domain/resp/RespValue';
 import { at, intOf, itemsOf, mapEntriesOf, textOf, errorText, isError, pairsOf } from '../RespRead';
 import { ValueHandler } from '../Handler';
 
@@ -43,7 +43,7 @@ export class StreamHandler extends ValueHandler {
     ];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_STREAM);
     view.label = this.label();
     view.columns = ['消息 ID', '字段'];
@@ -54,13 +54,13 @@ export class StreamHandler extends ValueHandler {
     const total: number = intOf(replies[0]);
     view.total = total;
 
-    const range: RespValue | null = at(replies, 1);
+    const range: CangjieWireNode | null = at(replies, 1);
     if (range !== null && !isError(range)) {
-      const messages: RespValue[] = itemsOf(range);
+      const messages: CangjieWireNode[] = itemsOf(range);
       for (let i: number = page.offset; i < messages.length && view.rows.length < page.limit; i++) {
-        const pair: RespValue[] = itemsOf(messages[i]);
+        const pair: CangjieWireNode[] = itemsOf(messages[i]);
         const id: string = textOf(pair.length > 0 ? pair[0] : messages[i]);
-        const fields: RespValue[] = pair.length > 1 ? itemsOf(pair[1]) : [];
+        const fields: CangjieWireNode[] = pair.length > 1 ? itemsOf(pair[1]) : [];
         view.rows.push(new ValueRow(id, [id, joinFields(fields)], true));
       }
       view.hasMore = total > page.offset + view.rows.length;
@@ -68,7 +68,7 @@ export class StreamHandler extends ValueHandler {
       view.note = errorText(range);
     }
 
-    const groups: RespValue | null = at(replies, 2);
+    const groups: CangjieWireNode | null = at(replies, 2);
     view.note = this.describeGroups(groups, view.note);
     return view;
   }
@@ -80,7 +80,7 @@ export class StreamHandler extends ValueHandler {
    * RESP2 下 `XINFO GROUPS` 返回字段值扁平数组，RESP3 下是 map；两种都解，
    * 否则换个协议版本整段摘要就变成空白。
    */
-  private describeGroups(reply: RespValue | null, prefix: string): string {
+  private describeGroups(reply: CangjieWireNode | null, prefix: string): string {
     if (reply === null) {
       return prefix;
     }
@@ -88,15 +88,15 @@ export class StreamHandler extends ValueHandler {
       // 键不是 stream 时这里会是 WRONGTYPE，把原文带回上层更利于定位
       return prefix.length > 0 ? prefix + ' · ' + errorText(reply) : errorText(reply);
     }
-    const groups: RespValue[] = itemsOf(reply);
+    const groups: CangjieWireNode[] = itemsOf(reply);
     if (groups.length === 0) {
       return prefix.length > 0 ? prefix : '无消费组';
     }
     const lines: string[] = [];
     for (let i: number = 0; i < groups.length; i++) {
-      const entry: RespValue = groups[i];
-      const flat: RespValue[] = entry instanceof RespMap ? mapEntriesOf(entry) : itemsOf(entry);
-      const pairs: RespValue[][] = pairsOf(flat);
+      const entry: CangjieWireNode = groups[i];
+      const flat: CangjieWireNode[] = entry.t === 'm' ? mapEntriesOf(entry) : itemsOf(entry);
+      const pairs: CangjieWireNode[][] = pairsOf(flat);
       let name: string = '';
       let consumers: number = 0;
       let pending: number = 0;
@@ -136,8 +136,8 @@ export class StreamHandler extends ValueHandler {
 }
 
 /** stream 消息的字段是扁平 [名, 值, 名, 值…]，拼成 `a=1 b=2`。 */
-function joinFields(fields: RespValue[]): string {
-  const pairs: RespValue[][] = pairsOf(fields);
+function joinFields(fields: CangjieWireNode[]): string {
+  const pairs: CangjieWireNode[][] = pairsOf(fields);
   const parts: string[] = [];
   for (let i: number = 0; i < pairs.length; i++) {
     parts.push(textOf(pairs[i][0]) + '=' + textOf(pairs[i][1]));
@@ -146,10 +146,10 @@ function joinFields(fields: RespValue[]): string {
 }
 
 /** 供单测直接验证扁平/映射两种消费组形态。 */
-export function decodeGroupEntry(entry: RespValue): string {
-  const flat: RespValue[] = entry instanceof RespArray || entry instanceof RespMap
-    ? (entry instanceof RespMap ? mapEntriesOf(entry) : itemsOf(entry)) : [];
-  const pairs: RespValue[][] = pairsOf(flat);
+export function decodeGroupEntry(entry: CangjieWireNode): string {
+  const flat: CangjieWireNode[] = (entry.t === 'array' || entry.t === 'm')
+    ? (entry.t === 'm' ? mapEntriesOf(entry) : itemsOf(entry)) : [];
+  const pairs: CangjieWireNode[][] = pairsOf(flat);
   const parts: string[] = [];
   for (let i: number = 0; i < pairs.length; i++) {
     parts.push(textOf(pairs[i][0]) + '=' + textOf(pairs[i][1]));

@@ -1,3 +1,4 @@
+import { utf8Encode, utf8Decode, hasInvalidUtf8 } from '../common/utils/Utf8Text';
 /**
  * 单元格值的结构化查看：把一段「已经拿到的字符串」渲染成可切格式的 FormatState。
  *
@@ -14,7 +15,6 @@ import {
 import { ProbePipeline, bestCandidate } from './Probe';
 import { ChainResult, DecodeChain, stepLabel } from './DecodeChain';
 import { parseJson, flattenJson, JsonParseResult, J_OBJECT, J_ARRAY } from './JsonTree';
-import { utf8Encode } from '../domain/resp/Utf8';
 import { codecUtf8, codecBase64 } from './Codec';
 import { hexDump } from './Hex';
 import { formatBytes } from './Limits';

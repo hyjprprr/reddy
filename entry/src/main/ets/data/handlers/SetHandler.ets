@@ -1,8 +1,8 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_TTL,
   T_SET, SIZE_COUNT
 } from '../DataTypes';
-import { RespValue } from '../../domain/resp/RespValue';
 import { at, intOf, itemsOf, textOf, errorText, isError } from '../RespRead';
 import { ValueHandler } from '../Handler';
 
@@ -38,7 +38,7 @@ export class SetHandler extends ValueHandler {
     return [['SCARD', key], scan];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_SET);
     view.label = this.label();
     view.columns = ['成员'];
@@ -47,7 +47,7 @@ export class SetHandler extends ValueHandler {
       return view;
     }
     view.total = intOf(replies[0]);
-    const scan: RespValue | null = at(replies, 1);
+    const scan: CangjieWireNode | null = at(replies, 1);
     if (scan === null) {
       return view;
     }
@@ -55,9 +55,9 @@ export class SetHandler extends ValueHandler {
       view.note = errorText(scan);
       return view;
     }
-    const parts: RespValue[] = itemsOf(scan);
+    const parts: CangjieWireNode[] = itemsOf(scan);
     const cursor: string = textOf(parts.length > 0 ? parts[0] : scan);
-    const members: RespValue[] = parts.length > 1 ? itemsOf(parts[1]) : [];
+    const members: CangjieWireNode[] = parts.length > 1 ? itemsOf(parts[1]) : [];
     for (let i: number = 0; i < members.length; i++) {
       const member: string = textOf(members[i]);
       view.rows.push(new ValueRow(member, [member], true));

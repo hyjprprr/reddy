@@ -22,7 +22,6 @@ import { defaultExpanded } from '../shell/KeyTree';
 import {
   toggleExpanded, moveNode, addFolder, renameFolder, deleteFolder, folderSubtreeIds
 } from '../shell/ConnGroup';
-import { RespValue, RespInteger, RespErrorReply } from '../domain/resp/RespValue';
 import { Logger } from '../common/logger/Logger';
 import { curves, componentUtils, KeyboardAvoidMode } from '@kit.ArkUI';
 import { fileIo as fs } from '@kit.CoreFileKit';
@@ -67,12 +66,10 @@ import {
 } from '../service/settings/SettingsModel';
 import { parseRefreshSeconds } from '../service/settings/RefreshInterval';
 import { FONT_SCALE_KEY, fontScaleFor, scaledFont } from '../format/FontScale';
-import {
-  setReadOnlyGuard, needsConfirm, commandName, confirmScope, isWriteCommand
-} from '../domain/policy/CommandPolicy';
+import { needsConfirm, commandName, confirmScope, isWriteCommand } from '../service/session/CommandGuard';
 import { window } from '@kit.ArkUI';
 import { systemDateTime } from '@kit.BasicServicesKit';
-import { itemsOf, textOf, intOf } from '../data/RespRead';
+import { itemsOf, textOf, intOf, isError } from '../data/RespRead';
 import { HandlerRegistry, TypeSample } from '../data/HandlerRegistry';
 import { ValueHandler } from '../data/Handler';
 import { ValueEngine } from '../data/ValueEngine';
@@ -113,7 +110,7 @@ import {
   cjConnCloseValue, cjConnDrainStatesValue, cjCmdExecuteValue, cjValueKeyMetaValue,
   cjConnOpenModeTlsValue, cjConnOpenModeValue, cjConnOpenTlsValue, cjConnOpenValue,
   cjKeyScanPageValue, cjConnSetReadOnlyValue, CangjieKeyMetaItem,
-  CangjieKeyMetaReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState
+  CangjieKeyMetaReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState, CangjieWireNode
 } from '../cj/CangjieBridge';
 import {
   DropdownPanel, ModalCard, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_DB, OVERLAY_CONTEXT,
@@ -1218,7 +1215,6 @@ struct Index {
       this.resetKeys();
       // 先复位再按新连接的设置重设；未连接时不能沿用上一条的只读护栏
       this.currentReadOnly = false;
-      setReadOnlyGuard(false);
       this.closeCjConsole();
     }
     // 只有「会话确实还是这一条」才直接跳键列表：列表里的 ok 只是上次成功的
@@ -1371,7 +1367,6 @@ struct Index {
       this.connPhase = CONN_CONNECTED;
       // 连接级只读：命令出口按当前连接取值，切换连接时即时覆盖
       this.currentReadOnly = SettingsStore.resolveBoolean(KEY_READ_ONLY, profile.id);
-      setReadOnlyGuard(this.currentReadOnly);
       this.connStatus = '已连接 ' + profile.describe();
       this.syncEntries();
       this.resetKeys();
@@ -1457,7 +1452,6 @@ struct Index {
       this.connPhase = CONN_IDLE;
       this.connStatus = '未连接';
       this.currentReadOnly = false;
-      setReadOnlyGuard(false);
       this.resetKeys();
     }
     await this.loadProfiles();
@@ -1983,7 +1977,7 @@ struct Index {
             metaCommands.push(['TYPE', names[i]]);
             metaCommands.push(['TTL', names[i]]);
           }
-          const metaReplies: RespValue[] = await session.executeBatch(metaCommands, 5000);
+          const metaReplies: CangjieWireNode[] = await session.executeBatch(metaCommands, 5000);
           for (let i: number = 0; i < names.length; i++) {
             const type: string = textOf(metaReplies[i * 2]);
             const ttl: number = intOf(metaReplies[i * 2 + 1]);
@@ -2011,13 +2005,13 @@ struct Index {
         if (match.length > 0) {
           args.push('MATCH', match);
         }
-        const reply: RespValue = await session.execute(args, 5000);
-        const parts: RespValue[] = itemsOf(reply);
+        const reply: CangjieWireNode = await session.execute(args, 5000);
+        const parts: CangjieWireNode[] = itemsOf(reply);
         if (parts.length < 2) {
           throw new Error('SCAN 回复格式异常');
         }
         nextCursor = textOf(parts[0]);
-        const names: RespValue[] = itemsOf(parts[1]);
+        const names: CangjieWireNode[] = itemsOf(parts[1]);
         if (names.length > 0) {
           const metaCommands: string[][] = [];
           const keys: string[] = [];
@@ -2030,7 +2024,7 @@ struct Index {
             metaCommands.push(['TYPE', key]);
             metaCommands.push(['TTL', key]);
           }
-          const metaReplies: RespValue[] = await session.executeBatch(metaCommands, 5000);
+          const metaReplies: CangjieWireNode[] = await session.executeBatch(metaCommands, 5000);
           for (let i: number = 0; i < keys.length; i++) {
             const type: string = textOf(metaReplies[i * 2]);
             const ttl: number = intOf(metaReplies[i * 2 + 1]);
@@ -2394,10 +2388,10 @@ struct Index {
   }
 
   /** 单条命令出口：优先走终端仓颉会话，否则走主仓颉会话。 */
-  private async serverCommand(args: string[], timeoutMs: number, session: RedisSession): Promise<RespValue> {
+  private async serverCommand(args: string[], timeoutMs: number, session: RedisSession): Promise<CangjieWireNode> {
     if (this.cjConsoleId.length > 0) {
       const executor: CangjieBatchExecutor = new CangjieBatchExecutor(this.cjConsoleId);
-      const replies: RespValue[] = await executor.executeBatch([args], timeoutMs);
+      const replies: CangjieWireNode[] = await executor.executeBatch([args], timeoutMs);
       if (replies.length === 0) {
         throw new Error('仓颉命令无返回');
       }
@@ -2823,9 +2817,10 @@ struct Index {
       let count: number = 0;
       if (name === 'FLUSHDB' || name === 'FLUSHALL') {
         try {
-          const probe: RespValue = await session.execute(['DBSIZE'], 3000);
-          if (probe instanceof RespInteger) {
-            count = probe.value;
+          const probe: CangjieWireNode = await session.execute(['DBSIZE'], 3000);
+          count = intOf(probe);
+          if (count < 0) {
+            count = 0;
           }
         } catch (err) {
           // DBSIZE 不可用（权限/禁用）时仍可确认，只是不显示键数
@@ -2864,7 +2859,7 @@ struct Index {
     }
     this.consoleBusy = true;
     try {
-      const reply: RespValue = await session.getRouter().execute(args, 8000);
+      const reply: CangjieWireNode = await session.getRouter().execute(args, 8000);
       this.pushConsole([textLine(this.consoleDbTag() + text, 'cmd')].concat(replyLines(reply)));
       // 走到这里说明命令确实下发到连接了，才计入快捷指令；解析失败、
       // 未连接、取消确认、只读拦截都在更早的分支返回，不会执行到这一行。
@@ -2924,7 +2919,7 @@ struct Index {
   }
 
   /** 结构化回复版本：Stream 时间线与消费组要解析数组/字段对。 */
-  private async pubsubExecuteRaw(args: string[]): Promise<RespValue> {
+  private async pubsubExecuteRaw(args: string[]): Promise<CangjieWireNode> {
     const session: RedisSession | null = this.session;
     if (session === null || !this.connected) {
       throw new Error('未连接');
@@ -2932,9 +2927,9 @@ struct Index {
     if (this.currentReadOnly && isWriteCommand(args)) {
       throw new Error('只读模式已开启');
     }
-    const reply: RespValue = await this.serverCommand(args, 8000, session);
-    if (reply instanceof RespErrorReply) {
-      throw new Error(reply.message);
+    const reply: CangjieWireNode = await this.serverCommand(args, 8000, session);
+    if (isError(reply)) {
+      throw new Error(textOf(reply));
     }
     return reply;
   }
@@ -3832,7 +3827,6 @@ struct Index {
                   value: '确认开启',
                   action: () => {
                     this.currentReadOnly = true;
-                    setReadOnlyGuard(true);
                     if (this.cjConsoleId.length > 0) {
                       cjConnSetReadOnlyValue(this.cjConsoleId, true);
                     }
@@ -3843,7 +3837,6 @@ struct Index {
               });
             } else {
               this.currentReadOnly = false;
-              setReadOnlyGuard(false);
               if (this.cjConsoleId.length > 0) {
                 cjConnSetReadOnlyValue(this.cjConsoleId, false);
               }
@@ -3901,7 +3894,7 @@ struct Index {
           currentDb: this.currentDb,
           connectionKey: this.pubsubConnectionKey(),
           execute: (args: string[]): Promise<string> => this.pubsubExecute(args),
-          executeRaw: (args: string[]): Promise<RespValue> => this.pubsubExecuteRaw(args)
+          executeRaw: (args: string[]): Promise<CangjieWireNode> => this.pubsubExecuteRaw(args)
         })
       }
       .width('100%')

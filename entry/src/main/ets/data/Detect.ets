@@ -8,7 +8,7 @@
  * 或非法 UTF-8 序列（仅高位字节不算，合法中文不能被误伤）。
  */
 
-import { hasInvalidUtf8 } from '../domain/resp/Utf8';
+import { hasInvalidUtf8 } from '../common/utils/Utf8Text';
 
 const HLL_MAGIC: string = 'HYLL';
 

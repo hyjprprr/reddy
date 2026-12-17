@@ -1,5 +1,5 @@
+import { CangjieWireNode } from '../cj/CangjieBridge';
 import { PageRequest, ValueView, WriteOp } from './DataTypes';
-import { RespValue } from '../domain/resp/RespValue';
 
 /**
  * 一类数据结构的读写契约。
@@ -28,7 +28,7 @@ export abstract class ValueHandler {
   /** 读一页所需的命令，按顺序发送，解码时按同一顺序取用。 */
   abstract readPlan(key: string, page: PageRequest): string[][];
   /** 把 `readPlan` 的回复解成视图。回复可能含错误，必须自行降级而不是抛异常。 */
-  abstract decode(replies: RespValue[], page: PageRequest): ValueView;
+  abstract decode(replies: CangjieWireNode[], page: PageRequest): ValueView;
   /** 写入命令；不支持的操作返回空数组，由 `ValueWriter` 转成明确的「不支持」而不是静默成功。 */
   abstract writePlan(op: WriteOp): string[][];
 }

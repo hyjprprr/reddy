@@ -1,8 +1,8 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_TRIM, W_TTL,
   T_LIST, SIZE_COUNT
 } from '../DataTypes';
-import { RespValue } from '../../domain/resp/RespValue';
 import { at, intOf, itemsOf, textOf, errorText, isError } from '../RespRead';
 import { ValueHandler } from '../Handler';
 
@@ -39,7 +39,7 @@ export class ListHandler extends ValueHandler {
     ];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_LIST);
     view.label = this.label();
     view.columns = ['#', '值'];
@@ -49,7 +49,7 @@ export class ListHandler extends ValueHandler {
     }
     const total: number = intOf(replies[0]);
     view.total = total;
-    const slice: RespValue | null = at(replies, 1);
+    const slice: CangjieWireNode | null = at(replies, 1);
     if (slice === null) {
       return view;
     }
@@ -57,7 +57,7 @@ export class ListHandler extends ValueHandler {
       view.note = errorText(slice);
       return view;
     }
-    const items: RespValue[] = itemsOf(slice);
+    const items: CangjieWireNode[] = itemsOf(slice);
     for (let i: number = 0; i < items.length; i++) {
       const index: number = page.offset + i;
       view.rows.push(new ValueRow(index.toString(), [index.toString(), textOf(items[i])], true));

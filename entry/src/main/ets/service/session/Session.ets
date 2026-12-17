@@ -1,8 +1,8 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import { ConnectionOptions } from './ConnectionOptions';
 import { HandshakeResult } from './Handshake';
 import { CommandRouter } from './Router';
 import { StateListener } from './ConnectionState';
-import { RespValue } from '../../domain/resp/RespValue';
 
 /**
  * 会话接口。
@@ -15,9 +15,9 @@ export interface RedisSession {
   /** 建立连接并完成握手。失败时抛出带分类的 `HandshakeError`。 */
   connectWith(options: ConnectionOptions): Promise<HandshakeResult>;
   getRouter(): CommandRouter;
-  execute(args: string[], timeoutMs?: number): Promise<RespValue>;
+  execute(args: string[], timeoutMs?: number): Promise<CangjieWireNode>;
   /** 流水线：一次写出多条命令并按顺序返回回复；用于键元信息这类批量读取。 */
-  executeBatch(commands: string[][], timeoutMs?: number): Promise<RespValue[]>;
+  executeBatch(commands: string[][], timeoutMs?: number): Promise<CangjieWireNode[]>;
   ping(timeoutMs?: number): Promise<string>;
   onState(listener: StateListener): void;
   getState(): string;

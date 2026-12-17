@@ -1,9 +1,9 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_TTL,
   T_BITMAP, T_HLL, SIZE_BYTES
 } from '../DataTypes';
-import { RespValue, RespBulk } from '../../domain/resp/RespValue';
-import { at, intOf, errorText, isError, textOf } from '../RespRead';
+import { at, bulkBytes, intOf, errorText, isError, textOf } from '../RespRead';
 import { ValueHandler } from '../Handler';
 
 /** 位矩阵单次最多渲染的字节数：256 字节 = 2048 个位，足够看清结构，又不至于刷屏。 */
@@ -46,7 +46,7 @@ export class BitmapHandler extends ValueHandler {
     ];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_BITMAP);
     view.label = this.label();
     view.columns = ['字节偏移', '位（高位在左）', '置位数'];
@@ -56,15 +56,15 @@ export class BitmapHandler extends ValueHandler {
     }
     const bytes: number = intOf(replies[0]);
     view.total = bytes * 8;
-    const countReply: RespValue | null = at(replies, 1);
+    const countReply: CangjieWireNode | null = at(replies, 1);
     const setBits: number = countReply === null || isError(countReply) ? -1 : intOf(countReply);
 
-    const chunk: RespValue | null = at(replies, 2);
+    const chunk: CangjieWireNode | null = at(replies, 2);
     if (chunk === null || isError(chunk)) {
       view.note = chunk === null ? '' : errorText(chunk);
       return view;
     }
-    const raw: Uint8Array = chunk instanceof RespBulk ? (chunk as RespBulk).bytes : new Uint8Array(0);
+    const raw: Uint8Array = bulkBytes(chunk);
     let ones: number = 0;
     for (let i: number = 0; i < raw.length; i++) {
       const bits: string = binaryOf(raw[i]);
@@ -144,7 +144,7 @@ export class HllHandler extends ValueHandler {
     ];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_HLL);
     view.label = this.label();
     view.columns = ['估算基数'];
@@ -153,7 +153,7 @@ export class HllHandler extends ValueHandler {
       return view;
     }
     const count: number = intOf(replies[0]);
-    const bytesReply: RespValue | null = at(replies, 1);
+    const bytesReply: CangjieWireNode | null = at(replies, 1);
     const bytes: number = bytesReply === null ? -1 : intOf(bytesReply);
     view.text = count.toString();
     view.total = count;
@@ -180,6 +180,6 @@ export function bitmapByteText(byte: number): string {
   return binaryOf(byte);
 }
 
-export function firstBytes(reply: RespValue): number {
-  return reply instanceof RespBulk ? (reply as RespBulk).byteLength() : textOf(reply).length;
+export function firstBytes(reply: CangjieWireNode): number {
+  return reply.t === 'b' ? bulkBytes(reply).length : textOf(reply).length;
 }

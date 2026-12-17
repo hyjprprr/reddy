@@ -1,3 +1,4 @@
+import { CangjieWireNode } from '../cj/CangjieBridge';
 /**
  * 从 Redis 读取用于探测/展示的字节。
  *
@@ -10,8 +11,7 @@
  */
 
 import type { BatchExecutor } from '../data/ValueReader';
-import { RespValue, RespBulk } from '../domain/resp/RespValue';
-import { intOf, isError, errorText } from '../data/RespRead';
+import { bulkBytes, intOf, isError, errorText } from '../data/RespRead';
 import { FormatLimits, formatBytes } from './Limits';
 
 export class SourceChunk {
@@ -46,15 +46,12 @@ export class LoadProgress {
 
 const CHUNK: number = 512 * 1024;
 
-function bytesOf(reply: RespValue | null): Uint8Array {
-  if (reply instanceof RespBulk) {
-    return (reply as RespBulk).bytes;
-  }
-  return new Uint8Array(0);
+function bytesOf(reply: CangjieWireNode | null): Uint8Array {
+  return reply === null ? new Uint8Array(0) : bulkBytes(reply);
 }
 
 /** `intOf` 只接非空回复；这里统一把「没有回复」折成 -1，调用方按「未知长度」处理。 */
-function lengthOf(reply: RespValue | null): number {
+function lengthOf(reply: CangjieWireNode | null): number {
   return reply === null ? -1 : intOf(reply);
 }
 
@@ -88,14 +85,14 @@ export class ValueSourceReader {
     ];
     chunk.commands = commands;
     try {
-      const replies: RespValue[] = await this.executor.executeBatch(commands, 8000);
-      const lenReply: RespValue | null = replies.length > 0 ? replies[0] : null;
+      const replies: CangjieWireNode[] = await this.executor.executeBatch(commands, 8000);
+      const lenReply: CangjieWireNode | null = replies.length > 0 ? replies[0] : null;
       if (lenReply !== null && isError(lenReply)) {
         chunk.error = errorText(lenReply);
         return chunk;
       }
       chunk.total = lengthOf(lenReply);
-      const body: RespValue | null = replies.length > 1 ? replies[1] : null;
+      const body: CangjieWireNode | null = replies.length > 1 ? replies[1] : null;
       if (body !== null && isError(body)) {
         chunk.error = errorText(body);
         return chunk;
@@ -120,8 +117,8 @@ export class ValueSourceReader {
     const lengthCommand: string[][] = [['STRLEN', key]];
     chunk.commands = lengthCommand;
     try {
-      const lengthReply: RespValue[] = await this.executor.executeBatch(lengthCommand, 8000);
-      const first: RespValue | null = lengthReply.length > 0 ? lengthReply[0] : null;
+      const lengthReply: CangjieWireNode[] = await this.executor.executeBatch(lengthCommand, 8000);
+      const first: CangjieWireNode | null = lengthReply.length > 0 ? lengthReply[0] : null;
       if (first !== null && isError(first)) {
         chunk.error = errorText(first);
         return chunk;
@@ -150,8 +147,8 @@ export class ValueSourceReader {
         const stop: number = Math.min(offset + CHUNK, total) - 1;
         const commands: string[][] = [['GETRANGE', key, offset.toString(), stop.toString()]];
         chunk.commands.push(commands[0]);
-        const replies: RespValue[] = await this.executor.executeBatch(commands, 15000);
-        const reply: RespValue | null = replies.length > 0 ? replies[0] : null;
+        const replies: CangjieWireNode[] = await this.executor.executeBatch(commands, 15000);
+        const reply: CangjieWireNode | null = replies.length > 0 ? replies[0] : null;
         if (reply !== null && isError(reply)) {
           chunk.error = errorText(reply);
           return chunk;

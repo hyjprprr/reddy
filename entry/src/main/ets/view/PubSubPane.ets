@@ -25,7 +25,7 @@ import { FloatingInput } from './FloatingInput';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import {
   cjSubCloseValue, cjSubCreateModeTlsValue, cjSubCreateModeValue, cjSubSubscribeValue, cjSubUnsubscribeValue,
-  CangjieSessionState
+  CangjieSessionState, CangjieWireNode
 } from '../cj/CangjieBridge';
 import { componentUtils } from '@kit.ArkUI';
 import { formatClockMs } from '../format/TimeDisplay';
@@ -39,7 +39,6 @@ import {
 } from '../shell/StreamModel';
 import { XaddSheet } from './XaddSheet';
 
-import { RespValue, RespMap } from '../domain/resp/RespValue';
 import {
   itemsOf, pairsOf, textOf, intOf, isError, errorText, mapEntriesOf
 } from '../data/RespRead';
@@ -47,7 +46,7 @@ import {
 /** 主会话命令执行器：PUBLISH 等走它，与订阅连接隔离。 */
 export type PubSubExecutor = (args: string[]) => Promise<string>;
 /** 结构化回复执行器：Stream 需要解析数组/字段对，不能只拿文本。 */
-export type PubSubRawExecutor = (args: string[]) => Promise<RespValue>;
+export type PubSubRawExecutor = (args: string[]) => Promise<CangjieWireNode>;
 
 const MODE_CHANNEL: string = 'channel';
 const MODE_STREAM: string = 'stream';
@@ -63,7 +62,7 @@ export struct PubSubPane {
   /** 悬浮 dock 占掉的底部高度：手机端发布/追加条要落在胶囊之上。 */
   @Prop bottomInset: number = 0;
   execute: PubSubExecutor = async (): Promise<string> => '';
-  executeRaw: PubSubRawExecutor = async (): Promise<RespValue> => {
+  executeRaw: PubSubRawExecutor = async (): Promise<CangjieWireNode> => {
     throw new Error('未接入执行器');
   };
 
@@ -318,16 +317,16 @@ export struct PubSubPane {
   // ---------------------------------------------------------------- Stream
 
   /** XREVRANGE 回复 → entry 数组；RESP2 字段对与 RESP3 map 都由 RespRead 摊平。 */
-  private parseEntries(reply: RespValue): StreamEntry[] {
-    const rows: RespValue[] = itemsOf(reply);
+  private parseEntries(reply: CangjieWireNode): StreamEntry[] {
+    const rows: CangjieWireNode[] = itemsOf(reply);
     const result: StreamEntry[] = [];
     for (const row of rows) {
-      const pair: RespValue[] = itemsOf(row);
+      const pair: CangjieWireNode[] = itemsOf(row);
       if (pair.length < 2) {
         continue;
       }
       const id: string = textOf(pair[0]);
-      const fieldVals: RespValue[] = itemsOf(pair[1]);
+      const fieldVals: CangjieWireNode[] = itemsOf(pair[1]);
       const fields: string[][] = [];
       for (let i: number = 0; i + 1 < fieldVals.length; i += 2) {
         fields.push([textOf(fieldVals[i]), textOf(fieldVals[i + 1])]);
@@ -341,15 +340,15 @@ export struct PubSubPane {
    * XREADGROUP 在 RESP2 返回 `[[key, [[id, fields]...]]]`，RESP3 返回 map。
    * 统一摊平成 `[key, entries]` 对，避免 RESP3 下静默读成零条。
    */
-  private streamReadPairs(reply: RespValue): RespValue[][] {
-    const flat: RespValue[] = reply instanceof RespMap ? mapEntriesOf(reply) : itemsOf(reply);
+  private streamReadPairs(reply: CangjieWireNode): CangjieWireNode[][] {
+    const flat: CangjieWireNode[] = reply.t === 'm' ? mapEntriesOf(reply) : itemsOf(reply);
     return pairsOf(flat);
   }
 
   /** XINFO GROUPS 的一行可能是 RESP2 扁平数组，也可能是 RESP3 map。 */
-  private groupPairs(row: RespValue): string[][] {
-    const flat: RespValue[] = row instanceof RespMap ? mapEntriesOf(row) : itemsOf(row);
-    const raw: RespValue[][] = pairsOf(flat);
+  private groupPairs(row: CangjieWireNode): string[][] {
+    const flat: CangjieWireNode[] = row.t === 'm' ? mapEntriesOf(row) : itemsOf(row);
+    const raw: CangjieWireNode[][] = pairsOf(flat);
     const pairs: string[][] = [];
     for (const pair of raw) {
       if (pair.length > 1) {
@@ -373,25 +372,25 @@ export struct PubSubPane {
   private async loadStreamKeys(): Promise<void> {
     this.busy = true;
     try {
-      const scan: RespValue = await this.executeRaw(['SCAN', '0', 'COUNT', '200']);
-      const parts: RespValue[] = itemsOf(scan);
-      const names: RespValue[] = parts.length > 1 ? itemsOf(parts[1]) : [];
+      const scan: CangjieWireNode = await this.executeRaw(['SCAN', '0', 'COUNT', '200']);
+      const parts: CangjieWireNode[] = itemsOf(scan);
+      const names: CangjieWireNode[] = parts.length > 1 ? itemsOf(parts[1]) : [];
       const keys: string[] = [];
       for (const cell of names) {
         const name: string = textOf(cell);
         if (name.length === 0) {
           continue;
         }
-        const type: RespValue = await this.executeRaw(['TYPE', name]);
+        const type: CangjieWireNode = await this.executeRaw(['TYPE', name]);
         if (textOf(type) === 'stream') {
           keys.push(name);
         }
       }
       const infos: StreamKeyInfo[] = [];
       for (const name of keys) {
-        const lenReply: RespValue = await this.executeRaw(['XLEN', name]);
-        const groupReply: RespValue = await this.executeRaw(['XINFO', 'GROUPS', name]);
-        const groupRows: RespValue[] = isError(groupReply) ? [] : itemsOf(groupReply);
+        const lenReply: CangjieWireNode = await this.executeRaw(['XLEN', name]);
+        const groupReply: CangjieWireNode = await this.executeRaw(['XINFO', 'GROUPS', name]);
+        const groupRows: CangjieWireNode[] = isError(groupReply) ? [] : itemsOf(groupReply);
         infos.push(new StreamKeyInfo(name, isError(lenReply) ? 0 : intOf(lenReply), groupRows.length));
       }
       this.streamKeys = infos;
@@ -441,7 +440,7 @@ export struct PubSubPane {
   private async pollNewEntries(): Promise<void> {
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         ['XREVRANGE', this.currentKey, '+', '-', 'COUNT', '100']);
       if (isError(reply)) {
         return;
@@ -482,7 +481,7 @@ export struct PubSubPane {
     }
     this.busy = true;
     try {
-      const range: RespValue = await this.executeRaw(['XREVRANGE', name, '+', '-', 'COUNT', '100']);
+      const range: CangjieWireNode = await this.executeRaw(['XREVRANGE', name, '+', '-', 'COUNT', '100']);
       if (isError(range)) {
         this.streamStatus = '读取失败：' + errorText(range);
         this.busy = false;
@@ -490,8 +489,8 @@ export struct PubSubPane {
       }
       const loaded: StreamEntry[] = this.parseEntries(range);
 
-      const groupReply: RespValue = await this.executeRaw(['XINFO', 'GROUPS', name]);
-      const groupRows: RespValue[] = isError(groupReply) ? [] : itemsOf(groupReply);
+      const groupReply: CangjieWireNode = await this.executeRaw(['XINFO', 'GROUPS', name]);
+      const groupRows: CangjieWireNode[] = isError(groupReply) ? [] : itemsOf(groupReply);
       const groups: ConsumerGroup[] = [];
       for (const gRow of groupRows) {
         groups.push(groupFromPairs(this.groupPairs(gRow)));
@@ -525,7 +524,7 @@ export struct PubSubPane {
     const lastId: string = this.entries[this.entries.length - 1].id;
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         ['XREVRANGE', this.currentKey, '(' + lastId, '-', 'COUNT', '100']);
       if (isError(reply)) {
         this.streamStatus = '回放失败：' + errorText(reply);
@@ -552,7 +551,7 @@ export struct PubSubPane {
     }
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(xaddCommand(key.trim(), fields));
+      const reply: CangjieWireNode = await this.executeRaw(xaddCommand(key.trim(), fields));
       if (isError(reply)) {
         this.streamStatus = '追加失败：' + errorText(reply);
         toastFail(this.streamStatus);
@@ -581,16 +580,16 @@ export struct PubSubPane {
   private async loadPending(group: ConsumerGroup): Promise<void> {
     this.selectedGroup = group.name;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         ['XPENDING', this.currentKey, group.name, '-', '+', '10']);
       if (isError(reply)) {
         this.streamStatus = '读取 pending 失败：' + errorText(reply);
         return;
       }
-      const rows: RespValue[] = itemsOf(reply);
+      const rows: CangjieWireNode[] = itemsOf(reply);
       const pending: PendingEntry[] = [];
       for (const row of rows) {
-        const cells: RespValue[] = itemsOf(row);
+        const cells: CangjieWireNode[] = itemsOf(row);
         if (cells.length >= 4) {
           pending.push(new PendingEntry(textOf(cells[0]), textOf(cells[1]),
             intOf(cells[2]), intOf(cells[3])));
@@ -613,7 +612,7 @@ export struct PubSubPane {
     }
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         xackCommand(this.currentKey, group.name, id));
       if (isError(reply)) {
         this.streamStatus = '确认失败：' + errorText(reply);
@@ -656,7 +655,7 @@ export struct PubSubPane {
     }
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         xgroupCreateCommand(this.currentKey, name));
       if (isError(reply)) {
         this.consumeStatus = '创建失败：' + errorText(reply);
@@ -679,7 +678,7 @@ export struct PubSubPane {
   private async destroyGroup(g: ConsumerGroup): Promise<void> {
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         xgroupDestroyCommand(this.currentKey, g.name));
       if (isError(reply)) {
         this.consumeStatus = '删除失败：' + errorText(reply);
@@ -714,13 +713,13 @@ export struct PubSubPane {
     }
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         xreadGroupCommand(this.currentKey, this.selectedGroup,
           this.consumerName.trim(), 0, newMessages));
       if (isError(reply)) {
         this.consumeStatus = '读取失败：' + errorText(reply);
       } else {
-        const streams: RespValue[][] = this.streamReadPairs(reply);
+        const streams: CangjieWireNode[][] = this.streamReadPairs(reply);
         let read: StreamEntry[] = [];
         for (const pair of streams) {
           if (pair.length > 1) {
@@ -744,11 +743,11 @@ export struct PubSubPane {
 
   /** 只读地刷新当前消费组的 pending 计数，不改动列表选中项。 */
   private async loadPendingSummary(): Promise<void> {
-    const groupReply: RespValue = await this.executeRaw(['XINFO', 'GROUPS', this.currentKey]);
+    const groupReply: CangjieWireNode = await this.executeRaw(['XINFO', 'GROUPS', this.currentKey]);
     if (isError(groupReply)) {
       return;
     }
-    const rows: RespValue[] = itemsOf(groupReply);
+    const rows: CangjieWireNode[] = itemsOf(groupReply);
     const groups: ConsumerGroup[] = [];
     for (const gRow of rows) {
       groups.push(groupFromPairs(this.groupPairs(gRow)));
@@ -771,7 +770,7 @@ export struct PubSubPane {
     }
     this.busy = true;
     try {
-      const reply: RespValue = await this.executeRaw(
+      const reply: CangjieWireNode = await this.executeRaw(
         xclaimCommand(this.currentKey, this.selectedGroup,
           this.consumerName.trim(), 10000, [p.id]));
       if (isError(reply)) {

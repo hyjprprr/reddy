@@ -1,9 +1,9 @@
+import { CangjieWireNode } from '../cj/CangjieBridge';
 import { ValueHandler } from './Handler';
 import {
   PageRequest, ValueView, WriteOp, T_STRING, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM,
   T_BITMAP, T_HLL, T_GEO, T_JSON, T_UNKNOWN, SIZE_UNKNOWN
 } from './DataTypes';
-import { RespValue } from '../domain/resp/RespValue';
 import { isHllHead, looksBinary, looksLikeGeoScore } from './Detect';
 import { StringHandler, JsonHandler } from './handlers/StringHandler';
 import { HashHandler } from './handlers/HashHandler';
@@ -177,7 +177,7 @@ export class UnknownHandler extends ValueHandler {
     return [['TYPE', key]];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_UNKNOWN);
     view.label = this.label();
     view.note = '暂不支持该类型的内容视图，可查看元信息或删除该键';

@@ -759,6 +759,33 @@ func cjInteropBoolImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     return runtime.boolean(value).toJSValue()
 }
 
+func cjCmdIsWriteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let args = readStringArray(callInfo[0])
+    runtime.boolean(isWriteCommandArgs(args)).toJSValue()
+}
+
+func cjCmdNeedsConfirmImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let args = readStringArray(callInfo[0])
+    let strategy = callInfo[1].toString()
+    let exempt = callInfo[2].toBoolean()
+    runtime.boolean(needsConfirm(args, strategy, exempt)).toJSValue()
+}
+
+func cjCmdConfirmScopeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let args = readStringArray(callInfo[0])
+    let db = Int64(callInfo[1].toNumber())
+    let keyCount = Int64(callInfo[2].toNumber())
+    runtime.string(confirmScope(args, db, keyCount)).toJSValue()
+}
+
+func cjCmdDangerousLabelsImpl(runtime: JSContext, _: JSCallInfo): JSValue {
+    let items = ArrayList<JSValue>()
+    for (label in DANGEROUS_LABELS) {
+        items.add(runtime.string(label).toJSValue())
+    }
+    return runtime.array(items.toArray()).toJSValue()
+}
+
 func cjInteropArrayImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let values = readStringArray(callInfo[0])
     let items = ArrayList<JSValue>()
@@ -806,6 +833,10 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjSubClose"] = runtime.function(cjSubCloseImpl).toJSValue()
         exports["cjConnSetReadOnly"] = runtime.function(cjConnSetReadOnlyImpl).toJSValue()
         exports["cjConnDrainStates"] = runtime.function(cjConnDrainStatesImpl).toJSValue()
+        exports["cjCmdIsWrite"] = runtime.function(cjCmdIsWriteImpl).toJSValue()
+        exports["cjCmdNeedsConfirm"] = runtime.function(cjCmdNeedsConfirmImpl).toJSValue()
+        exports["cjCmdConfirmScope"] = runtime.function(cjCmdConfirmScopeImpl).toJSValue()
+        exports["cjCmdDangerousLabels"] = runtime.function(cjCmdDangerousLabelsImpl).toJSValue()
         exports["cjInteropBool"] = runtime.function(cjInteropBoolImpl).toJSValue()
         exports["cjInteropArray"] = runtime.function(cjInteropArrayImpl).toJSValue()
         exports["cjInteropBytes"] = runtime.function(cjInteropBytesImpl).toJSValue()
