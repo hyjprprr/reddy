@@ -7,6 +7,13 @@
  * 十类结构的命令拼装与回复解码如果只能靠真机点一遍来验，成本高到不会有人去验。
  */
 
+import { CangjieWireNode } from '../cj/CangjieBridge';
+
+/** 只暴露数据层需要的批量执行能力，便于用假执行器做单测。 */
+export interface BatchExecutor {
+  executeBatch(commands: string[][], timeoutMs?: number): Promise<CangjieWireNode[]>;
+}
+
 /** 逻辑类型：界面用于选择呈现方式。 */
 export const T_STRING: string = 'string';
 export const T_HASH: string = 'hash';

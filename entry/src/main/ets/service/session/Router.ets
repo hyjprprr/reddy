@@ -1,5 +1,4 @@
-import { CangjieWireNode } from '../../cj/CangjieBridge';
-import { isError } from '../../data/RespRead';
+﻿import { CangjieWireNode } from '../../cj/CangjieBridge';
 
 /**
  * 路由接口：Standalone / Sentinel / Cluster 对上层暴露同一组能力，
@@ -25,32 +24,3 @@ export interface CommandRouter {
   reset(): void;
 }
 
-/** 跟踪 `SELECT` 的结果，返回执行之后的库号；失败不跟随。 */
-export function nextDbAfter(currentDb: number, args: string[], reply: CangjieWireNode): number {
-  if (isError(reply)) {
-    return currentDb;
-  }
-  if (args.length !== 2) {
-    return currentDb;
-  }
-  if (args[0].toUpperCase() !== 'SELECT') {
-    return currentDb;
-  }
-  const target: number = parseDbIndex(args[1]);
-  return target >= 0 ? target : currentDb;
-}
-
-/** 只接受纯十进制数字：`SELECT -1` / `SELECT 1.0` / `SELECT 0x10` 都判为非法。 */
-export function parseDbIndex(text: string): number {
-  if (text.length === 0) {
-    return -1;
-  }
-  for (let i: number = 0; i < text.length; i++) {
-    const code: number = text.charCodeAt(i);
-    if (code < 0x30 || code > 0x39) {
-      return -1;
-    }
-  }
-  const value: number = Number(text);
-  return isFinite(value) ? value : -1;
-}

@@ -1,8 +1,9 @@
-import {
-  cjAsyncSetCallbackValue, cjFormatOpenValue, cjFormatSwitchValue, cjFormatLayerValue,
+﻿import {
+  cjFormatOpenValue, cjFormatSwitchValue, cjFormatLayerValue,
   cjFormatLoadAllValue, cjFormatRememberValue, cjFormatCloseValue, cjFormatCellValue,
   cjFormatSelfCheckValue
 } from '../cj/CangjieBridge';
+import { engineAsync, ensureAsyncBound, nextRequestId } from '../cj/EngineAsync';
 import {
   Candidate, ChainFailure, ChainStep, FormatRow, FormatState, RichLine, RichSegment
 } from './FormatTypes';
@@ -187,78 +188,38 @@ function parseReply(text: string): FormatReply {
   return reply;
 }
 
-class FormatAsyncHub {
-  private static pending: Map<string, (text: string) => void> = new Map<string, (text: string) => void>();
-  private static seq: number = 0;
-  private static bound: boolean = false;
-
-  static nextId(): string {
-    FormatAsyncHub.seq = FormatAsyncHub.seq + 1;
-    return 'fmt-' + Date.now().toString() + '-' + FormatAsyncHub.seq.toString();
-  }
-
-  static ensureBound(): void {
-    if (FormatAsyncHub.bound) {
-      return;
+function send(requestId: string, start: () => string, timeoutMs: number): Promise<FormatReply> {
+  return engineAsync(requestId, start, timeoutMs).then((text: string): FormatReply => {
+    if (text.length === 0) {
+      const reply: FormatReply = new FormatReply();
+      reply.errorCode = 'timeout';
+      reply.errorMessage = '格式化请求超时';
+      return reply;
     }
-    FormatAsyncHub.bound = true;
-    cjAsyncSetCallbackValue((requestId: string, result: string): void => {
-      const callback: ((text: string) => void) | undefined = FormatAsyncHub.pending.get(requestId);
-      if (callback !== undefined) {
-        FormatAsyncHub.pending.delete(requestId);
-        callback(result);
-      }
-    });
-  }
-
-  static sendRaw(requestId: string, start: () => string, timeoutMs: number): Promise<string> {
-    FormatAsyncHub.ensureBound();
-    return new Promise<string>((resolve: (text: string) => void) => {
-      const timer: number = setTimeout(() => {
-        FormatAsyncHub.pending.delete(requestId);
-        resolve('');
-      }, timeoutMs);
-      FormatAsyncHub.pending.set(requestId, (text: string): void => {
-        clearTimeout(timer);
-        resolve(text);
-      });
-      start();
-    });
-  }
-
-  static send(requestId: string, start: () => string, timeoutMs: number): Promise<FormatReply> {
-    return FormatAsyncHub.sendRaw(requestId, start, timeoutMs).then((text: string): FormatReply => {
-      if (text.length === 0) {
-        const reply: FormatReply = new FormatReply();
-        reply.errorCode = 'timeout';
-        reply.errorMessage = '格式化请求超时';
-        return reply;
-      }
-      return parseReply(text);
-    });
-  }
+    return parseReply(text);
+  });
 }
 
 /** 异步打开整键格式：字节读取与解析都在引擎工作线程完成。 */
 export function openFormat(requestId: string, sessionId: string, key: string, override: string,
   prefsJson: string, probeBytes: number, viewBytes: number, hardBytes: number, maxDepth: number,
   maxDecodeBytes: number): Promise<FormatReply> {
-  return FormatAsyncHub.send(requestId, (): string => {
+  return send(requestId, (): string => {
     return cjFormatOpenValue(requestId, sessionId, key, override, prefsJson, probeBytes, viewBytes,
       hardBytes, maxDepth, maxDecodeBytes);
   }, 20000);
 }
 
 export function switchFormat(requestId: string, format: string): Promise<FormatReply> {
-  return FormatAsyncHub.send(requestId, (): string => cjFormatSwitchValue(requestId, format), 15000);
+  return send(requestId, (): string => cjFormatSwitchValue(requestId, format), 15000);
 }
 
 export function layerFormat(requestId: string, layer: number): Promise<FormatReply> {
-  return FormatAsyncHub.send(requestId, (): string => cjFormatLayerValue(requestId, layer), 15000);
+  return send(requestId, (): string => cjFormatLayerValue(requestId, layer), 15000);
 }
 
 export function loadAllFormat(requestId: string): Promise<FormatReply> {
-  return FormatAsyncHub.send(requestId, (): string => cjFormatLoadAllValue(requestId), 60000);
+  return send(requestId, (): string => cjFormatLoadAllValue(requestId), 60000);
 }
 
 export function rememberFormat(requestId: string, scope: string): string {
@@ -266,14 +227,14 @@ export function rememberFormat(requestId: string, scope: string): string {
 }
 
 export function closeFormat(requestId: string): void {
-  FormatAsyncHub.ensureBound();
+  ensureAsyncBound();
   cjFormatCloseValue(requestId);
 }
 
 /** 单元格值渲染也走引擎，返回整屏 FormatState。 */
 export function renderCellFormat(requestId: string, text: string, format: string,
   layer: number): Promise<FormatReply> {
-  return FormatAsyncHub.send(requestId, (): string => {
+  return send(requestId, (): string => {
     return cjFormatCellValue(requestId, text, format, layer);
   }, 20000);
 }
@@ -299,8 +260,8 @@ export class FormatSelfCheckItem {
 
 /** 离线格式化自检：引擎逐项返回通过/失败，单项失败不影响其余项。 */
 export function runFormatSelfCheck(): Promise<FormatSelfCheckItem[]> {
-  const requestId: string = FormatAsyncHub.nextId();
-  return FormatAsyncHub.sendRaw(requestId, (): string => cjFormatSelfCheckValue(requestId), 20000)
+  const requestId: string = nextRequestId('fmt');
+  return engineAsync(requestId, (): string => cjFormatSelfCheckValue(requestId), 20000)
     .then((text: string): FormatSelfCheckItem[] => {
       const out: FormatSelfCheckItem[] = [];
       if (text.length === 0) {
@@ -318,7 +279,3 @@ export function runFormatSelfCheck(): Promise<FormatSelfCheckItem[]> {
     });
 }
 
-/** 通用异步通道：与格式化共用 requestId → 回调映射，值页/元信息也走同一条路。 */
-export function engineAsync(requestId: string, start: () => string, timeoutMs: number): Promise<string> {
-  return FormatAsyncHub.sendRaw(requestId, start, timeoutMs);
-}

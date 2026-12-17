@@ -1,4 +1,4 @@
-import display from '@ohos.display';
+﻿import display from '@ohos.display';
 import deviceInfo from '@ohos.deviceInfo';
 import common from '@ohos.app.ability.common';
 import ConfigurationConstant from '@ohos.app.ability.ConfigurationConstant';
@@ -70,8 +70,6 @@ import { needsConfirm, commandName, confirmScope, isWriteCommand } from '../serv
 import { window } from '@kit.ArkUI';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { itemsOf, textOf, intOf, isError } from '../data/RespRead';
-import { HandlerRegistry, TypeSample } from '../data/HandlerRegistry';
-import { ValueHandler } from '../data/Handler';
 import { ValueEngine } from '../data/ValueEngine';
 import { CangjieBatchExecutor, CangjieCommandExecutor } from '../cj/CangjieExecutor';
 import { CommandExecutor, ValueWriter } from '../data/ValueWriter';
@@ -94,7 +92,6 @@ import { ServerEngine, ServerProbeResult } from '../data/ServerEngine';
 import { ViewPreferences } from '../format/ViewPreferences';
 import { ViewPreferenceStore } from '../format/ViewPreferenceStore';
 import { formatTtl, TIME_RELATIVE } from '../format/TimeDisplay';
-import { scanMatch } from '../shell/KeyFilter';
 
 import { AppRail, AppTabBar, EmptyState, ErrorBanner, RailItem, SplitHandle, TopBar } from '../view/ShellParts';
 import { PubSubPane } from '../view/PubSubPane';
@@ -109,7 +106,7 @@ import { ConsolePane } from '../view/ConsolePane';
 import {
   cjConnCloseValue, cjConnDrainStatesValue, cjCmdExecuteValue, cjValueKeyMetaValue,
   cjConnOpenModeTlsValue, cjConnOpenModeValue, cjConnOpenTlsValue, cjConnOpenValue,
-  cjKeyScanPageValue, cjConnSetReadOnlyValue, CangjieKeyMetaItem,
+  cjKeyScanPageValue, cjConnSetReadOnlyValue, cjKeyScanMatchValue, CangjieKeyMetaItem,
   CangjieKeyMetaReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState, CangjieWireNode
 } from '../cj/CangjieBridge';
 import {
@@ -413,7 +410,6 @@ struct Index {
   private filterTimer: number = -1;
   /** 值详情的读取序号：快速连点不同键时只认最后打开的那一个。 */
   private valueSeq: number = 0;
-  private registry: HandlerRegistry = new HandlerRegistry(true);
   private formatController: FormatController | null = null;
   private viewPrefs: ViewPreferences = new ViewPreferences();
   private prefsReady: boolean = false;
@@ -1964,7 +1960,7 @@ struct Index {
     try {
       // reset 从 0 号游标重扫；旧模型仍持有上次游标，不能在此时复用
       const cursor: string = reset ? '0' : this.source.model.cursor;
-      const match: string = scanMatch(this.keyFilter);
+      const match: string = cjKeyScanMatchValue(this.keyFilter);
       const rows: KeyRow[] = [];
       let nextCursor: string = '0';
       if (session instanceof CangjieSession && session.topology() === TOPO_CLUSTER && reset) {
@@ -2081,14 +2077,14 @@ struct Index {
 
   /** 过滤器变化：普通关键字只改本地快照，通配符才触发服务端重扫。 */
   private onKeyFilterChange(text: string): void {
-    const oldPattern: string = scanMatch(this.keyFilter);
+    const oldPattern: string = cjKeyScanMatchValue(this.keyFilter);
     this.keyFilter = text;
     if (this.filterTimer >= 0) {
       clearTimeout(this.filterTimer);
     }
     this.filterTimer = setTimeout(() => {
       this.filterTimer = -1;
-      const nextPattern: string = scanMatch(this.keyFilter);
+      const nextPattern: string = cjKeyScanMatchValue(this.keyFilter);
       if (nextPattern !== oldPattern && this.connected && !this.demo) {
         this.scanKeys(true);
       }
@@ -2514,14 +2510,12 @@ struct Index {
     this.refreshPaused = true;
   }
 
-  private currentHandler(): ValueHandler | null {
+  private currentHandlerId(): string {
     const chosen: string = this.viewOverride();
-    const manual: ValueHandler | null = this.registry.byId(chosen);
-    if (manual !== null) {
-      return manual;
+    if (chosen.length > 0) {
+      return chosen;
     }
-    return this.registry.resolve(this.keyMeta.rawType, this.keyMeta.encoding,
-      new TypeSample(), chosen);
+    return this.keyMeta.type.length > 0 ? this.keyMeta.type : this.keyMeta.rawType;
   }
 
   private beginEdit(field: string, value: string): void {
@@ -2600,8 +2594,8 @@ struct Index {
 
   private async commitEdit(): Promise<void> {
     const session: RedisSession | null = this.session;
-    const handler: ValueHandler | null = this.currentHandler();
-    if (session === null || handler === null || this.demo) {
+    const handlerId: string = this.currentHandlerId();
+    if (session === null || handlerId.length === 0 || this.demo) {
       this.valueStatus = '当前状态不支持写入';
       toastFail(this.valueStatus);
       return;
@@ -2625,7 +2619,7 @@ struct Index {
       : new SessionCommandExecutor(session);
     const writer: ValueWriter = new ValueWriter(executor, this.currentReadOnly);
     try {
-      const outcome = await writer.apply(handler, op);
+      const outcome = await writer.apply(handlerId, op);
       const feedback: string = outcome.ok
         ? (outcome.effect.length > 0 ? outcome.effect : '已保存')
         : outcome.message;

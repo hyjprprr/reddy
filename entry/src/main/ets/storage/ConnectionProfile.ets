@@ -1,4 +1,8 @@
 import { ConnectionOptions, normalizePem } from '../service/session/ConnectionOptions';
+import {
+  cjProfileDisplayNameValue, cjProfileGroupNameValue, cjProfileNewFolderIdValue,
+  cjProfileNormalizeAliasesValue, cjProfileNormalizeFoldersValue
+} from '../cj/CangjieBridge';
 
 /**
  * 一条可持久化的连接配置。
@@ -140,12 +144,8 @@ export class TreeNodeRef {
   parentId: string = '';
 }
 
-/** 文件夹 id 生成：时间戳 + 递增序号，同毫秒内也不重号。 */
-let folderSeq: number = 0;
-
 export function newFolderId(): string {
-  folderSeq += 1;
-  return 'f' + Date.now().toString(36) + '_' + folderSeq.toString(36);
+  return cjProfileNewFolderIdValue();
 }
 
 export class ProfileDocument {
@@ -173,47 +173,23 @@ const TOPOLOGIES: string[] = ['standalone', 'sentinel', 'cluster'];
  * （都平铺在顶层，不出现文件夹）。新写入的配置统一存空串。
  */
 export const UNGROUPED: string = '未分组';
-const MAX_NAME: number = 80;
-const MAX_GROUP: number = 40;
-
 /** 显示名默认用地址，用户改名后不会被 host/port 覆盖。 */
 export function connectionDisplayName(name: string, host: string, port: number): string {
-  const trimmed: string = name.trim();
-  if (trimmed.length > 0) {
-    return trimmed.length > MAX_NAME ? trimmed.substring(0, MAX_NAME) : trimmed;
-  }
-  return host + ':' + port.toString();
+  return cjProfileDisplayNameValue(name, host, port);
 }
 
 /**
- * 分组名统一在这里夹紧。空分组存空串而不是「未分组」字面量：
- * 顶层的连接不该在配置里留下一个假分组名。
+ * 分组名统一在这里夹紧。空分组存空串而不是「未分组」字面量。
  */
 export function connectionGroupName(group: string): string {
-  const trimmed: string = group.trim();
-  if (trimmed.length === 0) {
-    return '';
-  }
-  return trimmed.length > MAX_GROUP ? trimmed.substring(0, MAX_GROUP) : trimmed;
+  return cjProfileGroupNameValue(group);
 }
 
 /**
  * 分组列表的规范化：去空白、去重、夹紧长度，并丢掉「未分组」字面量。
- *
- * 去重保留首次出现的顺序：用户先建的文件夹排在前面，这个顺序会被持久化。
  */
 export function normalizeFolders(folders: string[]): string[] {
-  const out: string[] = [];
-  for (let i: number = 0; i < folders.length; i++) {
-    const name: string = connectionGroupName(folders[i]);
-    if (name.length === 0 || name === UNGROUPED) {
-      continue;
-    }
-    if (out.indexOf(name) < 0) {
-      out.push(name);
-    }
-  }
-  return out;
+  return cjProfileNormalizeFoldersValue(folders);
 }
 
 function text(value: string | undefined): string {
@@ -227,44 +203,21 @@ function int(value: number | undefined, fallback: number): number {
   return Math.floor(value);
 }
 
-const MAX_DB_ALIAS: number = 24;
-
 /**
  * 库别名清洗：只保留 `dbN` 形式的键与非空字符串值，去空白并夹长度。
- * 与 DbSwitch 的 normalizeDbAliases 保持一致；放在 storage 层是为了避免
- * 持久化模型反向依赖连接层。旧配置没有这个字段时返回空映射。
  */
 export function normalizeAliases(raw: Object | undefined | null): Record<string, string> {
-  const out: Record<string, string> = {};
   if (raw === undefined || raw === null) {
-    return out;
+    return {};
   }
   const source = raw as Record<string, string>;
   const keys: string[] = Object.keys(source);
+  const values: string[] = [];
   for (let i: number = 0; i < keys.length; i++) {
-    const key: string = keys[i];
-    if (key.substring(0, 2) !== 'db' || key.length < 3) {
-      continue;
-    }
-    const digits: string = key.substring(2);
-    let valid: boolean = true;
-    for (let n: number = 0; n < digits.length; n++) {
-      const code: number = digits.charCodeAt(n);
-      if (code < 0x30 || code > 0x39) {
-        valid = false;
-        break;
-      }
-    }
-    if (!valid || (digits.length > 1 && digits.charAt(0) === '0')) {
-      continue;
-    }
-    const value: string = typeof source[key] === 'string' ? source[key].trim() : '';
-    if (value.length === 0) {
-      continue;
-    }
-    out[key] = value.length > MAX_DB_ALIAS ? value.substring(0, MAX_DB_ALIAS) : value;
+    const value = source[keys[i]];
+    values.push(typeof value === 'string' ? value : '');
   }
-  return out;
+  return JSON.parse(cjProfileNormalizeAliasesValue(keys, values)) as Record<string, string>;
 }
 
 function toProfile(dto: ProfileDto): ConnectionProfile | null {

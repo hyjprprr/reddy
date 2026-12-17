@@ -7,7 +7,8 @@
  * 浮层组件。
  */
 import { FormatState, RichLine } from '../format/FormatTypes';
-import { renderCellValue } from '../format/CellFormat';
+import { FormatReply, renderCellFormat } from '../format/FormatEngine';
+import { nextRequestId } from '../cj/EngineAsync';
 import { ValueProfile, profileValue } from '../format/ValueProfile';
 import {
   EF_RAW, EditorFormatResult, formatForEdit, detectBaseFormat, serializeForSave,
@@ -48,6 +49,7 @@ export class ValueOverlayModel {
   inspectFormat: FormatState = new FormatState();
   inspectProfile: ValueProfile = new ValueProfile();
   inspectFolded: string[] = [];
+  private inspectSeq: number = 0;
 
   // ---- 编辑浮层 ----
   editTitle: string = '';
@@ -84,17 +86,29 @@ export class ValueOverlayModel {
     this.inspectRaw = raw;
     this.inspectProfile = profileValue(raw);
     this.inspectFolded = [];
-    this.inspectFormat = renderCellValue(raw, '', -1);
+    this.refreshInspect('', -1);
   }
 
   switchInspectFormat(id: string): void {
     this.inspectFolded = [];
-    this.inspectFormat = renderCellValue(this.inspectRaw, id, this.inspectFormat.layer);
+    this.refreshInspect(id, this.inspectFormat.layer);
   }
 
   selectInspectLayer(layer: number): void {
     this.inspectFolded = [];
-    this.inspectFormat = renderCellValue(this.inspectRaw, '', layer);
+    this.refreshInspect('', layer);
+  }
+
+  private refreshInspect(format: string, layer: number): void {
+    this.inspectSeq = this.inspectSeq + 1;
+    const seq: number = this.inspectSeq;
+    const requestId: string = nextRequestId('cell');
+    renderCellFormat(requestId, this.inspectRaw, format, layer)
+      .then((reply: FormatReply): void => {
+        if (seq === this.inspectSeq && reply.ok) {
+          this.inspectFormat = reply.state;
+        }
+      });
   }
 
   private isInspectFolded(path: string): boolean {

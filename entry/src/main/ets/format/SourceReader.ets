@@ -1,4 +1,4 @@
-import { CangjieWireNode } from '../cj/CangjieBridge';
+﻿import { CangjieWireNode } from '../cj/CangjieBridge';
 /**
  * 从 Redis 读取用于探测/展示的字节。
  *
@@ -10,7 +10,7 @@ import { CangjieWireNode } from '../cj/CangjieBridge';
  * - 所有发出的命令都记录在 `commands` 里，自检据此断言「没有写命令」。
  */
 
-import type { BatchExecutor } from '../data/ValueReader';
+import type { BatchExecutor } from '../data/DataTypes';
 import { bulkBytes, intOf, isError, errorText } from '../data/RespRead';
 import { FormatLimits, formatBytes } from './Limits';
 

@@ -1,6 +1,6 @@
 # Reddy
 
-Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里。界面与现有数据路径由 ArkTS 实现；仓颉（Cangjie）核心已接入开源 `redis-sdk`，目前用于诊断自检中的会话探针（open / scan / readValue / execute / close）与 PING，TLS 由仓颉 `stdx` + OpenSSL 提供，主数据路径仍在逐步迁移。
+Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里。界面由 ArkTS / ArkUI 实现；连接、键浏览、值读写、终端、发布订阅与服务器概览等后端能力由仓颉（Cangjie）引擎承担，基于 `redis-sdk`，TLS 由仓颉 `stdx` + OpenSSL 提供。ArkTS 侧仅保留 UI 与纯展示逻辑，不存在数据路径回退实现。
 
 > 当前版本：`1.0.2`（release） · 许可证：MIT License
 
@@ -44,8 +44,8 @@ reddy/
 │   │   ├── view/             UI 组件（连接、键、值、设置、控制台、诊断等）
 │   │   ├── service/          连接、数据、设置与反馈服务
 │   │   ├── cj/               仓颉互操作桥接
-│   │   ├── domain/           命令策略、RESP 值模型与领域模型
-│   │   ├── format/           内容探测、JSON/YAML 树与富文本渲染
+│   │   ├── data/             值/键元信息 DTO 与数据层适配
+│   │   ├── format/           展示层格式渲染（探测与解码逻辑在仓颉引擎）
 │   │   ├── storage/          连接配置、偏好与本地存储
 │   │   ├── theme/ shell/     主题、断点与快捷键
 │   │   └── common/           日志等公共能力
@@ -53,6 +53,7 @@ reddy/
 │   ├── src/main/resources/   字符串、颜色、媒体与页面配置
 │   ├── src/test/             hypium 单元测试
 │   └── oh-package.json5      模块级依赖
+├── engine/src/               仓颉纯逻辑引擎（连接、格式化、数据、外壳与宿主端口）
 ├── third_party/              redis-sdk / hyperion 源码与 stdx 预编译件
 ├── tools/                    构建部署脚本、mock Redis、stdx 拉取与验证脚本
 ├── design/                   开发过程截图（本地参考，不入库）
@@ -181,9 +182,7 @@ powershell -File tools/redis-sentinel.ps1 stop
 UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必使用 `tools/cj-env.ps1` 指向的仓颉 SDK 1.2.0
 （与 `entry/cjpm.toml` 对齐）；不要混用 `cjc 1.2.1`，也不要收集 SDK 里的 `libohos.*` mock 存根。
 
-`tools/` 下提供按模块划分的 Node 验证脚本，例如：
-
-运行前无需连接设备；涉及真机的走查使用 `tools/ui.sh`（控件树 dump / 截图）。
+`tools/` 下的 Node 脚本覆盖可控 mock 服务端（`mock-redis.mjs` / `mock-tls.mjs`）、协议层断言（`verify-mock.mjs`）与设备走查（`ui.sh`：控件树 dump / 截图）；真机集成脚本见上。
 
 ## 第三方依赖
 
@@ -197,7 +196,7 @@ UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必�
 | `@ohos/hypium` | 1.0.25 | Apache-2.0 | 单元测试框架，仅开发期使用 |
 | `@ohos/hamock` | 1.0.0 | Apache-2.0 | 测试 mock 能力，仅开发期使用 |
 
-`@kit.*` 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。当前仓颉核心通过 `redis-sdk` 承担诊断自检中的会话探针（open / scan / readValue / execute / close）与 PING；ArkTS 侧仍保留既有 RESP/连接路由实现，主数据路径正在逐步迁移。`redis-sdk`、`hyperion` 源码位于 `third_party/`，`stdx` 预编译件随仓库提供（可用 `tools/fetch-stdx.ps1` 更新）。关于页的「第三方依赖」栏目与本表保持一致。
+`@kit.*` 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。仓颉引擎通过 `redis-sdk` 承担连接与会话、键列表、值读写、终端、概览与订阅等全部后端能力；ArkTS 侧仅保留 UI 与纯展示逻辑，不存在 ArkTS 回退实现。`redis-sdk`、`hyperion` 源码位于 `third_party/`，`stdx` 预编译件随仓库提供（可用 `tools/fetch-stdx.ps1` 更新）。关于页的「第三方依赖」栏目与本表保持一致。
 
 ## 许可
 

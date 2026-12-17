@@ -1,10 +1,12 @@
-/**
+﻿/**
  * 连接参数。
  *
  * 单独抽成一个类，而不是让 `connect()` 接八个位置参数：调用点一旦写成
  * `connect(host, port, 5000, false, 'user', 'pwd')`，就没人能看出第四位是什么，
  * 而密码和超时被写反时又不会报错——只是会连不上或认证失败。
  */
+
+import { cjConnNormalizePemValue } from '../../cj/CangjieBridge';
 
 /** 自动协商：先试 RESP3，服务端不支持则回落 RESP2。 */
 export const RESP_AUTO: string = 'auto';
@@ -16,22 +18,7 @@ export const RESP3: string = '3';
  * 空串和无法识别的文本原样返回，交给 TLS 层报错。
  */
 export function normalizePem(pem: string): string {
-  const text: string = pem.trim();
-  if (text.length === 0 || text.indexOf('\n') >= 0) {
-    return text;
-  }
-  const begin: string = '-----BEGIN CERTIFICATE-----';
-  const end: string = '-----END CERTIFICATE-----';
-  if (!text.startsWith(begin) || !text.endsWith(end)) {
-    return text;
-  }
-  const body: string = text.substring(begin.length, text.length - end.length)
-    .replace(/\s+/g, '');
-  const parts: string[] = [];
-  for (let i: number = 0; i < body.length; i += 64) {
-    parts.push(body.substring(i, i + 64));
-  }
-  return begin + '\n' + parts.join('\n') + '\n' + end;
+  return cjConnNormalizePemValue(pem);
 }
 
 export class ConnectionOptions {
@@ -75,34 +62,6 @@ export class ConnectionOptions {
 
   isSentinel(): boolean {
     return this.topology === 'sentinel';
-  }
-
-  /** `AUTH` 参数：有用户名走 ACL 形式，否则走旧式单密码形式。 */
-  authArgs(): string[] {
-    if (this.username.length > 0) {
-      return ['AUTH', this.username, this.password];
-    }
-    return ['AUTH', this.password];
-  }
-
-  /**
-   * `HELLO` 参数，有凭据时内联 `AUTH`。
-   *
-   * 内联而不是「先 AUTH 再 HELLO」：省一次往返，而且避免出现
-   * 「认证成功但 HELLO 失败」这种只完成一半的中间状态。
-   */
-  helloArgs(): string[] {
-    const args: string[] = ['HELLO', RESP3];
-    if (this.hasPassword()) {
-      args.push('AUTH');
-      args.push(this.username.length > 0 ? this.username : 'default');
-      args.push(this.password);
-    }
-    if (this.clientName.length > 0) {
-      args.push('SETNAME');
-      args.push(this.clientName);
-    }
-    return args;
   }
 
   /**

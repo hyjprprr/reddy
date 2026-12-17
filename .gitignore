@@ -84,6 +84,9 @@ ohpm-cache/
 /.codeartsdoer/skills/openspec-*/
 /.codeartsdoer/skills/ProjectSkillStatus.txt
 
+# WorkBuddy 本地会话/记忆数据，不属于源码，不入库
+/.workbuddy/
+
 # ---------------------------------------------------------------------
 # 日志与覆盖率
 # ---------------------------------------------------------------------

@@ -1,6 +1,6 @@
-import { CangjieWireNode } from '../../cj/CangjieBridge';
+﻿import { CangjieWireNode } from '../../cj/CangjieBridge';
 import { RedisSession } from './Session';
-import { BatchExecutor } from '../../data/ValueReader';
+import { BatchExecutor } from '../../data/DataTypes';
 import { CommandExecutor } from '../../data/ValueWriter';
 
 /**
@@ -28,6 +28,10 @@ export class SessionCommandExecutor implements CommandExecutor {
 
   constructor(session: RedisSession) {
     this.session = session;
+  }
+
+  engineId(): string {
+    return this.session.engineId();
   }
 
   execute(args: string[], timeoutMs?: number): Promise<CangjieWireNode> {
