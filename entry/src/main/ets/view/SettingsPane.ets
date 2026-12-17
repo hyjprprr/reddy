@@ -1288,8 +1288,8 @@ export struct SettingsPane {
           this.infoRow('运行时', 'yaml 1.10.2 · ISC')
           this.infoRow('测试框架', 'hypium 1.0.25 · hamock 1.0.0')
           this.infoRow('平台能力', 'HarmonyOS SDK（@kit.*）· Cangjie Runtime')
-          Text('仓颉核心通过 redis-sdk 承担诊断自检、终端、键列表、值读写、概览与订阅（需在连接设置中开启）；'
-            + 'TLS 由 stdx + OpenSSL 完成，未开启时仍使用 ArkTS 侧既有 RESP 与连接路由实现。'
+          Text('仓颉引擎通过 redis-sdk 承担连接与会话、诊断自检、终端、键列表、值读写、概览与订阅；'
+            + '所有连接固定走仓颉后端，不存在 ArkTS 回退实现，TLS 由 stdx + OpenSSL 完成。'
             + '运行时其余第三方库为 yaml@1.10.2（ISC），仅用于将已解析的 JSON 序列化为 YAML，'
             + '不解析用户输入的 YAML。hypium 与 hamock 均为 Apache-2.0，仅用于开发期测试，不进入发布包；'
             + '@kit.* 与仓颉运行时属于平台能力，不属于第三方依赖。')

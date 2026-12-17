@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 控制台执行出口。
  *
  * 命令切分、只读拦截、RESP 展开与 SELECT 提示都在仓颉引擎内完成；
@@ -6,7 +6,7 @@
  */
 
 import { ConsoleLine } from '../shell/ConsoleLine';
-import { engineAsync } from '../format/FormatEngine';
+import { engineAsync, nextRequestId } from '../cj/EngineAsync';
 import { cjConsoleRunValue } from '../cj/CangjieBridge';
 
 interface RawConsoleLine {
@@ -40,15 +40,8 @@ export class ConsoleExecution {
 }
 
 export class ConsoleEngine {
-  private static seq: number = 0;
-
-  private static nextId(): string {
-    ConsoleEngine.seq = ConsoleEngine.seq + 1;
-    return 'con-' + Date.now().toString() + '-' + ConsoleEngine.seq.toString();
-  }
-
   static async run(sessionId: string, line: string, readOnly: boolean): Promise<ConsoleExecution> {
-    const requestId: string = ConsoleEngine.nextId();
+    const requestId: string = nextRequestId('con');
     const text: string = await engineAsync(requestId,
       (): string => cjConsoleRunValue(requestId, sessionId, line, readOnly), 60000);
     if (text.length === 0) {

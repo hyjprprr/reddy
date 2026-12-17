@@ -1,4 +1,4 @@
-export declare function cjAdd(a: number, b: number): number
+﻿export declare function cjAdd(a: number, b: number): number
 
 export declare function cjEcho(text: string): string
 
@@ -286,6 +286,51 @@ export declare function cjFormatClose(requestId: string): string
 
 export declare function cjFormatCell(requestId: string, text: string, format: string, layer: number): string
 export declare function cjFormatSelfCheck(requestId: string): string
+
+export declare function cjValueProfile(text: string): string
+
+export declare function cjRedactArgs(args: string[]): string
+export declare function cjRedactLine(text: string): string
+export declare function cjLogCategoryLabel(category: string): string
+export declare function cjLogNormalizeCategory(category: string): string
+export declare function cjProfileNewFolderId(): string
+export declare function cjProfileDisplayName(name: string, host: string, port: number): string
+export declare function cjProfileGroupName(group: string): string
+export declare function cjProfileNormalizeFolders(folders: string[]): string
+export declare function cjProfileNormalizeAliases(keys: string[], values: string[]): string
+export declare function cjConnNormalizePem(pem: string): string
+export declare function cjDbNormalizeAliases(keys: string[], values: string[]): string
+export declare function cjDbAliasesToRecord(dbs: string[], aliases: string[]): string
+export declare function cjDbBuildEntries(aliasDbs: string[], aliasValues: string[], countDbs: string[], counts: string[], currentDb: number, maxDb: number): string
+export declare function cjDbParseKeyspace(line: string): string
+export declare function cjDbSelectSucceeded(replyText: string, isError: boolean): boolean
+export declare function cjThemeNormalize(mode: string): string
+export declare function cjThemeResolveDark(mode: string, systemDark: boolean): boolean
+export declare function cjThemeLabel(mode: string): string
+export declare function cjThemeNext(mode: string): string
+export declare function cjFontScale(pref: string): number
+export declare function cjRefreshParse(raw: string): number
+export declare function cjRefreshLabel(seconds: number): string
+export declare function cjRefreshPreset(seconds: number): boolean
+export declare function cjRefreshCountdown(seconds: number, left: number, paused: boolean): string
+export declare function cjKeyScanMatch(filter: string): string
+
+export declare function cjKeyTreeDefaultExpanded(keys: string[], types: string[], ttls: string[], sizes: string[]): string
+
+export declare function cjKeyTreeIsExpanded(expanded: string[], path: string): boolean
+
+export declare function cjKeyTreeAccordion(expanded: string[], path: string): string
+
+export declare function cjKeyTreePrefix(path: string): string
+
+export declare function cjConsoleSplit(line: string): string
+
+export declare function cjConsoleComplete(line: string, commands: string[], keys: string[]): string
+
+export declare function cjConsoleReplaceLast(line: string, candidate: string): string
+export declare function cjValueWrite(sessionId: string, handlerId: string, kind: string, key: string,
+  field: string, value: string, index: number, score: string, lat: string, ttlSeconds: number,
+  readOnly: boolean): string
 
 export interface CangjieSelfCheckItem {
   name: string

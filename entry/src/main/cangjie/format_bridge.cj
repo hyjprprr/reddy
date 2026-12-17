@@ -309,3 +309,17 @@ func cjFormatCellImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
     return runtime.string("accepted").toJSValue()
 }
+
+func valueProfileJson(profile: ValueProfile): String {
+    return "{\"encoding\":\"" + escapeBridgeJson(profile.encoding) +
+        "\",\"type\":\"" + escapeBridgeJson(profile.typeName) +
+        "\",\"typeKind\":\"" + escapeBridgeJson(profile.typeKind) +
+        "\",\"bytes\":" + profile.bytes.toString() +
+        ",\"note\":\"" + escapeBridgeJson(profile.note) + "\"}"
+}
+
+/** 值详情角标的同步出口：只在打开查看浮层时调用一次，不做高频逐行计算。 */
+func cjValueProfileImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let text = callInfo[0].toString()
+    return runtime.string(valueProfileJson(profileValue(text))).toJSValue()
+}

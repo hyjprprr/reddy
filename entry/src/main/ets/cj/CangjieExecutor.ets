@@ -1,7 +1,7 @@
-import {
+﻿import {
   CangjieBatchReply, CangjieWireNode, cjCmdExecuteBatchValue
 } from './CangjieBridge';
-import { BatchExecutor } from '../data/ValueReader';
+import { BatchExecutor } from '../data/DataTypes';
 import { CommandExecutor } from '../data/ValueWriter';
 
 /**
@@ -34,6 +34,10 @@ export class CangjieCommandExecutor implements CommandExecutor {
   constructor(sessionId: string, timeoutMs: number = 8000) {
     this.sessionId = sessionId;
     this.timeoutMs = timeoutMs;
+  }
+
+  engineId(): string {
+    return this.sessionId;
   }
 
   async execute(args: string[], timeoutMs?: number): Promise<CangjieWireNode> {

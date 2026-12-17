@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 值页/键元信息的异步出口。
  *
  * 命令编排、类型判定与解码全部在仓颉引擎内完成；这里只负责把 ArkTS 的
@@ -7,7 +7,7 @@
  */
 
 import { KeyMeta, PageRequest, ValueRow, ValueView } from '../data/DataTypes';
-import { engineAsync } from '../format/FormatEngine';
+import { engineAsync, nextRequestId } from '../cj/EngineAsync';
 import { cjConnSelectValue, cjValueMetaValue, cjValuePageValue } from '../cj/CangjieBridge';
 
 interface RawMeta {
@@ -64,15 +64,8 @@ interface RawPageReply {
 }
 
 export class ValueEngine {
-  private static seq: number = 0;
-
-  private static nextId(): string {
-    ValueEngine.seq = ValueEngine.seq + 1;
-    return 'val-' + Date.now().toString() + '-' + ValueEngine.seq.toString();
-  }
-
   static async readMeta(sessionId: string, hasJson: boolean, keys: string[]): Promise<KeyMeta[]> {
-    const requestId: string = ValueEngine.nextId();
+    const requestId: string = nextRequestId('val');
     const text: string = await engineAsync(requestId,
       (): string => cjValueMetaValue(requestId, sessionId, keys, hasJson), 15000);
     if (text.length === 0) {
@@ -103,7 +96,7 @@ export class ValueEngine {
 
   static async readPage(sessionId: string, hasJson: boolean, meta: KeyMeta, page: PageRequest,
     override: string): Promise<ValueView> {
-    const requestId: string = ValueEngine.nextId();
+    const requestId: string = nextRequestId('val');
     const text: string = await engineAsync(requestId,
       (): string => cjValuePageValue(requestId, sessionId, hasJson, meta.key, meta.rawType, meta.type,
         meta.encoding, page.cursor, page.offset, page.limit, page.match, page.order, page.desc, override),
@@ -120,7 +113,7 @@ export class ValueEngine {
 
   /** 执行 SELECT 并只认 +OK：失败时界面保持原状，不假装切过去。 */
   static async select(sessionId: string, db: number): Promise<boolean> {
-    const requestId: string = ValueEngine.nextId();
+    const requestId: string = nextRequestId('val');
     const text: string = await engineAsync(requestId,
       (): string => cjConnSelectValue(requestId, sessionId, db), 8000);
     if (text.length === 0) {

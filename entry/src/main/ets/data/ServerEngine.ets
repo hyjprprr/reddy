@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 服务概览的异步出口。
  *
  * INFO / DBSIZE / CLUSTER NODES 的执行与解析都在仓颉引擎内完成；这里只把
@@ -6,7 +6,7 @@
  */
 
 import { ClusterNodeView, DbDistribution, InfoField, InfoGroup, KeyspaceStat, ServerSnapshot } from './ServerInfo';
-import { engineAsync } from '../format/FormatEngine';
+import { engineAsync, nextRequestId } from '../cj/EngineAsync';
 import { cjServerProbeValue } from '../cj/CangjieBridge';
 
 interface RawField {
@@ -88,16 +88,9 @@ export class ServerProbeResult {
 }
 
 export class ServerEngine {
-  private static seq: number = 0;
-
-  private static nextId(): string {
-    ServerEngine.seq = ServerEngine.seq + 1;
-    return 'srv-' + Date.now().toString() + '-' + ServerEngine.seq.toString();
-  }
-
   static async probe(sessionId: string, cluster: boolean): Promise<ServerProbeResult> {
     const result: ServerProbeResult = new ServerProbeResult();
-    const requestId: string = ServerEngine.nextId();
+    const requestId: string = nextRequestId('srv');
     const text: string = await engineAsync(requestId,
       (): string => cjServerProbeValue(requestId, sessionId, cluster), 15000);
     if (text.length === 0) {

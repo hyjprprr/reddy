@@ -2,11 +2,20 @@ import {
   cjAdd, cjEcho, cjCmdConfirmScope, cjCmdDangerousLabels, cjCmdIsWrite, cjCmdNeedsConfirm, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjConnClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
-  cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjConnSelect, cjConsoleRun, cjKeyTreeFlat,
+  cjFormatSelfCheck, cjValueProfile, cjValueWrite, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjConnSelect, cjConsoleRun, cjKeyTreeFlat,
   cjConnDrainStates, cjCmdExecute, cjCmdExecuteBatch, cjConnOpen,
   cjValueKeyMeta, cjConnOpenMode, cjConnOpenModeTls, cjConnOpenTls, cjValueReadPage, cjKeyScanAllKeys, cjKeyScanPage, cjConnSetReadOnly, cjConnState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
   cjSubUnsubscribe,
+  cjKeyScanMatch, cjKeyTreeDefaultExpanded, cjKeyTreeIsExpanded, cjKeyTreeAccordion, cjKeyTreePrefix,
+  cjConsoleSplit, cjConsoleComplete, cjConsoleReplaceLast,
+  cjThemeNormalize, cjThemeResolveDark, cjThemeLabel, cjThemeNext, cjFontScale,
+  cjRefreshParse, cjRefreshLabel, cjRefreshPreset, cjRefreshCountdown,
+  cjDbNormalizeAliases, cjDbAliasesToRecord, cjDbBuildEntries, cjDbParseKeyspace, cjDbSelectSucceeded,
+  cjConnNormalizePem,
+  cjProfileNewFolderId, cjProfileDisplayName, cjProfileGroupName, cjProfileNormalizeFolders,
+  cjProfileNormalizeAliases,
+  cjRedactArgs, cjRedactLine, cjLogCategoryLabel, cjLogNormalizeCategory,
   CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
   CangjieSessionEvent, CangjieSessionStatus, CangjieStateListener, CangjieSubEvent, CangjieValuePage,
   CangjieAsyncListener
@@ -430,6 +439,16 @@ export function cjFormatSelfCheckValue(requestId: string): string {
   return cjFormatSelfCheck(requestId);
 }
 
+export function cjValueProfileValue(text: string): string {
+  return cjValueProfile(text);
+}
+
+export function cjValueWriteValue(sessionId: string, handlerId: string, kind: string, key: string,
+  field: string, value: string, index: number, score: string, lat: string, ttlSeconds: number,
+  readOnly: boolean): string {
+  return cjValueWrite(sessionId, handlerId, kind, key, field, value, index, score, lat, ttlSeconds, readOnly);
+}
+
 export function cjValueSelfCheckValue(sessionId: string, hasJson: boolean, prefix: string): CangjieValueSelfCheckResult {
   return JSON.parse(cjValueSelfCheck(sessionId, hasJson, prefix)) as CangjieValueSelfCheckResult;
 }
@@ -457,4 +476,134 @@ export function cjConsoleRunValue(requestId: string, sessionId: string, line: st
 
 export function cjKeyTreeFlatValue(requestId: string, keys: string[], types: string[], ttls: string[], sizes: string[], expanded: string[]): string {
   return cjKeyTreeFlat(requestId, keys, types, ttls, sizes, expanded);
+}
+
+export function cjKeyScanMatchValue(filter: string): string {
+  return cjKeyScanMatch(filter);
+}
+
+export function cjKeyTreeDefaultExpandedValue(keys: string[], types: string[], ttls: string[],
+  sizes: string[]): string[] {
+  return JSON.parse(cjKeyTreeDefaultExpanded(keys, types, ttls, sizes)) as string[];
+}
+
+export function cjKeyTreeIsExpandedValue(expanded: string[], path: string): boolean {
+  return cjKeyTreeIsExpanded(expanded, path);
+}
+
+export function cjKeyTreeAccordionValue(expanded: string[], path: string): string[] {
+  return JSON.parse(cjKeyTreeAccordion(expanded, path)) as string[];
+}
+
+export function cjKeyTreePrefixValue(path: string): string {
+  return cjKeyTreePrefix(path);
+}
+
+export function cjConsoleSplitValue(line: string): string {
+  return cjConsoleSplit(line);
+}
+
+export function cjConsoleCompleteValue(line: string, commands: string[], keys: string[]): string[] {
+  return JSON.parse(cjConsoleComplete(line, commands, keys)) as string[];
+}
+
+export function cjConsoleReplaceLastValue(line: string, candidate: string): string {
+  return cjConsoleReplaceLast(line, candidate);
+}
+
+export function cjThemeNormalizeValue(mode: string): string {
+  return cjThemeNormalize(mode);
+}
+
+export function cjThemeResolveDarkValue(mode: string, systemDark: boolean): boolean {
+  return cjThemeResolveDark(mode, systemDark);
+}
+
+export function cjThemeLabelValue(mode: string): string {
+  return cjThemeLabel(mode);
+}
+
+export function cjThemeNextValue(mode: string): string {
+  return cjThemeNext(mode);
+}
+
+export function cjFontScaleValue(pref: string): number {
+  return cjFontScale(pref);
+}
+
+export function cjRefreshParseValue(raw: string): number {
+  return cjRefreshParse(raw);
+}
+
+export function cjRefreshLabelValue(seconds: number): string {
+  return cjRefreshLabel(seconds);
+}
+
+export function cjRefreshPresetValue(seconds: number): boolean {
+  return cjRefreshPreset(seconds);
+}
+
+export function cjRefreshCountdownValue(seconds: number, left: number, paused: boolean): string {
+  return cjRefreshCountdown(seconds, left, paused);
+}
+
+export function cjDbNormalizeAliasesValue(keys: string[], values: string[]): string {
+  return cjDbNormalizeAliases(keys, values);
+}
+
+export function cjDbAliasesToRecordValue(dbs: string[], aliases: string[]): string {
+  return cjDbAliasesToRecord(dbs, aliases);
+}
+
+export function cjDbBuildEntriesValue(aliasDbs: string[], aliasValues: string[], countDbs: string[],
+  counts: string[], currentDb: number, maxDb: number): string {
+  return cjDbBuildEntries(aliasDbs, aliasValues, countDbs, counts, currentDb, maxDb);
+}
+
+export function cjDbParseKeyspaceValue(line: string): string {
+  return cjDbParseKeyspace(line);
+}
+
+export function cjDbSelectSucceededValue(replyText: string, isError: boolean): boolean {
+  return cjDbSelectSucceeded(replyText, isError);
+}
+
+export function cjConnNormalizePemValue(pem: string): string {
+  return cjConnNormalizePem(pem);
+}
+
+export function cjProfileNewFolderIdValue(): string {
+  return cjProfileNewFolderId();
+}
+
+export function cjProfileDisplayNameValue(name: string, host: string, port: number): string {
+  return cjProfileDisplayName(name, host, port);
+}
+
+export function cjProfileGroupNameValue(group: string): string {
+  return cjProfileGroupName(group);
+}
+
+export function cjProfileNormalizeFoldersValue(folders: string[]): string[] {
+  return JSON.parse(cjProfileNormalizeFolders(folders)) as string[];
+}
+
+export function cjProfileNormalizeAliasesValue(keys: string[], values: string[]): string {
+  return cjProfileNormalizeAliases(keys, values);
+}
+
+export function cjRedactArgsValue(args: string[]): string[] {
+  return JSON.parse(cjRedactArgs(args)) as string[];
+}
+
+export function cjRedactLineValue(text: string): string {
+  return cjRedactLine(text);
+}
+
+export function cjLogCategoryLabelValue(category: string): string {
+  return cjLogCategoryLabel(category);
+}
+
+export function cjLogNormalizeCategoryValue(category: string): string {
+  return cjLogNormalizeCategory(category);
 }

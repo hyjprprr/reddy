@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 键树异步预计算出口。
  *
  * 目录折叠/展开后，由引擎把「全部键 + 展开路径」摊成可见行；ArkTS 只把
@@ -7,7 +7,7 @@
 
 import { KeyRow } from './KeyListModel';
 import { TREE_ROW_GROUP, TREE_ROW_KEY, TreeRow } from './KeyTree';
-import { engineAsync } from '../format/FormatEngine';
+import { engineAsync, nextRequestId } from '../cj/EngineAsync';
 import { cjKeyTreeFlatValue } from '../cj/CangjieBridge';
 
 interface RawTreeRow {
@@ -27,13 +27,6 @@ interface RawTreeReply {
 }
 
 export class KeyTreeEngine {
-  private static seq: number = 0;
-
-  private static nextId(): string {
-    KeyTreeEngine.seq = KeyTreeEngine.seq + 1;
-    return 'tree-' + Date.now().toString() + '-' + KeyTreeEngine.seq.toString();
-  }
-
   static async flatten(rows: KeyRow[], expanded: string[]): Promise<TreeRow[]> {
     const keys: string[] = [];
     const types: string[] = [];
@@ -48,7 +41,7 @@ export class KeyTreeEngine {
       sizes.push(row.size.toString());
       byKey.set(row.key, row);
     }
-    const requestId: string = KeyTreeEngine.nextId();
+    const requestId: string = nextRequestId('tree');
     const text: string = await engineAsync(requestId,
       (): string => cjKeyTreeFlatValue(requestId, keys, types, ttls, sizes, expanded), 20000);
     if (text.length === 0) {

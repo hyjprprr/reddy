@@ -1,9 +1,10 @@
-package ohos_app_cangjie_entry
+﻿package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
 import std.convert.Parsable
 import reddy_engine.*
 import reddy_engine.core.*
+import reddy_engine.CommandExecutor as EngineExecutor
 import ohos.ark_interop.JSCallInfo
 import ohos.ark_interop.JSContext
 import ohos.ark_interop.JSValue
@@ -429,4 +430,159 @@ func cjKeyTreeFlatImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
             "],\"errorCode\":\"\",\"errorMessage\":\"\"}"
     }
     return runtime.string("accepted").toJSValue()
+}
+/** 单命令执行器：只在写入桥内部使用，保持 ArkTS 侧不再拼写命令。 */
+class SessionWriteExecutor <: EngineExecutor {
+    let sessionId: String
+    let timeoutMs: Int64 = 8000
+
+    init(sessionId: String) {
+        this.sessionId = sessionId
+    }
+
+    public func execute(command: Array<String>): RespValue {
+        try {
+            let messages = executeBatchOnSession(this.sessionId, [command], this.timeoutMs)
+            if (messages.size == 0) {
+                return RespError("command_failed")
+            }
+            return wireToResp(messageToWire(messages[0]))
+        } catch (err: ReadOnlyViolationException) {
+            return RespError("READONLY " + err.message)
+        } catch (err: RedisTimeoutException) {
+            return RespError("timeout " + err.message)
+        } catch (err: RedisServerReplyException) {
+            return RespError(err.reply)
+        } catch (err: Exception) {
+            return RespError(err.message)
+        }
+    }
+}
+
+func writeOutcomeJson(outcome: WriteOutcome): String {
+    return "{\"ok\":" + booleans(outcome.ok) +
+        ",\"blocked\":" + booleans(outcome.blocked) +
+        ",\"unsupported\":" + booleans(outcome.unsupported) +
+        ",\"message\":\"" + escapeBridgeJson(outcome.message) +
+        "\",\"effect\":\"" + escapeBridgeJson(outcome.effect) + "\"}"
+}
+
+/** 写回出口：命令编排、只读拦截与服务端错误归一都在引擎内完成。 */
+func cjValueWriteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let sessionId = callInfo[0].toString()
+    let handlerId = callInfo[1].toString()
+    let op = WriteOp(callInfo[2].toString(), callInfo[3].toString())
+    op.field = callInfo[4].toString()
+    op.value = callInfo[5].toString()
+    op.index = Int64(callInfo[6].toNumber())
+    op.score = callInfo[7].toString()
+    op.lat = callInfo[8].toString()
+    op.ttlSeconds = Int64(callInfo[9].toNumber())
+    let readOnly = callInfo[10].toBoolean()
+    match (handlerFor(handlerId, true)) {
+        case Some(handler) =>
+            let outcome = ValueWriter(readOnly).apply(handler, op, SessionWriteExecutor(sessionId))
+            return runtime.string(writeOutcomeJson(outcome)).toJSValue()
+        case None =>
+            let outcome = WriteOutcome.unsupportedOp("当前视图不支持该操作：" + op.kind +
+                "（类型 " + handlerId + "）")
+            return runtime.string(writeOutcomeJson(outcome)).toJSValue()
+    }
+}
+
+func stringArrayJson(values: Array<String>): String {
+    let parts = ArrayList<String>()
+    for (value in values) {
+        parts.add("\"" + escapeBridgeJson(value) + "\"")
+    }
+    return "[" + joinStrings(parts.toArray(), ",") + "]"
+}
+
+/** 键过滤：把界面输入翻译成 SCAN 模式，规则在引擎内统一。 */
+func cjKeyScanMatchImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(scanMatch(callInfo[0].toString())).toJSValue()
+}
+
+func cjKeyTreeDefaultExpandedImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let keys = readStringArray(callInfo[0])
+    let types = readStringArray(callInfo[1])
+    let ttls = readStringArray(callInfo[2])
+    let sizes = readStringArray(callInfo[3])
+    let rows = ArrayList<KeyRow>()
+    var i: Int64 = 0
+    while (i < keys.size) {
+        let ttl = if (i < ttls.size) { Int64.parse(ttls[i]) } else { -1 }
+        let size = if (i < sizes.size) { Int64.parse(sizes[i]) } else { 0 }
+        let typeName = if (i < types.size) { types[i] } else { "string" }
+        rows.add(KeyRow(keys[i], typeName, ttl, size))
+        i += 1
+    }
+    return runtime.string(stringArrayJson(defaultExpanded(rows.toArray()))).toJSValue()
+}
+
+func cjKeyTreeIsExpandedImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.boolean(isExpanded(readStringArray(callInfo[0]), callInfo[1].toString())).toJSValue()
+}
+
+func cjKeyTreeAccordionImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(stringArrayJson(accordionToggle(readStringArray(callInfo[0]),
+        callInfo[1].toString()))).toJSValue()
+}
+
+func cjKeyTreePrefixImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(keyPrefixOf(callInfo[0].toString())).toJSValue()
+}
+
+/** 控制台命令行切分与补全：引号/转义规则只在引擎内实现一次。 */
+func cjConsoleSplitImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let result = splitCommand(callInfo[0].toString())
+    return runtime.string("{\"args\":" + stringArrayJson(result.args) +
+        ",\"error\":\"" + escapeBridgeJson(result.error) + "\"}").toJSValue()
+}
+
+func cjConsoleCompleteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let candidates = completeInput(callInfo[0].toString(), readStringArray(callInfo[1]),
+        readStringArray(callInfo[2]))
+    return runtime.string(stringArrayJson(candidates)).toJSValue()
+}
+
+func cjConsoleReplaceLastImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(replaceLastToken(callInfo[0].toString(), callInfo[1].toString())).toJSValue()
+}
+
+func cjThemeNormalizeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(normalizeThemeMode(callInfo[0].toString())).toJSValue()
+}
+
+func cjThemeResolveDarkImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.boolean(resolveDark(callInfo[0].toString(), callInfo[1].toBoolean())).toJSValue()
+}
+
+func cjThemeLabelImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(themeModeLabel(callInfo[0].toString())).toJSValue()
+}
+
+func cjThemeNextImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(nextThemeMode(callInfo[0].toString())).toJSValue()
+}
+
+func cjFontScaleImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.number(fontScaleFor(callInfo[0].toString())).toJSValue()
+}
+
+func cjRefreshParseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.number(Float64(parseRefreshSeconds(callInfo[0].toString()))).toJSValue()
+}
+
+func cjRefreshLabelImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(refreshLabel(Int64(callInfo[0].toNumber()))).toJSValue()
+}
+
+func cjRefreshPresetImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.boolean(isRefreshPreset(Int64(callInfo[0].toNumber()))).toJSValue()
+}
+
+func cjRefreshCountdownImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    return runtime.string(countdownText(Int64(callInfo[0].toNumber()),
+        Int64(callInfo[1].toNumber()), callInfo[2].toBoolean())).toJSValue()
 }
