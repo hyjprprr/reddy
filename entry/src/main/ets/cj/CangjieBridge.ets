@@ -2,7 +2,7 @@ import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
-  cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjSessionSelect,
+  cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjSessionSelect, cjConsoleRun, cjKeyTreeFlat,
   cjSessionDrainStates, cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
   cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanAllKeys, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
@@ -433,4 +433,12 @@ export function cjServerProbeValue(requestId: string, sessionId: string, cluster
 }
 export function cjSessionSelectValue(requestId: string, sessionId: string, db: number): string {
   return cjSessionSelect(requestId, sessionId, db);
+}
+
+export function cjConsoleRunValue(requestId: string, sessionId: string, line: string, readOnly: boolean): string {
+  return cjConsoleRun(requestId, sessionId, line, readOnly);
+}
+
+export function cjKeyTreeFlatValue(requestId: string, keys: string[], types: string[], ttls: string[], sizes: string[], expanded: string[]): string {
+  return cjKeyTreeFlat(requestId, keys, types, ttls, sizes, expanded);
 }

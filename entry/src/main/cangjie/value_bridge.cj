@@ -360,3 +360,73 @@ func configDbTotalRaw(sessionId: String): Int64 {
     }
     return -1
 }
+func consoleLineJson(line: ConsoleLine): String {
+    return "{\"text\":\"" + escapeBridgeJson(line.text) + "\",\"kind\":\"" +
+        escapeBridgeJson(line.kind) + "\",\"indent\":" + line.indent.toString() + "}"
+}
+
+func cjConsoleRunImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let requestId = callInfo[0].toString()
+    let sessionId = callInfo[1].toString()
+    let line = callInfo[2].toString()
+    let readOnly = callInfo[3].toBoolean()
+    runFormatAsync(requestId) {
+        =>
+        let executor = SessionValueExecutor(sessionId)
+        let result = consoleRun(line, { command: Array<String> =>
+            let replies = executor.executeBatch([command])
+            if (replies.size == 0) {
+                RespError("command_failed")
+            } else {
+                replies[0]
+            }
+        }, readOnly)
+        let lines = ArrayList<String>()
+        for (item in result.lines) {
+            lines.add(consoleLineJson(item))
+        }
+        "{\"ok\":" + booleans(result.ok) + ",\"lines\":[" + joinStrings(lines.toArray(), ",") +
+            "],\"elapsedMs\":" + result.elapsedMs.toString() +
+            ",\"errorCode\":\"" + escapeBridgeJson(result.errorCode) +
+            "\",\"errorMessage\":\"" + escapeBridgeJson(result.errorMessage) + "\"}"
+    }
+    return runtime.string("accepted").toJSValue()
+}
+func keyTreeRowJson(row: KeyTreeRow): String {
+    return "{\"kind\":\"" + escapeBridgeJson(row.kind) +
+        "\",\"label\":\"" + escapeBridgeJson(row.label) +
+        "\",\"fullKey\":\"" + escapeBridgeJson(row.fullKey) +
+        "\",\"path\":\"" + escapeBridgeJson(row.path) +
+        "\",\"depth\":" + row.depth.toString() +
+        ",\"count\":" + row.count.toString() + "}"
+}
+
+/** 键树异步预计算：行数据进来，扁平可见行出去，UI 不再每次 build 重算整棵树。 */
+func cjKeyTreeFlatImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let requestId = callInfo[0].toString()
+    let keys = readStringArray(callInfo[1])
+    let types = readStringArray(callInfo[2])
+    let ttls = readStringArray(callInfo[3])
+    let sizes = readStringArray(callInfo[4])
+    let expanded = readStringArray(callInfo[5])
+    runFormatAsync(requestId) {
+        =>
+        let rows = ArrayList<KeyRow>()
+        var i: Int64 = 0
+        while (i < keys.size) {
+            let ttl = if (i < ttls.size) { Int64.parse(ttls[i]) } else { -1 }
+            let size = if (i < sizes.size) { Int64.parse(sizes[i]) } else { 0 }
+            let typeName = if (i < types.size) { types[i] } else { "string" }
+            rows.add(KeyRow(keys[i], typeName, ttl, size))
+            i += 1
+        }
+        let flat = flattenIndex(buildKeyIndex(rows.toArray()), expanded)
+        let items = ArrayList<String>()
+        for (row in flat) {
+            items.add(keyTreeRowJson(row))
+        }
+        "{\"ok\":true,\"rows\":[" + joinStrings(items.toArray(), ",") +
+            "],\"errorCode\":\"\",\"errorMessage\":\"\"}"
+    }
+    return runtime.string("accepted").toJSValue()
+}

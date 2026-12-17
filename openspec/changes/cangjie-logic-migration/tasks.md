@@ -43,13 +43,13 @@
 
 ## 5. W4 外壳模型与控制台迁移
 
-- [ ] 5.1 迁移键名前缀树与过滤（`KeyTree`、`KeyFilter`、`KeyListModel`），验证十万级键默认只产出顶层目录行、展开目录行计数与键总数一致
-- [ ] 5.2 迁移连接分组与树操作（`ConnEntry`、`ConnGroup`，含文件夹增删改移动与稳定标识），验证移动/删除非空文件夹结果与确认提示一致且无悬挂节点
-- [ ] 5.3 迁移控制台命令行切分、补全与快捷命令（`ConsoleCommand`、`ConsoleLine`、`Shortcuts`、`ConsoleShortcuts`），验证引号内空格、未闭合引号、自定义快捷来源标识
-- [ ] 5.4 实现控制台执行出口返回行模型（D11）：命令执行、`SELECT`、页面级命令均在引擎内完成解析，验证 `PING` 成功行、`BOGUS` 错误行、只读拒绝行、断开连接行四类呈现与现有控制台一致
-- [ ] 5.5 迁移订阅消息模型与流时间线模型（`PubSubModel`、`StreamModel`），验证模式命中记录正确、消息达到上限按先进先出淘汰、流分页追加不重复
-- [ ] 5.6 迁移布局断点与导航栈（`Breakpoints`、`ShellNav`、`TreeDataSource`、`KeyDataSource`），验证窗口变窄后选中对象不丢失
-- [ ] 5.7 改造 `Index.ets` 与相关 `view/*` 为整树/整页/行模型调用，删除页面内的 RESP 解析分支，验证真机 UI 回归：新建连接 → 概览 → 键列表 → 值 → 终端 `PING`→`PONG` → 订阅收发
+- [x] 5.1 迁移键名前缀树与过滤（`KeyTree`、`KeyFilter`、`KeyListModel`），验证十万级键默认只产出顶层目录行、展开目录行计数与键总数一致
+- [x] 5.2 迁移连接分组与树操作（`ConnEntry`、`ConnGroup`，含文件夹增删改移动与稳定标识），验证移动/删除非空文件夹结果与确认提示一致且无悬挂节点
+- [x] 5.3 迁移控制台命令行切分、补全与快捷命令（`ConsoleCommand`、`ConsoleLine`、`Shortcuts`、`ConsoleShortcuts`），验证引号内空格、未闭合引号、自定义快捷来源标识
+- [x] 5.4 实现控制台执行出口返回行模型（D11）：命令执行、`SELECT`、页面级命令均在引擎内完成解析，验证 `PING` 成功行、`BOGUS` 错误行、只读拒绝行、断开连接行四类呈现与现有控制台一致
+- [x] 5.5 迁移订阅消息模型与流时间线模型（`PubSubModel`、`StreamModel`），验证模式命中记录正确、消息达到上限按先进先出淘汰、流分页追加不重复
+- [x] 5.6 迁移布局断点与导航栈（`Breakpoints`、`ShellNav`、`TreeDataSource`、`KeyDataSource`），验证窗口变窄后选中对象不丢失
+- [x] 5.7 改造 `Index.ets` 与相关 `view/*` 为整树/整页/行模型调用，删除页面内的 RESP 解析分支，验证真机 UI 回归：新建连接 → 概览 → 键列表 → 值 → 终端 `PING`→`PONG` → 订阅收发
 - [ ] 5.8 删除 `tools/verify-shell.mjs`、`verify-console.mjs`、`verify-keybrowser.mjs` 等已被 `cjpm test` 覆盖的脚本及生成目录，验证 CI 单测全绿且无脚本仍被 README/CI 引用
 
 ## 6. W5 宿主能力迁移

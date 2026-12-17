@@ -172,7 +172,6 @@ UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必�
 ```bash
 node tools/verify-shell.mjs       # 外壳、导航与关于页
 node tools/verify-settings.mjs    # 设置项与持久化
-node tools/verify-keybrowser.mjs  # 键列表与分组
 ```
 
 运行前无需连接设备；涉及真机的走查使用 `tools/ui.sh`（控件树 dump / 截图）。
