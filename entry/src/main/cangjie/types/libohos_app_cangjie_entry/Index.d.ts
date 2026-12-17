@@ -261,3 +261,22 @@ export interface CangjieConsoleResult {
   errorCode: string
   errorMessage: string
 }
+
+export declare function cjFormatOpen(requestId: string, sessionId: string, key: string, override: string,
+  prefsJson: string, probeBytes: number, viewBytes: number, hardBytes: number, maxDepth: number,
+  maxDecodeBytes: number): string
+
+export declare function cjFormatSwitch(requestId: string, format: string): string
+
+export declare function cjFormatLayer(requestId: string, layer: number): string
+
+export declare function cjFormatLoadAll(requestId: string): string
+
+export declare function cjFormatRemember(requestId: string, scope: string): string
+
+export declare function cjFormatClose(requestId: string): string
+
+export declare function cjFormatCell(requestId: string, text: string, format: string, layer: number): string
+export declare function cjFormatSelfCheck(requestId: string): string
+
+export declare function cjFormatRememberMessage(requestId: string): string

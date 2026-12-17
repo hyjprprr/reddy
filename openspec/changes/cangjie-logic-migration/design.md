@@ -164,6 +164,7 @@ W0 实测结论（`devecocli build` + 解包 `libs/` 核对）：
 - [过渡类型删除过早导致编译中断] → `domain/resp`、`domain/policy`、`nodeToResp` 只在消费方迁完后删除，统一放到 W6；每波验收必须包含 `arkts_check` + `devecocli build`。
 - [控制台行模型改变错误呈现] → 行模型显式区分命令错误/连接错误，并用现有控制台样例逐条对照（`BOGUS`、只读拒绝、超时）。
 - [按 ABI 分包导致构建时间翻倍、产物混淆] → 构建入口统一封装为一条命令并强制架构标识；CI 分两个产物任务并行；未指定架构时默认 arm64 且打印提示。
+- [W2 性能基线（2026-12-17，Windows 主机 `cjpm test`）] → 1 MB JSON：`open` 0.20~0.46 s，切 JSON 86 ms、文本 3 ms、Hex 45 ms；10 万行 / 5.6 MB 文本：`open` 0.21 s；2 万行 / 1.1 MB `loadAll` 2.9 s；格式自检 1 ms。5.6 MB `loadAll` 曾触发 `OutOfMemoryError`（`runesToText`），后续「加载更多」需分段推进或下调单次上限。异步桥以 `spawn` 把计算移出主线程，主线程只承担 DTO 编码与回调，故 1 MB 同步耗时不会落在 UI 线程。复测入口：`tools/cj-test.ps1` 的 `testFormatPipelinePerfBaseline`（打印 PERF 行）。
 - [x86_64 产物不具备运行能力却被误用] → 产物名与 README 明确标注「开发用」，分发流程只取 arm64；W6 体积报告中区分两者。
 
 ## Migration Plan

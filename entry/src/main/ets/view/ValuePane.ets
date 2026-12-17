@@ -671,10 +671,38 @@ export struct ValuePane {
 
   private currentLayerBytes(): Uint8Array {
     const layer: number = this.formatState.layer < 0 ? 0 : this.formatState.layer;
-    if (layer >= this.formatState.steps.length) {
-      return new Uint8Array(0);
+    if (layer < this.formatState.steps.length && this.formatState.steps[layer].bytes.length > 0) {
+      return this.formatState.steps[layer].bytes;
     }
-    return this.formatState.steps[layer].bytes;
+    // 引擎侧返回的 state 只带渲染结果；可打印视图从十六进制正文还原字节，
+    // 避免为了一个显示偏好把整段原始字节再跨界传一遍。
+    return this.bytesFromHexText(this.formatState.text);
+  }
+
+  private bytesFromHexText(text: string): Uint8Array {
+    const values: number[] = [];
+    let hi: number = -1;
+    for (let i: number = 0; i < text.length; i++) {
+      const code: number = text.charCodeAt(i);
+      let nibble: number = -1;
+      if (code >= 48 && code <= 57) {
+        nibble = code - 48;
+      } else if (code >= 65 && code <= 70) {
+        nibble = code - 55;
+      } else if (code >= 97 && code <= 102) {
+        nibble = code - 87;
+      }
+      if (nibble < 0) {
+        continue;
+      }
+      if (hi < 0) {
+        hi = nibble;
+      } else {
+        values.push(hi * 16 + nibble);
+        hi = -1;
+      }
+    }
+    return new Uint8Array(values);
   }
 
   @Builder

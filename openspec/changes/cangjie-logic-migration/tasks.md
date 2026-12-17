@@ -4,7 +4,7 @@
 
 - [x] 1.1 验证仓颉侧获取宿主上下文的可行路径（`ohos.app.ability` / `ohos.ability` 实际签名与真机行为，覆盖 preferences、window 句柄、filesDir 三类用途），产出结论并写回 design.md D9，判定依据为真机上成功读写一条 preferences 记录并能取到窗口句柄
 - [x] 1.2 实现异步请求/应答通道原型：一个 `cjXxxBegin(requestId, payload)` + 主线程 `onResult(requestId, seq, dto)` 回调，验证 5000 次连续请求不丢回调、不重复回调，依据为原型自检输出计数一致
-- [ ] 1.3（W2 首个原型落地后补测：需仓颉侧实现才能取对照值）建立性能基线：1 MB string 的格式化（探测+解压+JSON 树）、10 万键的键树构建、以及跨界面连续切换，记录主线程阻塞时长与总耗时，写回 design.md 的 Risks 章节；基线脚本放 `tools/` 并可重复运行
+- [x] 1.3（W2 首个原型落地后补测：需仓颉侧实现才能取对照值）建立性能基线：1 MB string 的格式化（探测+解压+JSON 树）、10 万键的键树构建、以及跨界面连续切换，记录主线程阻塞时长与总耗时，写回 design.md 的 Risks 章节；基线脚本放 `tools/` 并可重复运行
 - [x] 1.4 验证按 ABI 分包的可行机制：用构建参数覆盖 `cangjieOptions.abiFilters` 与 `-p product=` 两条路径各打一次包，确认产物只含单一架构且文件名可区分，结论写回 design.md D10 并选定实现路径
 
 ## 2. W1 基础层与跨界约定
@@ -18,16 +18,16 @@
 
 ## 3. W2 格式化能力迁移
 
-- [ ] 3.1 迁移 Base64 / Hex / Codec / Limits / TimeDisplay / ValueProfile / FormatTypes 等无状态工具到 `engine/src/format`，验证与现有 `tools/verify-format.mjs` 同源的黄金样本断言全部通过（转写为 `cjpm test`）
-- [ ] 3.2 迁移严格 JSON 解析与树展开（`JsonTree`），验证包含单引号、尾随逗号、前导零、截断输入的用例集行为与现有实现一致
-- [ ] 3.3 迁移 DEFLATE / gzip / zlib 解压与安全上限逻辑（`Inflate`），验证以 `node:zlib` 产出样本对照，且解压炸弹样本被上限截断
-- [ ] 3.4 迁移魔数识别、探测流水线与置信度（`Magic`、`Probe`、`Detect` 相关部分），验证截断 JSON 不被判定为结构化成功、PNG/JPEG/PDF 魔数结论不变
-- [ ] 3.5 迁移解码链与格式记忆（`DecodeChain`、`ViewPreferences`、`CellFormat`、`RichText`、`Formatter`），实现整屏 `FormatState` 出口，验证同一份内容反复切换三种格式不产生服务端命令（以 mock Redis 命令计数断言）
-- [ ] 3.6 实现格式化异步出口（`cjFormatOpen/Switch/SelectLayer/LoadMore`）并在 `ets/format` 留薄适配，验证 1.3 基线下主线程阻塞时长显著低于同步版本
-- [ ] 3.7 改造 `value` 相关视图调用点为异步（`FormatController.switchTo/selectLayer/loadAll` 及调用它们的 view/pages 代码），验证真机上文本/JSON/十六进制/Base64 视图切换正确、快速连续切换无旧结果覆盖
-- [ ] 3.8 实现大值分批与加载更多（`SourceReader` 对应能力），验证 1 MB 值显示截断提示与实际大小，加载更多后行数正确增长
-- [ ] 3.9 迁移格式化自检（`FormatSelfCheck`）到引擎并接入诊断页，验证离线自检逐项返回通过/失败、单项失败不影响其余项（对应 `cangjie-format-pipeline` 的「格式化自检」要求）
-- [ ] 3.10 删除 `tools/verify-format.mjs` 及生成目录（黄金样本已转写为仓颉用例），验证删除后 `tools/cj-test.ps1` 仍覆盖探测、JSON、解压、解码链断言
+- [x] 3.1 迁移 Base64 / Hex / Codec / Limits / TimeDisplay / ValueProfile / FormatTypes 等无状态工具到 `engine/src/format`，验证与现有 `tools/verify-format.mjs` 同源的黄金样本断言全部通过（转写为 `cjpm test`）
+- [x] 3.2 迁移严格 JSON 解析与树展开（`JsonTree`），验证包含单引号、尾随逗号、前导零、截断输入的用例集行为与现有实现一致
+- [x] 3.3 迁移 DEFLATE / gzip / zlib 解压与安全上限逻辑（`Inflate`），验证以 `node:zlib` 产出样本对照，且解压炸弹样本被上限截断
+- [x] 3.4 迁移魔数识别、探测流水线与置信度（`Magic`、`Probe`、`Detect` 相关部分），验证截断 JSON 不被判定为结构化成功、PNG/JPEG/PDF 魔数结论不变
+- [x] 3.5 迁移解码链与格式记忆（`DecodeChain`、`ViewPreferences`、`CellFormat`、`RichText`、`Formatter`），实现整屏 `FormatState` 出口，验证同一份内容反复切换三种格式不产生服务端命令（以 mock Redis 命令计数断言）
+- [x] 3.6 实现格式化异步出口（`cjFormatOpen/Switch/SelectLayer/LoadMore`）并在 `ets/format` 留薄适配，验证 1.3 基线下主线程阻塞时长显著低于同步版本
+- [x] 3.7 改造 `value` 相关视图调用点为异步（`FormatController.switchTo/selectLayer/loadAll` 及调用它们的 view/pages 代码），验证真机上文本/JSON/十六进制/Base64 视图切换正确、快速连续切换无旧结果覆盖
+- [x] 3.8 实现大值分批与加载更多（`SourceReader` 对应能力），验证 1 MB 值显示截断提示与实际大小，加载更多后行数正确增长
+- [x] 3.9 迁移格式化自检（`FormatSelfCheck`）到引擎并接入诊断页，验证离线自检逐项返回通过/失败、单项失败不影响其余项（对应 `cangjie-format-pipeline` 的「格式化自检」要求）
+- [x] 3.10 删除 `tools/verify-format.mjs` 及生成目录（黄金样本已转写为仓颉用例），验证删除后 `tools/cj-test.ps1` 仍覆盖探测、JSON、解压、解码链断言
 
 ## 4. W3 值模型与连接适配迁移
 

@@ -1023,7 +1023,7 @@ export struct PubSubPane {
       // key 总览浮层：挂在工作台最外层，不与分栏共用裁切
       PubSubDetail({
         target: this.detailTarget,
-        open: $detailOpen,
+        open: this.detailOpen,
         columns: this.columns,
         bottomInset: this.bottomInset
       })
@@ -1033,8 +1033,8 @@ export struct PubSubPane {
       }
       // XADD 追加弹层：三端统一的多对字段表单，包在最外层不受分栏裁切
       XaddSheet({
-        open: $xaddSheetOpen,
-        keyText: $xaddKey,
+        open: this.xaddSheetOpen,
+        keyText: this.xaddKey,
         onSubmit: (key: string, fields: string[][]): void => {
           this.xadd(key, fields);
         }
@@ -1158,7 +1158,7 @@ export struct PubSubPane {
           })
         Column() {
           FloatingInput({
-            value: $subChannelInput,
+            value: this.subChannelInput,
             label: this.subKind === SUB_EXACT ? '频道名' : '模式 sensor:*'
           })
         }
@@ -1245,11 +1245,11 @@ export struct PubSubPane {
 
       Row() {
         Column() {
-          FloatingInput({ value: $filterChannel, label: '频道过滤' })
+          FloatingInput({ value: this.filterChannel, label: '频道过滤' })
         }
         .layoutWeight(1)
         Column() {
-          FloatingInput({ value: $filterKeyword, label: '内容过滤' })
+          FloatingInput({ value: this.filterKeyword, label: '内容过滤' })
         }
         .layoutWeight(1)
         .margin({ left: 8 })
@@ -1351,9 +1351,9 @@ export struct PubSubPane {
   @Builder
   publishContent() {
     Column() {
-      FloatingInput({ value: $pubChannel, label: '目标频道' })
+      FloatingInput({ value: this.pubChannel, label: '目标频道' })
         .margin({ left: 12, right: 12 })
-      FloatingInput({ value: $pubPayload, label: '消息内容', multiline: true })
+      FloatingInput({ value: this.pubPayload, label: '消息内容', multiline: true })
         .margin({ left: 12, right: 12, top: 8 })
       Button('发布')
         .fontSize(scaledFont(12, this.fontScale))
@@ -1394,11 +1394,11 @@ export struct PubSubPane {
   compactPublishBar() {
     Row() {
       Column() {
-        FloatingInput({ value: $pubChannel, label: '频道' })
+        FloatingInput({ value: this.pubChannel, label: '频道' })
       }
       .width('26%')
       Column() {
-        FloatingInput({ value: $pubPayload, label: '消息内容' })
+        FloatingInput({ value: this.pubPayload, label: '消息内容' })
       }
       .layoutWeight(1)
       .margin({ left: 8 })
@@ -1544,7 +1544,7 @@ export struct PubSubPane {
         Column() {
           Row() {
             Column() {
-              FloatingInput({ value: $newGroup, label: '新消费组名' })
+              FloatingInput({ value: this.newGroup, label: '新消费组名' })
             }
             .layoutWeight(1)
             Button('建组')
@@ -1560,7 +1560,7 @@ export struct PubSubPane {
           // 消费者名 + 读新消息 / 读自身 pending：消费侧入口
           Row() {
             Column() {
-              FloatingInput({ value: $consumerName, label: '消费者' })
+              FloatingInput({ value: this.consumerName, label: '消费者' })
             }
             .layoutWeight(1)
             Text('读新')
@@ -1704,7 +1704,7 @@ export struct PubSubPane {
 
         Row() {
           Column() {
-            FloatingInput({ value: $xaddKey, label: 'stream key' })
+            FloatingInput({ value: this.xaddKey, label: 'stream key' })
           }
           .layoutWeight(1)
           Text('读取')
@@ -1833,7 +1833,7 @@ export struct PubSubPane {
   compactXaddBar() {
     Row() {
       Column() {
-        FloatingInput({ value: $xaddKey, label: 'stream key' })
+        FloatingInput({ value: this.xaddKey, label: 'stream key' })
       }
       .layoutWeight(1)
       Button('追加')

@@ -79,6 +79,11 @@ export class CangjieSession implements RedisSession {
     this.router = new CangjieRouter(this, topologyName, 0);
   }
 
+  /** 引擎侧会话标识：格式化等能力按它复用同一条连接。 */
+  engineId(): string {
+    return this.sessionId;
+  }
+
   async connectWith(options: ConnectionOptions): Promise<HandshakeResult> {
     this.options = cloneOptions(options);
     this.closing = false;

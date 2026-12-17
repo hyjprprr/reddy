@@ -85,7 +85,7 @@ import {
 } from '../data/DataTypes';
 import { applyWriteToView } from '../data/ValueEdit';
 import { addLabel, canSwitchView } from '../data/ValueActions';
-import { FormatController } from '../format/Formatter';
+import { FormatController, prefixOfKey } from '../format/Formatter';
 import { FormatState, KNOWN_FORMATS } from '../format/FormatTypes';
 import { FormatLimits } from '../format/Limits';
 import { LoadProgress } from '../format/SourceReader';
@@ -2182,7 +2182,7 @@ struct Index {
       const viewType: string = this.viewOverride().length > 0 ? this.viewOverride() : meta.type;
       if (viewType === T_STRING || viewType === T_JSON) {
         const controller: FormatController = new FormatController(
-          this.valueExecutor(), this.limits(), this.viewPrefs);
+          this.formatSessionId(), this.limits(), this.viewPrefs);
         const next: FormatState = await controller.open(key, this.formatOverride);
         if (seq !== this.valueSeq) {
           return;
@@ -2270,7 +2270,7 @@ struct Index {
   private async switchValueView(id: string): Promise<void> {
     if (KNOWN_FORMATS.indexOf(id) >= 0 && this.formatController !== null) {
       this.formatOverride = id;
-      this.formatState = this.formatController.switchTo(id);
+      this.formatState = await this.formatController.switchTo(id);
       return;
     }
     // 基础类型视图必须和底层 TYPE 兼容。TYPE 是强证据，hash/list/set/stream
@@ -2292,23 +2292,44 @@ struct Index {
     await this.openValue(this.selectedKey, true);
   }
 
-  private selectLayer(layer: number): void {
+  private async selectLayer(layer: number): Promise<void> {
     if (this.formatController === null) {
       return;
     }
-    this.formatState = this.formatController.selectLayer(layer);
+    this.formatState = await this.formatController.selectLayer(layer);
   }
 
-  private rememberView(scope: string): void {
+  private async rememberView(scope: string): Promise<void> {
     if (this.formatController === null) {
       this.valueStatus = '当前类型不支持格式记忆';
       return;
     }
-    this.valueStatus = this.formatController.remember(scope);
+    this.valueStatus = await this.formatController.remember(scope);
+    const format: string = this.formatState.format;
+    if (scope === 'prefix') {
+      const prefix: string = prefixOfKey(this.selectedKey);
+      if (prefix.length > 0) {
+        this.viewPrefs.rememberPrefix(prefix, format);
+      }
+    } else {
+      this.viewPrefs.rememberKey(this.selectedKey, format);
+    }
     const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
     ViewPreferenceStore.save(context, this.viewPrefs).catch((err: Error) => {
       Logger.warn('视图偏好保存失败：' + err.message, 'data');
     });
+  }
+
+  /** 格式化读值复用的引擎会话：终端仓颉会话优先，否则用主仓颉会话。 */
+  private formatSessionId(): string {
+    if (this.cjConsoleId.length > 0) {
+      return this.cjConsoleId;
+    }
+    const session: RedisSession | null = this.session;
+    if (session instanceof CangjieSession) {
+      return (session as CangjieSession).engineId();
+    }
+    return '';
   }
 
   private appendView(current: ValueView, next: ValueView): ValueView {
@@ -3427,10 +3448,14 @@ struct Index {
         this.switchValueView(id);
       },
       onSelectLayer: (layer: number) => {
-        this.selectLayer(layer);
+        this.selectLayer(layer).catch((err: Error) => {
+          this.valueStatus = '切换解码层失败：' + err.message;
+        });
       },
       onRemember: (scope: string) => {
-        this.rememberView(scope);
+        this.rememberView(scope).catch((err: Error) => {
+          this.valueStatus = '保存视图偏好失败：' + err.message;
+        });
       },
       onLoadMore: () => {
         this.loadMoreValue();

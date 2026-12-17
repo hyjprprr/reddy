@@ -1269,28 +1269,28 @@ export struct ConnPane {
         // 主机框吸收剩余宽度；FloatingInput 自身固定 30vp 高，与整张表单同一网格
         Column() {
           // IPv4 满长 255.255.255.255 正是 15 字符，再多输入没有意义
-          FloatingInput({ value: $host, label: '主机', maxLength: 15 })
+          FloatingInput({ value: this.host, label: '主机', maxLength: 15 })
         }
         .layoutWeight(1)
         // 端口上限 65535 是五位数，限五位即可挡住误触连打
-        FloatingInput({ value: $port, label: '端口', inputType: InputType.Number,
+        FloatingInput({ value: this.port, label: '端口', inputType: InputType.Number,
           fieldWidth: 80, maxLength: 5 })
       }
 
       if (this.topology === TOPO_SENTINEL) {
-        FloatingInput({ value: $masterName, label: 'master 名称' })
+        FloatingInput({ value: this.masterName, label: 'master 名称' })
       }
 
       Row({ space: 6 }) {
         Column() {
-          FloatingInput({ value: $password, label: '密码（无密码留空）', inputType: InputType.Password })
+          FloatingInput({ value: this.password, label: '密码（无密码留空）', inputType: InputType.Password })
         }
         .layoutWeight(1)
-        FloatingInput({ value: $db, label: '库', inputType: InputType.Number, fieldWidth: 80 })
+        FloatingInput({ value: this.db, label: '库', inputType: InputType.Number, fieldWidth: 80 })
       }
 
       // 名称独占一行：文件夹不再在这里填。文件夹是独立实体，连接建好后拖进去
-      FloatingInput({ value: $name, label: '名称（默认 主机:端口）' })
+      FloatingInput({ value: this.name, label: '名称（默认 主机:端口）' })
 
       // 地址不合法时把原因摊在表单里：按了「保存」却什么都没发生，
       // 用户只能猜是哪一项不对

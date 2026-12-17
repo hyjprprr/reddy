@@ -812,5 +812,13 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjHostAdapterProbe"] = runtime.function(cjHostAdapterProbeImpl).toJSValue()
         exports["cjAsyncSetCallback"] = runtime.function(cjAsyncSetCallbackImpl).toJSValue()
         exports["cjAsyncBegin"] = runtime.function(cjAsyncBeginImpl).toJSValue()
+        exports["cjFormatOpen"] = runtime.function(cjFormatOpenImpl).toJSValue()
+        exports["cjFormatSwitch"] = runtime.function(cjFormatSwitchImpl).toJSValue()
+        exports["cjFormatLayer"] = runtime.function(cjFormatLayerImpl).toJSValue()
+        exports["cjFormatLoadAll"] = runtime.function(cjFormatLoadAllImpl).toJSValue()
+        exports["cjFormatRemember"] = runtime.function(cjFormatRememberImpl).toJSValue()
+        exports["cjFormatClose"] = runtime.function(cjFormatCloseImpl).toJSValue()
+        exports["cjFormatCell"] = runtime.function(cjFormatCellImpl).toJSValue()
+        exports["cjFormatSelfCheck"] = runtime.function(cjFormatSelfCheckImpl).toJSValue()
         ()
 }

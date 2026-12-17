@@ -1,6 +1,6 @@
 package reddy_engine.format
 
-import reddy_engine.utf8Decode
+import reddy_engine.text.utf8Decode
 import std.collection.ArrayList
 
 /**

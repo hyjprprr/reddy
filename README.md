@@ -170,7 +170,6 @@ UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必�
 `tools/` 下提供按模块划分的 Node 验证脚本，例如：
 
 ```bash
-node tools/verify-format.mjs      # 内容探测、JSON/YAML 富文本
 node tools/verify-shell.mjs       # 外壳、导航与关于页
 node tools/verify-settings.mjs    # 设置项与持久化
 node tools/verify-keybrowser.mjs  # 键列表与分组
