@@ -2,7 +2,7 @@ package reddy_engine.format
 
 import std.collection.ArrayList
 
-import reddy_engine.utf8Decode
+import reddy_engine.text.utf8Decode
 
 /**
  * 字节与显示文本的编码适配层：hex / ASCII / UTF-8 / Base64 四种标准编码。

@@ -1,6 +1,8 @@
 import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
+  cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
+  cjFormatSelfCheck,
   cjSessionDrainStates, cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
   cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanAllKeys, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
@@ -360,4 +362,39 @@ export function cjAsyncBeginValue(requestId: string, payload: string): string {
 
 export function cjHostAdapterProbeValue(): string {
   return cjHostAdapterProbe();
+}
+
+export function cjFormatOpenValue(requestId: string, sessionId: string, key: string, override: string,
+  prefsJson: string, probeBytes: number, viewBytes: number, hardBytes: number, maxDepth: number,
+  maxDecodeBytes: number): string {
+  return cjFormatOpen(requestId, sessionId, key, override, prefsJson, probeBytes, viewBytes,
+    hardBytes, maxDepth, maxDecodeBytes);
+}
+
+export function cjFormatSwitchValue(requestId: string, format: string): string {
+  return cjFormatSwitch(requestId, format);
+}
+
+export function cjFormatLayerValue(requestId: string, layer: number): string {
+  return cjFormatLayer(requestId, layer);
+}
+
+export function cjFormatLoadAllValue(requestId: string): string {
+  return cjFormatLoadAll(requestId);
+}
+
+export function cjFormatRememberValue(requestId: string, scope: string): string {
+  return cjFormatRemember(requestId, scope);
+}
+
+export function cjFormatCloseValue(requestId: string): string {
+  return cjFormatClose(requestId);
+}
+
+export function cjFormatCellValue(requestId: string, text: string, format: string, layer: number): string {
+  return cjFormatCell(requestId, text, format, layer);
+}
+
+export function cjFormatSelfCheckValue(requestId: string): string {
+  return cjFormatSelfCheck(requestId);
 }

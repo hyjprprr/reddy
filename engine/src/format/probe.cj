@@ -1,7 +1,7 @@
 package reddy_engine.format
 
-import reddy_engine.utf8Decode
-import reddy_engine.hasInvalidUtf8
+import reddy_engine.text.utf8Decode
+import reddy_engine.text.hasInvalidUtf8
 import std.collection.ArrayList
 import std.sort.sort
 

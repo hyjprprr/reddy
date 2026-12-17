@@ -125,7 +125,7 @@ export struct XaddSheet {
   @Builder
   sheetContent() {
     Column() {
-      FloatingInput({ value: $keyText, label: 'stream key' })
+      FloatingInput({ value: this.keyText, label: 'stream key' })
         .width('100%')
         .margin({ bottom: 12 })
       Text('字段 / 值（可添加多对，一次写入）')

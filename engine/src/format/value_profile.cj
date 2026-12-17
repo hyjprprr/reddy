@@ -1,6 +1,6 @@
-﻿package reddy_engine.format
+package reddy_engine.format
 
-import reddy_engine.utf8Encode
+import reddy_engine.text.utf8Encode
 
 /**
  * 值编码 / 类型的初步判断（纯函数，无网络、无 UI）。
