@@ -323,7 +323,7 @@ func cjServerProbeImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     }
     return runtime.string("accepted").toJSValue()
 }
-func cjSessionSelectImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+func cjConnSelectImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let requestId = callInfo[0].toString()
     let sessionId = callInfo[1].toString()
     let db = Int64(callInfo[2].toNumber())

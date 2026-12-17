@@ -1,8 +1,8 @@
 import {
   cjInteropArrayValue, cjInteropBoolValue, cjInteropBytesValue, cjRedisPingValue, cjRedisTlsPingValue,
-  cjSessionCloseValue, cjSessionDrainStatesValue, cjSessionExecuteValue, cjSessionOpenValue,
-  cjSessionReadValueValue, cjSessionScanPageValue, cjSessionSetReadOnlyValue,
-  cjSessionStateValue,
+  cjConnCloseValue, cjConnDrainStatesValue, cjCmdExecuteValue, cjConnOpenValue,
+  cjValueReadPageValue, cjKeyScanPageValue, cjConnSetReadOnlyValue,
+  cjConnStateValue,
   cjSubAwaitValue, cjSubCloseValue, cjSubOpenCallbackValue, cjSubOpenPatternValue, cjSubOpenValue,
   CangjieCommandReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState, CangjieSubMessage,
   CangjieValueReply
@@ -115,12 +115,12 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
   const sessionId: string = 'diag-' + Date.now().toString() + '-' + probeSeq.toString();
   const states: string[] = [];
   // 回调随 open 传入：否则「连接中」事件在回调挂上之前就已经发生。
-  const open: CangjieSessionState = cjSessionOpenValue(sessionId, host, port, password, 0, 5000,
+  const open: CangjieSessionState = cjConnOpenValue(sessionId, host, port, password, 0, 5000,
     (state: string, code: string, message: string): void => {
       states.push(state);
     });
   if (!open.ok) {
-    appendStates(states, cjSessionDrainStatesValue(sessionId));
+    appendStates(states, cjConnDrainStatesValue(sessionId));
     const failedText: string = hasState(states, 'failed') ? 'ok' : 'missing';
     return new CangjieProbeResult(false,
       'open[' + open.errorCode + '] ' + open.errorMessage + ' states=' + statesText(states) +
@@ -128,28 +128,28 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
   }
   try {
     const noArgs: string[] = [];
-    const ping: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 5000);
+    const ping: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'PING', noArgs, 5000);
     if (!ping.ok) {
       return new CangjieProbeResult(false, 'ping[' + ping.errorCode + '] ' + ping.errorMessage);
     }
-    const size: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'DBSIZE', noArgs, 5000);
+    const size: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'DBSIZE', noArgs, 5000);
     const sizeText: string = size.ok ? size.value : ('[' + size.errorCode + '] ' + size.errorMessage);
-    const page: CangjieScanReply = cjSessionScanPageValue(sessionId, '0', 5, '', 5000);
+    const page: CangjieScanReply = cjKeyScanPageValue(sessionId, '0', 5, '', 5000);
     const scanText: string = page.ok ? page.keys.length.toString() : ('[' + page.errorCode + ']');
     let readText: string = 'none';
     if (page.ok && page.keys.length > 0) {
-      const value: CangjieValueReply = cjSessionReadValueValue(sessionId, page.keys[0], '0', 5, 5000);
+      const value: CangjieValueReply = cjValueReadPageValue(sessionId, page.keys[0], '0', 5, 5000);
       readText = value.ok ? (value.type + ':' + value.values.length.toString()) :
         ('[' + value.errorCode + ']');
     }
-    const raw: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'LOLWUT', noArgs, 5000);
+    const raw: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'LOLWUT', noArgs, 5000);
     const rawText: string = raw.ok ? 'ok' : raw.errorCode;
-    cjSessionSetReadOnlyValue(sessionId, true);
+    cjConnSetReadOnlyValue(sessionId, true);
     const blocked: CangjieCommandReply =
-      cjSessionExecuteValue(sessionId, 'SET', ['reddy:cj:readonly', 'x'], 5000);
-    cjSessionSetReadOnlyValue(sessionId, false);
+      cjCmdExecuteValue(sessionId, 'SET', ['reddy:cj:readonly', 'x'], 5000);
+    cjConnSetReadOnlyValue(sessionId, false);
     const guardText: string = blocked.ok ? 'unexpected-write' : blocked.errorCode;
-    const state: CangjieSessionState = cjSessionStateValue(sessionId);
+    const state: CangjieSessionState = cjConnStateValue(sessionId);
     const types: string = verifyTypeMapping();
 
     let pubsubText: string = 'skipped';
@@ -159,7 +159,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     const sub: CangjieSessionState = cjSubOpenValue(subId, host, port, password, subChannel);
     if (sub.ok) {
       const pub: CangjieCommandReply =
-        cjSessionExecuteValue(sessionId, 'PUBLISH', [subChannel, 'probe'], 3000);
+        cjCmdExecuteValue(sessionId, 'PUBLISH', [subChannel, 'probe'], 3000);
       const got: CangjieSubMessage = cjSubAwaitValue(subId, 3000);
       pubsubText = got.ok ? 'ok' : got.errorCode;
       pubsubOk = pub.ok && got.ok;
@@ -177,7 +177,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
       cjSubOpenPatternValue(patId, host, port, password, 'reddy:cj:probe:pat*');
     if (pat.ok) {
       const pub2: CangjieCommandReply =
-        cjSessionExecuteValue(sessionId, 'PUBLISH', [patChannel, 'p'], 3000);
+        cjCmdExecuteValue(sessionId, 'PUBLISH', [patChannel, 'p'], 3000);
       const got2: CangjieSubMessage = cjSubAwaitValue(patId, 3000);
       patternText = got2.ok ? 'ok' : got2.errorCode;
       pubsubOk = pubsubOk && pub2.ok && got2.ok;
@@ -196,7 +196,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
         }
       });
     if (push.ok) {
-      cjSessionExecuteValue(sessionId, 'PUBLISH', [pushChannel, 'pushed'], 3000);
+      cjCmdExecuteValue(sessionId, 'PUBLISH', [pushChannel, 'pushed'], 3000);
       await delay(2000);
       pushText = pushed > 0 ? 'ok' : 'missing';
       if (pushed <= 0) {
@@ -210,10 +210,10 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     // SCAN 增量：两页之间插入另一条命令，验证游标不会阻塞会话上的其他命令。
     let scanConcText: string = 'skip';
     let scanConcOk: boolean = true;
-    const firstPage: CangjieScanReply = cjSessionScanPageValue(sessionId, '0', 2, '', 5000);
+    const firstPage: CangjieScanReply = cjKeyScanPageValue(sessionId, '0', 2, '', 5000);
     if (firstPage.ok) {
-      const interleaved: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 5000);
-      const secondPage: CangjieScanReply = cjSessionScanPageValue(sessionId, firstPage.cursor, 2, '', 5000);
+      const interleaved: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'PING', noArgs, 5000);
+      const secondPage: CangjieScanReply = cjKeyScanPageValue(sessionId, firstPage.cursor, 2, '', 5000);
       scanConcOk = interleaved.ok && secondPage.ok;
       scanConcText = scanConcOk ? 'ok' : 'bad';
     } else {
@@ -225,16 +225,16 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     let selectOk: boolean = true;
     const probeKey: string = 'reddy:cj:probe:db';
     const token: string = 'probe-' + Date.now().toString();
-    const sel: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'SELECT', ['15'], 5000);
+    const sel: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'SELECT', ['15'], 5000);
     if (sel.ok) {
       try {
-        const wrote: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'SET', [probeKey, token], 5000);
-        const readBack: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'GET', [probeKey], 5000);
-        const removed: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'DEL', [probeKey], 5000);
+        const wrote: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'SET', [probeKey, token], 5000);
+        const readBack: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'GET', [probeKey], 5000);
+        const removed: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'DEL', [probeKey], 5000);
         selectOk = wrote.ok && readBack.ok && readBack.value === token && removed.ok;
         selectText = selectOk ? 'ok' : 'bad';
       } finally {
-        cjSessionExecuteValue(sessionId, 'SELECT', ['0'], 5000);
+        cjCmdExecuteValue(sessionId, 'SELECT', ['0'], 5000);
       }
     } else {
       selectText = 'skip:' + sel.errorCode;
@@ -245,31 +245,31 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     let timeoutText: string = 'skip';
     let timeoutOk: boolean = true;
     const timeoutId: string = sessionId + '-to';
-    const timeoutOpen: CangjieSessionState = cjSessionOpenValue(timeoutId, host, port, password, 0, 5000);
+    const timeoutOpen: CangjieSessionState = cjConnOpenValue(timeoutId, host, port, password, 0, 5000);
     if (timeoutOpen.ok) {
-      const pause: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'CLIENT', ['PAUSE', '900'], 5000);
+      const pause: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'CLIENT', ['PAUSE', '900'], 5000);
       if (pause.ok) {
-        const slow: CangjieCommandReply = cjSessionExecuteValue(timeoutId, 'PING', noArgs, 300);
+        const slow: CangjieCommandReply = cjCmdExecuteValue(timeoutId, 'PING', noArgs, 300);
         timeoutText = slow.ok ? 'unexpected' : slow.errorCode;
         timeoutOk = !slow.ok && slow.errorCode === 'timeout';
-        cjSessionCloseValue(timeoutId);
+        cjConnCloseValue(timeoutId);
         await delay(1200);
-        const resume: CangjieCommandReply = cjSessionExecuteValue(sessionId, 'PING', noArgs, 5000);
+        const resume: CangjieCommandReply = cjCmdExecuteValue(sessionId, 'PING', noArgs, 5000);
         if (!resume.ok) {
           timeoutOk = false;
           timeoutText = timeoutText + '/after-' + resume.errorCode;
         }
       } else {
         timeoutText = 'skip:' + pause.errorCode;
-        cjSessionCloseValue(timeoutId);
+        cjConnCloseValue(timeoutId);
       }
     } else {
       timeoutText = 'skip:' + timeoutOpen.errorCode;
     }
 
-    cjSessionCloseValue(sessionId);
+    cjConnCloseValue(sessionId);
     await delay(120);
-    appendStates(states, cjSessionDrainStatesValue(sessionId));
+    appendStates(states, cjConnDrainStatesValue(sessionId));
     const stateOk: boolean = hasState(states, 'connecting') && hasState(states, 'connected') &&
       hasState(states, 'idle');
 
@@ -281,7 +281,7 @@ export async function cangjieSessionProbe(host: string, port: number, password: 
     return new CangjieProbeResult(types === 'ban' && timeoutOk && pubsubOk && stateOk && scanConcOk && selectOk,
       detail);
   } finally {
-    cjSessionCloseValue(sessionId);
+    cjConnCloseValue(sessionId);
   }
 }
 

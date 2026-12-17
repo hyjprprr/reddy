@@ -1,10 +1,10 @@
 import {
-  cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
+  cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjConnClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
-  cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjSessionSelect, cjConsoleRun, cjKeyTreeFlat,
-  cjSessionDrainStates, cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
-  cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanAllKeys, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
+  cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjConnSelect, cjConsoleRun, cjKeyTreeFlat,
+  cjConnDrainStates, cjCmdExecute, cjCmdExecuteBatch, cjConnOpen,
+  cjValueKeyMeta, cjConnOpenMode, cjConnOpenModeTls, cjConnOpenTls, cjValueReadPage, cjKeyScanAllKeys, cjKeyScanPage, cjConnSetReadOnly, cjConnState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
   cjSubUnsubscribe,
   CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
@@ -221,55 +221,55 @@ export function cjInteropBytesValue(data: ArrayBuffer): ArrayBuffer {
   return cjInteropBytes(data);
 }
 
-export function cjSessionOpenValue(sessionId: string, host: string, port: number, password: string, db: number,
+export function cjConnOpenValue(sessionId: string, host: string, port: number, password: string, db: number,
   timeoutMs: number, onState?: CangjieStateListener): CangjieSessionState {
-  return toSessionState(cjSessionOpen(sessionId, host, port, password, db, timeoutMs, onState));
+  return toSessionState(cjConnOpen(sessionId, host, port, password, db, timeoutMs, onState));
 }
 
-export function cjSessionOpenModeValue(sessionId: string, mode: string, host: string, port: number,
+export function cjConnOpenModeValue(sessionId: string, mode: string, host: string, port: number,
   masterName: string, password: string, db: number, timeoutMs: number,
   onState?: CangjieStateListener): CangjieSessionState {
-  return toSessionState(cjSessionOpenMode(sessionId, mode, host, port, masterName, password, db, timeoutMs, onState));
+  return toSessionState(cjConnOpenMode(sessionId, mode, host, port, masterName, password, db, timeoutMs, onState));
 }
 
-export function cjSessionOpenModeTlsValue(sessionId: string, mode: string, host: string, port: number,
+export function cjConnOpenModeTlsValue(sessionId: string, mode: string, host: string, port: number,
   masterName: string, verifyName: string, ca: string, password: string, db: number,
   timeoutMs: number, onState?: CangjieStateListener): CangjieSessionState {
-  return toSessionState(cjSessionOpenModeTls(sessionId, mode, host, port, masterName,
+  return toSessionState(cjConnOpenModeTls(sessionId, mode, host, port, masterName,
     verifyName, ca, password, db, timeoutMs, onState));
 }
 
-export function cjSessionOpenTlsValue(sessionId: string, host: string, port: number, verifyName: string, ca: string,
+export function cjConnOpenTlsValue(sessionId: string, host: string, port: number, verifyName: string, ca: string,
   password: string, db: number, timeoutMs: number, onState?: CangjieStateListener): CangjieSessionState {
-  return toSessionState(cjSessionOpenTls(sessionId, host, port, verifyName, ca, password, db, timeoutMs, onState));
+  return toSessionState(cjConnOpenTls(sessionId, host, port, verifyName, ca, password, db, timeoutMs, onState));
 }
 
-export function cjSessionCloseValue(sessionId: string): CangjieSessionState {
-  return toSessionState(cjSessionClose(sessionId));
+export function cjConnCloseValue(sessionId: string): CangjieSessionState {
+  return toSessionState(cjConnClose(sessionId));
 }
 
-export function cjSessionStateValue(sessionId: string): CangjieSessionState {
-  return toSessionState(cjSessionState(sessionId));
+export function cjConnStateValue(sessionId: string): CangjieSessionState {
+  return toSessionState(cjConnState(sessionId));
 }
 
-export function cjSessionExecuteValue(sessionId: string, commandName: string, args: string[],
+export function cjCmdExecuteValue(sessionId: string, commandName: string, args: string[],
   timeoutMs: number): CangjieCommandReply {
-  return toCommandReply(cjSessionExecute(sessionId, commandName.toUpperCase(), args, timeoutMs));
+  return toCommandReply(cjCmdExecute(sessionId, commandName.toUpperCase(), args, timeoutMs));
 }
 
-export function cjSessionScanPageValue(sessionId: string, cursor: string, count: number, pattern: string,
+export function cjKeyScanPageValue(sessionId: string, cursor: string, count: number, pattern: string,
   timeoutMs: number): CangjieScanReply {
-  return toScanReply(cjSessionScanPage(sessionId, cursor, count, pattern, timeoutMs));
+  return toScanReply(cjKeyScanPage(sessionId, cursor, count, pattern, timeoutMs));
 }
 
-export function cjSessionScanAllKeysValue(sessionId: string, pattern: string, count: number,
+export function cjKeyScanAllKeysValue(sessionId: string, pattern: string, count: number,
   timeoutMs: number): CangjieScanReply {
-  return toScanReply(cjSessionScanAllKeys(sessionId, pattern, count, timeoutMs));
+  return toScanReply(cjKeyScanAllKeys(sessionId, pattern, count, timeoutMs));
 }
 
-export function cjSessionExecuteBatchValue(sessionId: string, commands: string[][],
+export function cjCmdExecuteBatchValue(sessionId: string, commands: string[][],
   timeoutMs: number): CangjieBatchReply {
-  return toBatchReply(cjSessionExecuteBatch(sessionId, commands, timeoutMs));
+  return toBatchReply(cjCmdExecuteBatch(sessionId, commands, timeoutMs));
 }
 
 export function cjSubOpenValue(sessionId: string, host: string, port: number, password: string,
@@ -335,22 +335,22 @@ export function cjSubCloseValue(sessionId: string): CangjieSessionState {
   return toSessionState(cjSubClose(sessionId));
 }
 
-export function cjSessionKeyMetaValue(sessionId: string, keys: string[], timeoutMs: number): CangjieKeyMetaReply {
-  return toKeyMetaReply(cjSessionKeyMeta(sessionId, keys, timeoutMs));
+export function cjValueKeyMetaValue(sessionId: string, keys: string[], timeoutMs: number): CangjieKeyMetaReply {
+  return toKeyMetaReply(cjValueKeyMeta(sessionId, keys, timeoutMs));
 }
 
-export function cjSessionReadValueValue(sessionId: string, key: string, cursor: string, count: number,
+export function cjValueReadPageValue(sessionId: string, key: string, cursor: string, count: number,
   timeoutMs: number): CangjieValueReply {
-  return toValueReply(cjSessionReadValue(sessionId, key, cursor, count, timeoutMs));
+  return toValueReply(cjValueReadPage(sessionId, key, cursor, count, timeoutMs));
 }
 
-export function cjSessionSetReadOnlyValue(sessionId: string, readOnly: boolean): CangjieSessionState {
-  return toSessionState(cjSessionSetReadOnly(sessionId, readOnly));
+export function cjConnSetReadOnlyValue(sessionId: string, readOnly: boolean): CangjieSessionState {
+  return toSessionState(cjConnSetReadOnly(sessionId, readOnly));
 }
 
 /** 拉取兜底：回调可能因 App 未就绪而丢失，重连流程可主动取一次积压事件。 */
-export function cjSessionDrainStatesValue(sessionId: string): CangjieSessionEventItem[] {
-  const raw: CangjieSessionEvent[] = cjSessionDrainStates(sessionId);
+export function cjConnDrainStatesValue(sessionId: string): CangjieSessionEventItem[] {
+  const raw: CangjieSessionEvent[] = cjConnDrainStates(sessionId);
   const items: CangjieSessionEventItem[] = [];
   for (let i: number = 0; i < raw.length; i++) {
     const event: CangjieSessionEvent = raw[i];
@@ -431,8 +431,8 @@ export function cjValuePageValue(requestId: string, sessionId: string, hasJson: 
 export function cjServerProbeValue(requestId: string, sessionId: string, cluster: boolean): string {
   return cjServerProbe(requestId, sessionId, cluster);
 }
-export function cjSessionSelectValue(requestId: string, sessionId: string, db: number): string {
-  return cjSessionSelect(requestId, sessionId, db);
+export function cjConnSelectValue(requestId: string, sessionId: string, db: number): string {
+  return cjConnSelect(requestId, sessionId, db);
 }
 
 export function cjConsoleRunValue(requestId: string, sessionId: string, line: string, readOnly: boolean): string {

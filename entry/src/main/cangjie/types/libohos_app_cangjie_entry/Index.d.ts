@@ -25,23 +25,23 @@ export interface CangjieCommandResult {
 
 export type CangjieStateListener = (state: string, errorCode: string, errorMessage: string) => void
 
-export declare function cjSessionOpen(sessionId: string, host: string, port: number, password: string, db: number,
+export declare function cjConnOpen(sessionId: string, host: string, port: number, password: string, db: number,
   timeoutMs: number, onState?: CangjieStateListener): CangjieSessionStatus
 
-export declare function cjSessionOpenMode(sessionId: string, mode: string, host: string, port: number,
+export declare function cjConnOpenMode(sessionId: string, mode: string, host: string, port: number,
   masterName: string, password: string, db: number, timeoutMs: number,
   onState?: CangjieStateListener): CangjieSessionStatus
 
-export declare function cjSessionOpenModeTls(sessionId: string, mode: string, host: string, port: number,
+export declare function cjConnOpenModeTls(sessionId: string, mode: string, host: string, port: number,
   masterName: string, verifyName: string, ca: string, password: string, db: number,
   timeoutMs: number, onState?: CangjieStateListener): CangjieSessionStatus
 
-export declare function cjSessionOpenTls(sessionId: string, host: string, port: number, verifyName: string, ca: string,
+export declare function cjConnOpenTls(sessionId: string, host: string, port: number, verifyName: string, ca: string,
   password: string, db: number, timeoutMs: number, onState?: CangjieStateListener): CangjieSessionStatus
 
-export declare function cjSessionClose(sessionId: string): CangjieSessionStatus
+export declare function cjConnClose(sessionId: string): CangjieSessionStatus
 
-export declare function cjSessionState(sessionId: string): CangjieSessionStatus
+export declare function cjConnState(sessionId: string): CangjieSessionStatus
 
 export interface CangjieScanPage {
   ok: boolean
@@ -51,13 +51,13 @@ export interface CangjieScanPage {
   errorMessage: string
 }
 
-export declare function cjSessionExecute(sessionId: string, commandName: string, args: string[],
+export declare function cjCmdExecute(sessionId: string, commandName: string, args: string[],
   timeoutMs: number): CangjieCommandResult
 
-export declare function cjSessionScanPage(sessionId: string, cursor: string, count: number, pattern: string,
+export declare function cjKeyScanPage(sessionId: string, cursor: string, count: number, pattern: string,
   timeoutMs: number): CangjieScanPage
 
-export declare function cjSessionScanAllKeys(sessionId: string, pattern: string, count: number,
+export declare function cjKeyScanAllKeys(sessionId: string, pattern: string, count: number,
   timeoutMs: number): CangjieScanPage
 
 export interface CangjieValuePage {
@@ -70,10 +70,10 @@ export interface CangjieValuePage {
   errorMessage: string
 }
 
-export declare function cjSessionReadValue(sessionId: string, key: string, cursor: string, count: number,
+export declare function cjValueReadPage(sessionId: string, key: string, cursor: string, count: number,
   timeoutMs: number): CangjieValuePage
 
-export declare function cjSessionSetReadOnly(sessionId: string, readOnly: boolean): CangjieSessionStatus
+export declare function cjConnSetReadOnly(sessionId: string, readOnly: boolean): CangjieSessionStatus
 
 export interface CangjieSessionEvent {
   state: string
@@ -81,7 +81,7 @@ export interface CangjieSessionEvent {
   errorMessage: string
 }
 
-export declare function cjSessionDrainStates(sessionId: string): CangjieSessionEvent[]
+export declare function cjConnDrainStates(sessionId: string): CangjieSessionEvent[]
 
 export interface CangjieKeyMeta {
   key: string
@@ -96,7 +96,7 @@ export interface CangjieKeyMetaPage {
   errorMessage: string
 }
 
-export declare function cjSessionKeyMeta(sessionId: string, keys: string[], timeoutMs: number): CangjieKeyMetaPage
+export declare function cjValueKeyMeta(sessionId: string, keys: string[], timeoutMs: number): CangjieKeyMetaPage
 
 export interface CangjieRespNode {
   t: string
@@ -112,7 +112,7 @@ export interface CangjieBatchResult {
   errorMessage: string
 }
 
-export declare function cjSessionExecuteBatch(sessionId: string, commands: string[][],
+export declare function cjCmdExecuteBatch(sessionId: string, commands: string[][],
   timeoutMs: number): CangjieBatchResult
 
 export interface CangjieSubEvent {
@@ -300,7 +300,7 @@ export declare function cjValueMeta(requestId: string, sessionId: string, keys: 
 
 export declare function cjServerProbe(requestId: string, sessionId: string, cluster: boolean): string
 
-export declare function cjSessionSelect(requestId: string, sessionId: string, db: number): string
+export declare function cjConnSelect(requestId: string, sessionId: string, db: number): string
 
 export declare function cjConsoleRun(requestId: string, sessionId: string, line: string, readOnly: boolean): string
 

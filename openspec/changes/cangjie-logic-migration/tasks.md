@@ -66,7 +66,7 @@
 ## 7. W6 收口与规格同步
 
 - [ ] 7.1 删除过渡类型与死代码：`domain/resp`、`domain/policy` 的 ArkTS 实现、`CangjieExecutor.nodeToResp` 及已迁空的逻辑文件，验证 `arkts_check` 干净、`devecocli build` 成功且无消费方编译错误
-- [ ] 7.2 终检 `Index.d.ts` 与 `ets/cj/*` 出口：命名按域、无遗留扁平会话导出、无 `cjResp*` 新增面，验证导出清单与 design.md D5/D11 一致
+- [x] 7.2 终检 `Index.d.ts` 与 `ets/cj/*` 出口：命名按域、无遗留扁平会话导出、无 `cjResp*` 新增面，验证导出清单与 design.md D5/D11 一致
 - [ ] 7.3 实测单架构产物体积与冷启动，记录相对迁移前「仅 arm64」基线的增量（不设具体目标值，只记录变化与原因），超阈值时给出拆包或按需加载结论
 - [ ] 7.4 同步主规格（`interop-bridge`、`cangjie-redis-engine`、`cangjie-toolchain` 及新能力归档）与 README 的架构图、技术栈、验证章节、关于页依赖说明；README 的构建与分发章节留给 8.6，避免重复改动
 - [ ] 7.5 真机全量回归：单机/集群/哨兵/TLS 四种连接各走「连接 → 键列表 → 值读写 → 终端 → 订阅」，`tools/verify-engine-integration.mjs` 11 项通过
