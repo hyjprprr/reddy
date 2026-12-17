@@ -1,6 +1,7 @@
-package reddy_engine
+package reddy_engine.core
 
 import std.collection.ArrayList
+import std.convert.Parsable
 
 /**
  * RESP 值模型与 UTF-8 编解码。
@@ -309,7 +310,7 @@ func respChildrenToWire(items: Array<RespValue>): Array<WireNode> {
 /** WireNode -> 值；未知标签按数组处理，与 ArkTS 桥保持一致。 */
 public func wireToResp(node: WireNode): RespValue {
     match (node.t) {
-        case "i" => return RespInteger(0, node.v)
+        case "i" => return integerFromWire(node)
         case "s" => return RespSimple(node.v)
         case "e" => return RespError(node.v)
         case "n" => return RespNull
@@ -339,4 +340,40 @@ func wireChildrenToResp(nodes: Array<WireNode>): Array<RespValue> {
         values.add(wireToResp(node))
     }
     return values.toArray()
+}
+
+/** 去掉首尾空白（空格、制表、回车、换行）。 */
+public func trimWhitespace(text: String): String {
+    let runes = text.toRuneArray()
+    var start: Int64 = 0
+    while (start < runes.size && isWhitespaceRune(runes[start])) {
+        start += 1
+    }
+    var end = runes.size
+    while (end > start && isWhitespaceRune(runes[end - 1])) {
+        end -= 1
+    }
+    if (start >= end) {
+        return ""
+    }
+    let builder = StringBuilder()
+    var i = start
+    while (i < end) {
+        builder.append(runes[i])
+        i += 1
+    }
+    return builder.toString()
+}
+
+func isWhitespaceRune(r: Rune): Bool {
+    return r == r' ' || r == r'\t' || r == r'\r' || r == r'\n'
+}
+
+/** 整数节点：保留服务端原文，同时把数值解析出来，供分页/计数直接使用。 */
+func integerFromWire(node: WireNode): RespValue {
+    try {
+        return RespInteger(Int64.parse(node.v), node.v)
+    } catch (err: Exception) {
+        return RespInteger(0, node.v)
+    }
 }

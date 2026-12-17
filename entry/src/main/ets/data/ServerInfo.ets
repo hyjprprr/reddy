@@ -45,9 +45,20 @@ export class KeyspaceStat {
   }
 }
 
+export class DbDistribution {
+  db: string = "";
+  groups: InfoField[] = [];
+
+  constructor(db: string) {
+    this.db = db;
+  }
+}
+
 export class ServerSnapshot {
   groups: InfoGroup[] = [];
   keyspaces: KeyspaceStat[] = [];
+  /** Redis 8 的 dbN_distrib_* 分组。 */
+  distributions: DbDistribution[] = [];
   version: string = '';
   mode: string = '';
   role: string = '';

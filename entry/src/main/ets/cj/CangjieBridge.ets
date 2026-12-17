@@ -2,7 +2,7 @@ import {
   cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjSessionClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
-  cjFormatSelfCheck,
+  cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjSessionSelect,
   cjSessionDrainStates, cjSessionExecute, cjSessionExecuteBatch, cjSessionOpen,
   cjSessionKeyMeta, cjSessionOpenMode, cjSessionOpenModeTls, cjSessionOpenTls, cjSessionReadValue, cjSessionScanAllKeys, cjSessionScanPage, cjSessionSetReadOnly, cjSessionState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
@@ -11,6 +11,21 @@ import {
   CangjieSessionEvent, CangjieSessionStatus, CangjieStateListener, CangjieSubEvent, CangjieValuePage,
   CangjieAsyncListener
 } from 'libohos_app_cangjie_entry.so';
+
+export class CangjieSelfCheckItem {
+  name: string = "";
+  ok: boolean = false;
+  detail: string = "";
+  category: string = "";
+}
+
+export class CangjieValueSelfCheckResult {
+  ok: boolean = false;
+  items: CangjieSelfCheckItem[] = [];
+  summary: string = "";
+  errorCode: string = "";
+  errorMessage: string = "";
+}
 
 export interface CangjieSessionState {
   ok: boolean;
@@ -397,4 +412,25 @@ export function cjFormatCellValue(requestId: string, text: string, format: strin
 
 export function cjFormatSelfCheckValue(requestId: string): string {
   return cjFormatSelfCheck(requestId);
+}
+
+export function cjValueSelfCheckValue(sessionId: string, hasJson: boolean, prefix: string): CangjieValueSelfCheckResult {
+  return JSON.parse(cjValueSelfCheck(sessionId, hasJson, prefix)) as CangjieValueSelfCheckResult;
+}
+
+export function cjValueMetaValue(requestId: string, sessionId: string, keys: string[], hasJson: boolean): string {
+  return cjValueMeta(requestId, sessionId, keys, hasJson);
+}
+
+export function cjValuePageValue(requestId: string, sessionId: string, hasJson: boolean, key: string,
+  rawType: string, typeId: string, encoding: string, cursor: string, offset: number, limit: number,
+  pattern: string, order: string, desc: boolean, override: string): string {
+  return cjValuePage(requestId, sessionId, hasJson, key, rawType, typeId, encoding, cursor, offset, limit,
+    pattern, order, desc, override);
+}
+export function cjServerProbeValue(requestId: string, sessionId: string, cluster: boolean): string {
+  return cjServerProbe(requestId, sessionId, cluster);
+}
+export function cjSessionSelectValue(requestId: string, sessionId: string, db: number): string {
+  return cjSessionSelect(requestId, sessionId, db);
 }
