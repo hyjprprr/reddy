@@ -1,4 +1,4 @@
-name: verify
+﻿name: verify
 
 on:
   push:
@@ -22,8 +22,15 @@ jobs:
   cangjie-hap:
     if: ${{ vars.ENABLE_DEVECO_RUNNER == '1' }}
     runs-on: [self-hosted, windows, deveco]
+    strategy:
+      matrix:
+        abi: [arm64-v8a, x86_64]
     steps:
       - uses: actions/checkout@v4
-      - name: Cangjie tests + HAP build
+      - name: Cangjie tests + HAP build (${{ matrix.abi }})
         shell: pwsh
-        run: ./tools/ci-cangjie.ps1 -BuildHap
+        run: ./tools/ci-cangjie.ps1 -BuildHap -Abi ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: reddy-${{ matrix.abi }}
+          path: dist/reddy-*-${{ matrix.abi }}.hap

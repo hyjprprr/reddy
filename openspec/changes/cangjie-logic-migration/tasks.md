@@ -50,7 +50,7 @@
 - [x] 5.5 迁移订阅消息模型与流时间线模型（`PubSubModel`、`StreamModel`），验证模式命中记录正确、消息达到上限按先进先出淘汰、流分页追加不重复
 - [x] 5.6 迁移布局断点与导航栈（`Breakpoints`、`ShellNav`、`TreeDataSource`、`KeyDataSource`），验证窗口变窄后选中对象不丢失
 - [x] 5.7 改造 `Index.ets` 与相关 `view/*` 为整树/整页/行模型调用，删除页面内的 RESP 解析分支，验证真机 UI 回归：新建连接 → 概览 → 键列表 → 值 → 终端 `PING`→`PONG` → 订阅收发
-- [ ] 5.8 删除 `tools/verify-shell.mjs`、`verify-console.mjs`、`verify-keybrowser.mjs` 等已被 `cjpm test` 覆盖的脚本及生成目录，验证 CI 单测全绿且无脚本仍被 README/CI 引用
+- [x] 5.8 删除 `tools/verify-shell.mjs`、`verify-console.mjs`、`verify-keybrowser.mjs` 等已被 `cjpm test` 覆盖的脚本及生成目录，验证 CI 单测全绿且无脚本仍被 README/CI 引用
 
 ## 6. W5 宿主能力迁移
 
@@ -73,10 +73,10 @@
 
 ## 8. W7 按 ABI 分包构建
 
-- [ ] 8.1 按 1.4 选定机制落地构建配置：`entry/build-profile.json5` 的 `cangjieOptions.abiFilters` 收窄为单一架构来源，验证同一份源码可分别产出 arm64-v8a 与 x86_64 产物
-- [ ] 8.2 新增统一构建入口（如 `tools/build-abi.ps1 -Abi arm64-v8a`），默认 arm64 并打印提示，验证 `-Abi x86_64` 只产出 x86_64 产物、未指定时只产出 arm64
-- [ ] 8.3 实现产物归档与命名（`reddy-<version>-<abi>.hap` 或按架构分目录），验证连续构建两次后两份产物同时存在且互不覆盖
+- [x] 8.1 按 1.4 选定机制落地构建配置：`entry/build-profile.json5` 的 `cangjieOptions.abiFilters` 收窄为单一架构来源，验证同一份源码可分别产出 arm64-v8a 与 x86_64 产物
+- [x] 8.2 新增统一构建入口（如 `tools/build-abi.ps1 -Abi arm64-v8a`），默认 arm64 并打印提示，验证 `-Abi x86_64` 只产出 x86_64 产物、未指定时只产出 arm64
+- [x] 8.3 实现产物归档与命名（`reddy-<version>-<abi>.hap` 或按架构分目录），验证连续构建两次后两份产物同时存在且互不覆盖
 - [ ] 8.4 校验单架构产物完整性：解包检查不含另一架构的仓颉与原生库，验证 arm64 产物真机安装后可连接、浏览键、读写值
-- [ ] 8.5 更新 CI 的产物任务（`tools/ci-cangjie.ps1` 与 workflow，仅改按架构产出与归档，不动单测任务），验证两条构建任务各自产出对应产物
-- [ ] 8.6 更新 README 构建与分发说明：明确默认架构、两份产物用途与「x86_64 仅开发用、发布只用 arm64」，验证文档命令与脚本实际行为一致
+- [x] 8.5 更新 CI 的产物任务（`tools/ci-cangjie.ps1` 与 workflow，仅改按架构产出与归档，不动单测任务），验证两条构建任务各自产出对应产物
+- [x] 8.6 更新 README 构建与分发说明：明确默认架构、两份产物用途与「x86_64 仅开发用、发布只用 arm64」，验证文档命令与脚本实际行为一致
 - [ ] 8.7 全部波次完成后执行归档：确认 `openspec validate --strict` 通过、主规格已同步、无未完成的高优先级任务，再归档本变更

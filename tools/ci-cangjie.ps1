@@ -1,5 +1,7 @@
 ﻿param(
-  [switch]$BuildHap
+  [switch]$BuildHap,
+  [ValidateSet('arm64-v8a', 'x86_64')]
+  [string]$Abi = 'arm64-v8a'
 )
 
 # CI 用仓颉环境准备脚本。
@@ -87,8 +89,8 @@ if ($BuildHap) {
     Write-Host '::notice::未安装 DevEco/devecocli，跳过 HAP 构建。'
     exit 0
   }
-  Write-Host '构建 HAP……'
-  & devecocli build
+  Write-Host "构建 HAP（$Abi）……"
+  & (Join-Path $PSScriptRoot 'build-abi.ps1') -Abi $Abi
   if ($LASTEXITCODE -ne 0) {
     throw "HAP 构建失败（exit $LASTEXITCODE）"
   }

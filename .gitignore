@@ -134,3 +134,5 @@ desktop.ini
 **/module_**_entry.cj
 **/IDL_Dependencies_List~
 **/build-script-cache
+/dist
+/.parked-libs
