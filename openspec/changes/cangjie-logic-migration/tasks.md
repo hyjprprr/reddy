@@ -54,14 +54,14 @@
 
 ## 6. W5 宿主能力迁移
 
-- [ ] 6.1 迁移 `ConnectionProfile` 与连接配置持久化（版本、迁移、损坏降级），验证低版本配置读取后字段补齐、损坏配置以空配置启动且可新建连接
-- [ ] 6.2 迁移视图偏好与控制台快捷命令的持久化（上限与淘汰），验证达到上限后最早未使用条目被淘汰
-- [ ] 6.3 迁移 `SettingsStore`/`SettingsModel`/`RefreshInterval`，验证非法刷新间隔回落默认值并提示、界面显示与保存一致
-- [ ] 6.4 迁移 `ThemeMode`/`ThemeStore` 与字体档位，验证跟随系统切换深色时立即生效、非法档位回落中档
-- [ ] 6.5 迁移 `Redact`/`Logger`/`LogCenter`，验证日志脱敏断言通过、达到上限淘汰最旧记录
-- [ ] 6.6 迁移 `IssueService` 与 `IssueFeed`（`ohos.net.http`），验证网络不可用时返回可读失败原因、已输入内容不丢失、历史反馈列表可读
-- [ ] 6.7 确认 `CredentialStore` 与连接配置的凭据引用标识契约不变，验证导出配置不含密码、导入后需重新输入密码
-- [ ] 6.8 清理剩余复制源码型验证脚本（`verify-settings`、`verify-transfer`、`verify-issues`）及其生成目录，迁移 `entry/src/test` 中的逻辑层用例到 `cjpm test`（保留 `ohosTest` 与协议级 `verify-mock.mjs`），验证 `tools/ci-cangjie.ps1` 的单测任务与 `tools/cj-test.ps1` 全绿
+- [x] 6.1 迁移 `ConnectionProfile` 与连接配置持久化（版本、迁移、损坏降级），验证低版本配置读取后字段补齐、损坏配置以空配置启动且可新建连接
+- [x] 6.2 迁移视图偏好与控制台快捷命令的持久化（上限与淘汰），验证达到上限后最早未使用条目被淘汰
+- [x] 6.3 迁移 `SettingsStore`/`SettingsModel`/`RefreshInterval`，验证非法刷新间隔回落默认值并提示、界面显示与保存一致
+- [x] 6.4 迁移 `ThemeMode`/`ThemeStore` 与字体档位，验证跟随系统切换深色时立即生效、非法档位回落中档
+- [x] 6.5 迁移 `Redact`/`Logger`/`LogCenter`，验证日志脱敏断言通过、达到上限淘汰最旧记录
+- [x] 6.6 迁移 `IssueService` 与 `IssueFeed`（`ohos.net.http`），验证网络不可用时返回可读失败原因、已输入内容不丢失、历史反馈列表可读
+- [x] 6.7 确认 `CredentialStore` 与连接配置的凭据引用标识契约不变，验证导出配置不含密码、导入后需重新输入密码
+- [x] 6.8 清理剩余复制源码型验证脚本（`verify-settings`、`verify-transfer`、`verify-issues`）及其生成目录，迁移 `entry/src/test` 中的逻辑层用例到 `cjpm test`（保留 `ohosTest` 与协议级 `verify-mock.mjs`），验证 `tools/ci-cangjie.ps1` 的单测任务与 `tools/cj-test.ps1` 全绿
 
 ## 7. W6 收口与规格同步
 

@@ -6,22 +6,6 @@ on:
   pull_request:
 
 jobs:
-  node-verify:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '20'
-      - name: Install yaml runtime
-        run: npm install yaml@1.10.2 --no-save
-      - name: Run retained verify scripts
-        run: |
-          node tools/verify-settings.mjs
-          node tools/verify-shell.mjs
-          node tools/verify-transfer.mjs
-          node tools/verify-issues.mjs
-
   cangjie-unit:
     runs-on: windows-latest
     steps:
