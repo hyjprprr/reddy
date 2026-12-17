@@ -125,6 +125,7 @@ import {
   BOTTOM_INSET_KEY, W_DIALOG_SMALL, LABEL_COL_W
 } from '../view/UiMetrics';
 import { toastDone, toastFail } from '../view/ActionToast';
+import { ConsoleEngine, ConsoleExecution } from '../shell/ConsoleEngine';
 import { ConnTipRow } from '../shell/ConnEntry';
 
 /** 压测行数：足够暴露虚拟化问题，又不至于在模拟器上分配几百 MB。 */
@@ -2747,23 +2748,28 @@ struct Index {
     }
     this.consoleBusy = true;
     try {
-      const executor: CangjieBatchExecutor = new CangjieBatchExecutor(this.cjConsoleId);
-      const replies: RespValue[] = await executor.executeBatch([args], 8000);
-      if (replies.length === 0) {
-        throw new Error('仓颉命令无返回');
+      const execution: ConsoleExecution = await ConsoleEngine.run(
+        this.cjConsoleId, text, this.currentReadOnly);
+      const lines: ConsoleLine[] = [];
+      for (let i: number = 0; i < execution.lines.length; i++) {
+        const line: ConsoleLine = execution.lines[i];
+        if (i === 0 && line.kind === 'cmd') {
+          lines.push(textLine(this.consoleDbTag() + line.text, 'cmd'));
+        } else {
+          lines.push(line);
+        }
       }
-      const head: ConsoleLine[] = [textLine(this.consoleDbTag() + text, 'cmd')];
-      this.pushConsole(head.concat(replyLines(replies[0])));
+      this.pushConsole(lines);
       this.recordShortcut(text);
       const name: string = args[0].toUpperCase();
-      const session: RedisSession | null = this.session;
-      // 仓颉会话是独立连接，切库命令要同步回 ArkTS Router，提示符与键列表才跟着走
-      if ((name === 'SELECT' || name === 'SWAPDB') && session !== null) {
-        try {
-          await session.getRouter().execute(args, 5000);
-        } catch (err) {
-          // 镜像切库失败不影响终端已执行的结果，仅提示库号未同步
-          Logger.warn('终端切库镜像失败：' + (err as Error).message, 'data');
+      if (execution.ok && (name === 'SELECT' || name === 'SWAPDB') && this.currentDb !== -1) {
+        const session: RedisSession | null = this.session;
+        if (session !== null) {
+          try {
+            await session.getRouter().execute(args, 5000);
+          } catch (err) {
+            Logger.warn('终端切库镜像失败：' + (err as Error).message, 'data');
+          }
         }
       }
       const dbBefore: number = this.currentDb;
@@ -2780,7 +2786,6 @@ struct Index {
       this.consoleBusy = false;
     }
   }
-
   private async runConsole(text: string): Promise<void> {
     const split: SplitResult = splitCommand(text);
     if (split.error.length > 0) {

@@ -302,6 +302,11 @@ export declare function cjServerProbe(requestId: string, sessionId: string, clus
 
 export declare function cjSessionSelect(requestId: string, sessionId: string, db: number): string
 
+export declare function cjConsoleRun(requestId: string, sessionId: string, line: string, readOnly: boolean): string
+
+export declare function cjKeyTreeFlat(requestId: string, keys: string[], types: string[], ttls: string[],
+  sizes: string[], expanded: string[]): string
+
 export declare function cjValuePage(requestId: string, sessionId: string, hasJson: boolean, key: string,
   rawType: string, typeId: string, encoding: string, cursor: string, offset: number, limit: number,
   pattern: string, order: string, desc: boolean, override: string): string

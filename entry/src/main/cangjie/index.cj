@@ -827,5 +827,7 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjValuePage"] = runtime.function(cjValuePageImpl).toJSValue()
         exports["cjServerProbe"] = runtime.function(cjServerProbeImpl).toJSValue()
         exports["cjSessionSelect"] = runtime.function(cjSessionSelectImpl).toJSValue()
+        exports["cjConsoleRun"] = runtime.function(cjConsoleRunImpl).toJSValue()
+        exports["cjKeyTreeFlat"] = runtime.function(cjKeyTreeFlatImpl).toJSValue()
         ()
 }

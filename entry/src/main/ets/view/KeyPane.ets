@@ -2,9 +2,10 @@ import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
 import { KeyDataSource } from '../shell/KeyDataSource';
 import { KeyListModel, KeyRow } from '../shell/KeyListModel';
 import {
-  TREE_ROW_GROUP, TreeRow, buildKeyIndex, flattenIndex, isExpanded, accordionToggle, keyPrefixOf
+  TREE_ROW_GROUP, TreeRow, isExpanded, accordionToggle, keyPrefixOf
 } from '../shell/KeyTree';
 import { TreeDataSource } from '../shell/TreeDataSource';
+import { KeyTreeEngine } from '../shell/KeyTreeEngine';
 import { Chevron, EmptyState, FolderIcon } from './ShellParts';
 import { GlassTokens } from './GlassTokens';
 import {
@@ -98,6 +99,8 @@ export struct KeyPane {
 
   private treeDataSource: TreeDataSource = new TreeDataSource();
   private treeStamp: string = '';
+  /** 异步预计算的序号：快速连点目录时只接受最后一次结果。 */
+  private treeSeq: number = 0;
   /** 过滤后的快照：只用于展示，原模型仍保留完整扫描游标。 */
   private filteredSource: KeyDataSource = EMPTY_SOURCE;
   /**
@@ -194,9 +197,18 @@ export struct KeyPane {
       return;
     }
     this.treeStamp = stamp;
-    this.treeDataSource.replaceSilent(
-      flattenIndex(buildKeyIndex(this.visibleSource().model.all()), paths));
-    setTimeout(() => this.treeDataSource.reload(), 60);
+    this.treeSeq += 1;
+    const seq: number = this.treeSeq;
+    const rows: KeyRow[] = this.visibleSource().model.all();
+    KeyTreeEngine.flatten(rows, paths).then((flat: TreeRow[]) => {
+      if (seq !== this.treeSeq) {
+        return;
+      }
+      this.treeDataSource.replaceSilent(flat);
+      setTimeout(() => this.treeDataSource.reload(), 0);
+    }).catch((): void => {
+      // 计算失败保留旧树：筛选/刷新失败时列表不闪空
+    });
   }
 
   /**
