@@ -5,12 +5,11 @@ import { util } from '@kit.ArkTS';
 import { cangjieSessionProbe, cangjieTlsPing, CangjieProbeResult } from '../service/session/CangjieProbe';
 import { CangjieSession } from '../service/session/CangjieSession';
 import { ConnectionOptions } from '../service/session/ConnectionOptions';
-import { replyText } from '../domain/resp/ReplyText';
-import { RespValue } from '../domain/resp/RespValue';
 import {
   cjSubAwaitValue, cjSubCloseValue, cjSubCreateModeValue, cjSubCreateValue, cjSubSubscribeValue,
-  CangjieSessionState, CangjieSubMessage, cjAsyncBeginValue, cjAsyncSetCallbackValue
+  CangjieSessionState, CangjieSubMessage, cjAsyncBeginValue, cjAsyncSetCallbackValue, CangjieWireNode
 } from './CangjieBridge';
+import { replyText } from './WireReplyText';
 
 const DOMAIN = 0x0000;
 const TAG = 'cjProbe';
@@ -94,22 +93,22 @@ async function runSessionSmoke(host: string, port: number, password: string, top
     const keys: string[] = await session.scanAllKeys('', 5000);
     let extra: string = '';
     if (topology === 'cluster') {
-      const info: RespValue = await session.execute(['CLUSTER', 'INFO'], 5000);
+      const info: CangjieWireNode = await session.execute(['CLUSTER', 'INFO'], 5000);
       const state: string = replyText(info).includes('cluster_state:ok') ? 'ok' : 'bad';
       extra = ',state:' + state;
       if (probeKey.length > 0) {
-        const got: RespValue = await session.execute(['GET', probeKey], 5000);
+        const got: CangjieWireNode = await session.execute(['GET', probeKey], 5000);
         extra = extra + ',get:' + replyText(got);
       }
     } else if (topology === 'sentinel') {
-      const info: RespValue = await session.execute(['INFO', 'replication'], 5000);
+      const info: CangjieWireNode = await session.execute(['INFO', 'replication'], 5000);
       const role: string = replyText(info).includes('role:master') ? 'master' : 'other';
       await session.execute(['SET', 'ui:sentinel:smoke', 'v-sentinel'], 5000);
-      const got: RespValue = await session.execute(['GET', 'ui:sentinel:smoke'], 5000);
+      const got: CangjieWireNode = await session.execute(['GET', 'ui:sentinel:smoke'], 5000);
       await session.execute(['DEL', 'ui:sentinel:smoke'], 5000);
       extra = ',role:' + role + ',get:' + replyText(got);
     } else {
-      const size: RespValue = await session.execute(['DBSIZE'], 5000);
+      const size: CangjieWireNode = await session.execute(['DBSIZE'], 5000);
       const router = session.getRouter();
       await router.execute(['SELECT', '2'], 5000);
       const db: number = router.currentDb();

@@ -1,8 +1,8 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import {
   PageRequest, ValueView, ValueRow, WriteOp, W_ADD, W_UPDATE, W_REMOVE, W_INCR, W_TTL,
   T_ZSET, T_GEO, SIZE_COUNT, ORDER_MEMBER
 } from '../DataTypes';
-import { RespValue, RespArray } from '../../domain/resp/RespValue';
 import { at, intOf, itemsOf, textOf, numOf, errorText, isError, pairsOf, scoreText } from '../RespRead';
 import { ValueHandler } from '../Handler';
 import { decodeGeoScore, formatCoord, GeoPoint } from '../Detect';
@@ -51,7 +51,7 @@ export class ZsetHandler extends ValueHandler {
     return [['ZCARD', key], range];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_ZSET);
     view.label = this.label();
     view.columns = ['#', '成员', '分值'];
@@ -61,7 +61,7 @@ export class ZsetHandler extends ValueHandler {
     }
     const total: number = intOf(replies[0]);
     view.total = total;
-    const range: RespValue | null = at(replies, 1);
+    const range: CangjieWireNode | null = at(replies, 1);
     if (range === null) {
       return view;
     }
@@ -69,7 +69,7 @@ export class ZsetHandler extends ValueHandler {
       view.note = errorText(range);
       return view;
     }
-    const items: RespValue[] = itemsOf(range);
+    const items: CangjieWireNode[] = itemsOf(range);
 
     if (page.order === ORDER_MEMBER) {
       for (let i: number = 0; i < items.length; i++) {
@@ -78,7 +78,7 @@ export class ZsetHandler extends ValueHandler {
       }
       view.note = '按成员字典序；该顺序仅在全部成员分值相同时有定义';
     } else {
-      const pairs: RespValue[][] = this.withScores(items);
+      const pairs: CangjieWireNode[][] = this.withScores(items);
       for (let i: number = 0; i < pairs.length; i++) {
         const member: string = textOf(pairs[i][0]);
         const score: string = scoreText(numOf(pairs[i][1]));
@@ -95,11 +95,11 @@ export class ZsetHandler extends ValueHandler {
   }
 
   /** 把两种应答形状统一成 `[成员, 分值]` 列表。 */
-  withScores(items: RespValue[]): RespValue[][] {
-    if (items.length > 0 && items[0] instanceof RespArray) {
-      const nested: RespValue[][] = [];
+  withScores(items: CangjieWireNode[]): CangjieWireNode[][] {
+    if (items.length > 0 && items[0].t === 'array') {
+      const nested: CangjieWireNode[][] = [];
       for (let i: number = 0; i < items.length; i++) {
-        const pair: RespValue[] = itemsOf(items[i]);
+        const pair: CangjieWireNode[] = itemsOf(items[i]);
         if (pair.length >= 2) {
           nested.push([pair[0], pair[1]]);
         }
@@ -159,7 +159,7 @@ export class GeoHandler extends ValueHandler {
     ];
   }
 
-  decode(replies: RespValue[], page: PageRequest): ValueView {
+  decode(replies: CangjieWireNode[], page: PageRequest): ValueView {
     const view: ValueView = ValueView.empty(T_GEO);
     view.label = this.label();
     view.columns = ['成员', '经度', '纬度'];
@@ -169,7 +169,7 @@ export class GeoHandler extends ValueHandler {
     }
     const total: number = intOf(replies[0]);
     view.total = total;
-    const range: RespValue | null = at(replies, 1);
+    const range: CangjieWireNode | null = at(replies, 1);
     if (range === null) {
       return view;
     }
@@ -177,7 +177,7 @@ export class GeoHandler extends ValueHandler {
       view.note = errorText(range);
       return view;
     }
-    const pairs: RespValue[][] = new ZsetHandler().withScores(itemsOf(range));
+    const pairs: CangjieWireNode[][] = new ZsetHandler().withScores(itemsOf(range));
     for (let i: number = 0; i < pairs.length; i++) {
       const member: string = textOf(pairs[i][0]);
       const point: GeoPoint = decodeGeoScore(numOf(pairs[i][1]));
@@ -220,11 +220,11 @@ export class GeoHandler extends ValueHandler {
   }
 
   /** 解 `GEOSEARCH ... WITHCOORD`：`[[成员, [经度, 纬度]], …]`。 */
-  decodeSearch(replies: RespValue[]): ValueView {
+  decodeSearch(replies: CangjieWireNode[]): ValueView {
     const view: ValueView = ValueView.empty(T_GEO);
     view.label = 'Geo 半径查询';
     view.columns = ['成员', '经度', '纬度'];
-    const reply: RespValue | null = at(replies, 0);
+    const reply: CangjieWireNode | null = at(replies, 0);
     if (reply === null) {
       return view;
     }
@@ -232,14 +232,14 @@ export class GeoHandler extends ValueHandler {
       view.note = errorText(reply);
       return view;
     }
-    const items: RespValue[] = itemsOf(reply);
+    const items: CangjieWireNode[] = itemsOf(reply);
     for (let i: number = 0; i < items.length; i++) {
-      const pair: RespValue[] = itemsOf(items[i]);
+      const pair: CangjieWireNode[] = itemsOf(items[i]);
       if (pair.length < 2) {
         continue;
       }
       const member: string = textOf(pair[0]);
-      const coord: RespValue[] = itemsOf(pair[1]);
+      const coord: CangjieWireNode[] = itemsOf(pair[1]);
       if (coord.length < 2) {
         continue;
       }

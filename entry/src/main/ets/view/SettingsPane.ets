@@ -23,7 +23,7 @@ import {
   REFRESH_MAX_SECONDS, parseRefreshSeconds, refreshLabel, isPreset
 } from '../service/settings/RefreshInterval';
 import { formatBytes } from '../format/Limits';
-import { DANGEROUS_LABELS } from '../domain/policy/CommandPolicy';
+import { DANGEROUS_LABELS } from '../service/session/CommandGuard';
 import pasteboard from '@ohos.pasteboard';
 import { connection } from '@kit.NetworkKit';
 import { LogCenter, LogEntry } from '../common/logger/LogCenter';

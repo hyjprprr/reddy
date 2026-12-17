@@ -1,5 +1,5 @@
 import {
-  cjAdd, cjEcho, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjConnClose,
+  cjAdd, cjEcho, cjCmdConfirmScope, cjCmdDangerousLabels, cjCmdIsWrite, cjCmdNeedsConfirm, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjConnClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
   cjFormatSelfCheck, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjConnSelect, cjConsoleRun, cjKeyTreeFlat,
@@ -207,6 +207,22 @@ export function cjRedisPingValue(host: string, port: number, password: string): 
 export function cjRedisTlsPingValue(host: string, port: number, verifyName: string, ca: string,
   password: string): string {
   return cjRedisTlsPing(host, port, verifyName, ca, password);
+}
+
+export function cjCmdIsWriteValue(args: string[]): boolean {
+  return cjCmdIsWrite(args);
+}
+
+export function cjCmdNeedsConfirmValue(args: string[], strategy: string, sessionExempt: boolean): boolean {
+  return cjCmdNeedsConfirm(args, strategy, sessionExempt);
+}
+
+export function cjCmdConfirmScopeValue(args: string[], db: number, keyCount: number): string {
+  return cjCmdConfirmScope(args, db, keyCount);
+}
+
+export function cjCmdDangerousLabelsValue(): string[] {
+  return cjCmdDangerousLabels();
 }
 
 export function cjInteropBoolValue(value: boolean): boolean {

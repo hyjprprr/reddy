@@ -4,13 +4,12 @@ import { CommandRouter, TOPO_CLUSTER, TOPO_SENTINEL } from './Router';
 import { CONN_CLOSED, CONN_CONNECTED, CONN_CONNECTING, CONN_FAILED, CONN_IDLE, CONN_RECONNECTING, StateListener }
   from './ConnectionState';
 import { RedisSession } from './Session';
-import { assertWritable } from '../../domain/policy/CommandPolicy';
-import { RespBulk, RespErrorReply, RespSimple, RespValue } from '../../domain/resp/RespValue';
 import { CangjieBatchExecutor, CangjieCommandExecutor } from '../../cj/CangjieExecutor';
 import {
   cjConnCloseValue, cjConnOpenModeTlsValue, cjConnOpenModeValue, cjConnOpenTlsValue, cjConnOpenValue,
-  cjKeyScanAllKeysValue, CangjieScanReply, CangjieSessionState
+  cjKeyScanAllKeysValue, CangjieScanReply, CangjieSessionState, CangjieWireNode
 } from '../../cj/CangjieBridge';
+import { isError, textOf } from '../../data/RespRead';
 
 /** 三种拓扑对界面暴露同一个路由器；真正的路由在仓颉引擎内部完成。 */
 class CangjieRouter implements CommandRouter {
@@ -40,10 +39,9 @@ class CangjieRouter implements CommandRouter {
     this.db = this.topologyName === TOPO_CLUSTER ? 0 : this.db;
   }
 
-  async execute(args: string[], timeoutMs: number): Promise<RespValue> {
-    assertWritable(args);
-    const reply: RespValue = await this.session.execute(args, timeoutMs);
-    if (!(reply instanceof RespErrorReply) && args.length === 2 && args[0].toUpperCase() === 'SELECT') {
+  async execute(args: string[], timeoutMs: number): Promise<CangjieWireNode> {
+    const reply: CangjieWireNode = await this.session.execute(args, timeoutMs);
+    if (!isError(reply) && args.length === 2 && args[0].toUpperCase() === 'SELECT') {
       const target: number = Number(args[1]);
       if (isFinite(target)) {
         this.setCurrentDb(target);
@@ -128,7 +126,7 @@ export class CangjieSession implements RedisSession {
     return this.router;
   }
 
-  execute(args: string[], timeoutMs: number = 8000): Promise<RespValue> {
+  execute(args: string[], timeoutMs: number = 8000): Promise<CangjieWireNode> {
     if (this.sessionId.length === 0) {
       return Promise.reject(new Error('仓颉会话未连接'));
     }
@@ -136,7 +134,7 @@ export class CangjieSession implements RedisSession {
     return executor.execute(args, timeoutMs);
   }
 
-  executeBatch(commands: string[][], timeoutMs: number = 8000): Promise<RespValue[]> {
+  executeBatch(commands: string[][], timeoutMs: number = 8000): Promise<CangjieWireNode[]> {
     if (this.sessionId.length === 0) {
       return Promise.reject(new Error('仓颉会话未连接'));
     }
@@ -145,17 +143,11 @@ export class CangjieSession implements RedisSession {
   }
 
   async ping(timeoutMs: number = 5000): Promise<string> {
-    const value: RespValue = await this.execute(['PING'], timeoutMs);
-    if (value instanceof RespErrorReply) {
-      throw new Error(value.message);
+    const value: CangjieWireNode = await this.execute(['PING'], timeoutMs);
+    if (isError(value)) {
+      throw new Error(textOf(value));
     }
-    if (value instanceof RespSimple) {
-      return value.text;
-    }
-    if (value instanceof RespBulk) {
-      return value.text();
-    }
-    return '非预期回复：' + value.kind;
+    return textOf(value);
   }
 
   /** 全量扫键：集群由引擎按主节点逐个 SCAN 后合并去重。 */

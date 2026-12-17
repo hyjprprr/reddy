@@ -156,6 +156,14 @@ export declare function cjSubAwait(sessionId: string, timeoutMs: number): Cangji
 
 export declare function cjSubClose(sessionId: string): CangjieSessionStatus
 
+export declare function cjCmdIsWrite(args: string[]): boolean
+
+export declare function cjCmdNeedsConfirm(args: string[], strategy: string, sessionExempt: boolean): boolean
+
+export declare function cjCmdConfirmScope(args: string[], db: number, keyCount: number): string
+
+export declare function cjCmdDangerousLabels(): string[]
+
 export declare function cjInteropBool(value: boolean): boolean
 
 export declare function cjInteropArray(values: string[]): string[]

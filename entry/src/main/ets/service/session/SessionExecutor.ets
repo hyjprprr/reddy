@@ -1,5 +1,5 @@
+import { CangjieWireNode } from '../../cj/CangjieBridge';
 import { RedisSession } from './Session';
-import { RespValue } from '../../domain/resp/RespValue';
 import { BatchExecutor } from '../../data/ValueReader';
 import { CommandExecutor } from '../../data/ValueWriter';
 
@@ -17,7 +17,7 @@ export class SessionBatchExecutor implements BatchExecutor {
     this.session = session;
   }
 
-  executeBatch(commands: string[][], timeoutMs?: number): Promise<RespValue[]> {
+  executeBatch(commands: string[][], timeoutMs?: number): Promise<CangjieWireNode[]> {
     return this.session.executeBatch(commands, timeoutMs);
   }
 }
@@ -30,7 +30,7 @@ export class SessionCommandExecutor implements CommandExecutor {
     this.session = session;
   }
 
-  execute(args: string[], timeoutMs?: number): Promise<RespValue> {
+  execute(args: string[], timeoutMs?: number): Promise<CangjieWireNode> {
     return this.session.execute(args, timeoutMs);
   }
 }

@@ -1,13 +1,13 @@
+import { CangjieWireNode } from '../cj/CangjieBridge';
 import {
   WriteOp, WriteOutcome, W_SET, W_ADD, W_UPDATE, W_REMOVE, W_TRIM, W_INCR, W_TTL
 } from './DataTypes';
 import { ValueHandler } from './Handler';
-import { RespValue } from '../domain/resp/RespValue';
 import { errorText, isError } from './RespRead';
 
 /** 只暴露写命令需要的执行能力。 */
 export interface CommandExecutor {
-  execute(args: string[], timeoutMs?: number): Promise<RespValue>;
+  execute(args: string[], timeoutMs?: number): Promise<CangjieWireNode>;
 }
 
 /**
@@ -50,7 +50,7 @@ export class ValueWriter {
       return unsupported;
     }
     for (let i: number = 0; i < commands.length; i++) {
-      const reply: RespValue = await this.executor.execute(commands[i], this.timeoutMs);
+      const reply: CangjieWireNode = await this.executor.execute(commands[i], this.timeoutMs);
       if (isError(reply)) {
         // 服务端原文优先：`WRONGTYPE Operation against a key holding the wrong kind of value`
         // 比本地编的「保存失败」有用得多，用户据此才能判断是不是打开了错的键
@@ -91,6 +91,6 @@ function effectOf(op: WriteOp): string {
  * 读取结果的错误归一：模板里到处写 `if (isError(reply))` 容易漏。
  * 返回空串表示没有错误。
  */
-export function replyProblem(reply: RespValue): string {
+export function replyProblem(reply: CangjieWireNode): string {
   return isError(reply) ? errorText(reply) : '';
 }
