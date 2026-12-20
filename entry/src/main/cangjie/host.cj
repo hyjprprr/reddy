@@ -120,8 +120,11 @@ func cjAsyncBeginImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
             if (let Some(context) <- contextCopy) {
                 launch {
                     => try {
-                        let args = [context.string(requestId).toJSValue(), context.string(result).toJSValue()]
-                        callback.call(args)
+                        context.newScope {
+                            =>
+                            let args = [context.string(requestId).toJSValue(), context.string(result).toJSValue()]
+                            callback.call(args)
+                        }
                     } catch (err: Exception) {
                         ()
                     }

@@ -58,7 +58,7 @@ export function numOf(value: CangjieWireNode): number {
 
 /** 数组 / 集合 / 推送 / 映射的「一列值」统一取出；其余类型返回空数组。 */
 export function itemsOf(value: CangjieWireNode): CangjieWireNode[] {
-  if (value.t === 'array' || value.t === 'set' || value.t === 'push' || value.t === 'm') {
+  if (value.t === 'a' || value.t === 'set' || value.t === 'push' || value.t === 'm') {
     return value.nodes === undefined ? [] : value.nodes;
   }
   return [];

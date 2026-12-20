@@ -1,0 +1,1861 @@
+﻿/**
+ * 鍙戝竷/璁㈤槄宸ヤ綔鍙般€? *
+ * 棰戦亾锛圥ub/Sub 鏃犵棔骞挎挱锛変笌 Stream锛堟寔涔呰处鏈級涓ょ鏈哄埗鍚岄〉鍒囨崲锛屽叡鐢ㄥ鑸笌
+ * 涓夋爮妗嗘灦锛屼絾闈㈡澘鍚勮嚜鐙珛銆傝闃呰繛鎺ョ敱鏈粍浠舵寔鏈夛紝涓?Index 鐨勪富浼氳瘽鍒嗙鈥斺€? * SUBSCRIBE 浼氳杩炴帴杩涘叆鐙崰妯″紡锛岀粷涓嶈兘澶嶇敤涓昏繛鎺ュ幓娴忚閿垨璺戠粓绔懡浠ゃ€? *
+ * 绾€昏緫锛堣闃呴泦鍚堛€佹秷鎭繃婊ゃ€佸懡浠ょ敓鎴愶級鍦?shell/PubSubModel锛涜繖閲屽彧鍋氱紪鎺? * 涓?ArkUI 鍛堢幇銆傛椂闂寸爜鐢?systemDateTime.getTime() + formatClockMs 鐢熸垚銆? */
+import { common } from '@kit.AbilityKit';
+import { ConnectionOptions } from '../service/session/ConnectionOptions';
+import { RichMessageListener, SubStateListener } from '../service/session/SubTypes';
+import { SubscriptionStore } from '../storage/SubscriptionStore';
+import { Logger } from '../common/logger/Logger';
+import {
+  Subscription, PubMessage, SubscriptionSet, SUB_EXACT, SUB_PATTERN,
+  filterMessages, messageFromFrame, isAcknowledgement, validatePublish,
+  PublishReceipt, rememberPublish, shouldCountUnread, unreadTabLabel,
+  CHANNEL_PANE_MESSAGES, capDrawerHeight, shouldRescanStream, shouldRebuildSession
+} from '../shell/PubSubModel';
+import { CONTROL_H, RADIUS_CONTROL, centeredOverlayBottomMargin } from './UiMetrics';
+import { toastDone, toastFail } from './ActionToast';
+import { FloatingInput } from './FloatingInput';
+import { systemDateTime } from '@kit.BasicServicesKit';
+import {
+  cjSubCloseValue, cjSubCreateModeTlsValue, cjSubCreateModeValue, cjSubSubscribeValue, cjSubUnsubscribeValue,
+  CangjieSessionState, CangjieWireNode
+} from '../cj/CangjieBridge';
+import { componentUtils } from '@kit.ArkUI';
+import { formatClockMs } from '../format/TimeDisplay';
+import { PubSubDetail, DetailTarget } from './PubSubDetail';
+import { FONT_SCALE_KEY, scaledFont } from '../format/FontScale';
+import {
+  StreamKeyInfo, StreamEntry, PendingEntry, ConsumerGroup, countEntries,
+  xaddCommand, xackCommand, validateXadd, groupFromPairs, ackPending,
+  STREAM_POLL_MS, xgroupCreateCommand, xgroupDestroyCommand, xreadGroupCommand,
+  xclaimCommand, validateConsumerName, mergeNewEntries, claimPending, FieldPair
+} from '../shell/StreamModel';
+import { XaddSheet } from './XaddSheet';
+
+import {
+  itemsOf, pairsOf, textOf, intOf, isError, errorText, mapEntriesOf
+} from '../data/RespRead';
+
+/** 涓讳細璇濆懡浠ゆ墽琛屽櫒锛歅UBLISH 绛夎蛋瀹冿紝涓庤闃呰繛鎺ラ殧绂汇€?*/
+export type PubSubExecutor = (args: string[]) => Promise<string>;
+/** 缁撴瀯鍖栧洖澶嶆墽琛屽櫒锛歋tream 闇€瑕佽В鏋愭暟缁?瀛楁瀵癸紝涓嶈兘鍙嬁鏂囨湰銆?*/
+export type PubSubRawExecutor = (args: string[]) => Promise<CangjieWireNode>;
+
+const MODE_CHANNEL: string = 'channel';
+const MODE_STREAM: string = 'stream';
+
+@Component
+export struct PubSubPane {
+  @StorageLink(FONT_SCALE_KEY) private fontScale: number = 1.0;
+  // ---- 杩炴帴鍙傛暟鐢?Index 鎻愪緵锛氬瘑鐮佸瓨鍦?CredentialStore锛屾湰缁勪欢涓嶆寔鏈?----
+  optionsProvider: () => Promise<ConnectionOptions> = async (): Promise<ConnectionOptions> =>
+    new ConnectionOptions('', 6379);
+  @Prop @Watch('onConnectedChanged') private connected: boolean = false;
+  @Prop columns: number = 3;
+  /** 鎮诞 dock 鍗犳帀鐨勫簳閮ㄩ珮搴︼細鎵嬫満绔彂甯?杩藉姞鏉¤钀藉湪鑳跺泭涔嬩笂銆?*/
+  @Prop bottomInset: number = 0;
+  execute: PubSubExecutor = async (): Promise<string> => '';
+  executeRaw: PubSubRawExecutor = async (): Promise<CangjieWireNode> => {
+    throw new Error('鏈帴鍏ユ墽琛屽櫒');
+  };
+
+  // ---- 妯″紡涓庤闃呯姸鎬?----
+  @State private mode: string = MODE_CHANNEL;
+  @State private subs: Subscription[] = [];
+  @State private msgs: PubMessage[] = [];
+  @State private filterChannel: string = '';
+  @State private filterKeyword: string = '';
+  @State private follow: boolean = true;
+  @State private subChannelInput: string = '';
+  @State private subKind: string = SUB_EXACT;
+  @State private pubChannel: string = '';
+  @State private pubPayload: string = '';
+  @State private receipt: string = '';
+  @State private recentPublishes: PublishReceipt[] = [];
+  @State private subStatus: string = '鏈繛鎺ヨ闃?;
+  @State private channelPane: string = 'subs';
+  /** 棰戦亾娑堟伅鏈鏁帮細娑堟伅鍒椾笉鍙鏃剁疮鍔狅紝鐢ㄦ埛鏌ョ湅娑堟伅鍚庢竻闆躲€?*/
+  @State private unreadCount: number = 0;
+  @State private streamPane: string = 'timeline';
+  @State private busy: boolean = false;
+
+  // ---- Stream 妯″紡鐘舵€?----
+  @State private streamKeys: StreamKeyInfo[] = [];
+  @State private currentKey: string = '';
+  @State private entries: StreamEntry[] = [];
+  @State private groups: ConsumerGroup[] = [];
+  @State private pending: PendingEntry[] = [];
+  @State private selectedGroup: string = '';
+  @State private xaddKey: string = '';
+  /** XADD 寮瑰眰寮€鍚堬細涓夌缁熶竴鐨勮拷鍔犲叆鍙ｃ€?*/
+  @State private xaddSheetOpen: boolean = false;
+  @State private streamLive: boolean = true;
+  @State private streamStatus: string = '';
+  // ---- 娑堣垂渚х姸鎬?----
+  @State private newGroup: string = '';
+  @State private consumerName: string = 'reddy-ui';
+  @State private consumeStatus: string = '';
+  // ---- 鏂规 C 甯冨眬鐘舵€?----
+  /** key 鎬昏寮瑰眰锛氶《閮ㄩ€夋嫨鍣ㄧ偣寮€锛屽垪鍑哄叏閮?stream key銆?*/
+  @State private keyPickerOpen: boolean = false;
+  /** 绠＄悊闈㈡澘锛氬缓缁?璇绘柊/璇籶ending 鏀惰繘杩欓噷锛岄粯璁ゆ敹璧枫€?*/
+  @State private manageOpen: boolean = false;
+
+  private cjSubId: string = '';
+  private engineSubs: SubscriptionSet = new SubscriptionSet();
+  private messageScroller: Scroller = new Scroller();
+  private messageSeq: number = 0;
+  /** 瀹氭椂璺熼殢鐨勫畾鏃跺櫒锛?1 琛ㄧず鏈惎鍔ㄣ€傚洖鏀俱€佺寮€椤甸潰鎴栨柇杩炴椂蹇呴』鍋溿€?*/
+  private pollTimer: number = -1;
+
+  // ---- 璇︽儏娴眰 ----
+  @State private detailOpen: boolean = false;
+  @State private detailTarget: DetailTarget | null = null;
+  /** 瑙嗗彛楂樺疄娴嬪€硷細key 閫夋嫨娴眰鎸夊畠鍑?dock 璁╀綅绠楀皝椤堕珮搴︺€?*/
+  @State private viewportH: number = 640;
+  /** 褰撳墠搴撲笌杩炴帴閿殑闀滃儚锛氱敱 Index 缁?@Watch 椹卞姩鍒锋柊涓庨噸寤恒€?*/
+  @Prop @Watch('onDbChanged') private currentDb: number = 0;
+  @Prop @Watch('onConnectionChanged') private connectionKey: string = '';
+  /** 宸插簲鐢ㄧ殑搴?杩炴帴閿細@Watch 鎷夸笉鍒?old 鍊硷紝鐢ㄥ畠鍒ら噸銆?*/
+  private appliedDb: number = 0;
+  private appliedConn: string = '';
+  /** 鎹㈣繛鎺ョ獥鍙ｆ湡鎸′綇鍦ㄩ€旀帹閫侊紝閬垮厤鍐欒繘鍒氭竻绌虹殑鏂板垪琛ㄣ€?*/
+  private listening: boolean = true;
+  /** 宸蹭负鍝釜杩炴帴閿畬鎴愯闃呮仮澶嶏紱闃叉 connected / connectionKey 鍙岄噸瑙﹀彂閲嶅璁㈤槄銆?*/
+  private restoredForConn: string = '';
+  /** 姝ｅ湪鎵ц鐨勬仮澶嶄换鍔″簭鍙凤細涓㈠純鍦ㄩ€旀棫浠诲姟鐨勭粨鏋滐紝閬垮厤鎹㈣繛鎺ュ悗鏃ф仮澶嶅啓鍥炴柊鍒楄〃銆?*/
+  private restoreSeq: number = 0;
+  /** 鎭㈠浠诲姟杩涜涓細鎸′綇 connected / connectionKey 鍥炶皟鐨勯噸鍏ャ€?*/
+  private restoring: boolean = false;
+
+  private onRichMessage = (m: PubMessage): void => {
+    if (!this.listening) {
+      return;
+    }
+    // 杩藉姞鍒板師濮嬫暟缁勫ご閮紙鏃堕棿鍊掑簭锛夈€俧ollow 鏆傚仠鏃舵秷鎭粛杩涘叆鍒楄〃锛屽彧鏄笉绉诲姩瑙嗗彛銆?    this.msgs = [m].concat(this.msgs);
+    this.messageSeq += 1;
+    if (shouldCountUnread(this.columns, this.channelPane, this.mode)) {
+      this.unreadCount += 1;
+    }
+    if (this.follow) {
+      this.messageScroller.scrollToIndex(0, false);
+    }
+  };
+
+  private async ensureSession(): Promise<void> {
+    await this.ensureEngineSession();
+  }
+
+  /** 浠撻寮曟搸璁㈤槄浼氳瘽锛氫竴娆″垱寤恒€佸閲忚闃?閫€璁紝娑堟伅缁忎富绾跨▼鍥炶皟鎺ㄩ€併€?*/
+  private async ensureEngineSession(): Promise<void> {
+    if (this.cjSubId.length > 0) {
+      return;
+    }
+    const opts: ConnectionOptions = await this.optionsProvider();
+    const id: string = 'pubsub-' + this.connectionKey + '-' + Date.now().toString();
+    const callback: (kind: string, channel: string, message: string) => void =
+      (kind: string, channel: string, message: string): void =>
+      this.onEngineMessage(kind, channel, message);
+    // 涓夌鎷撴墤閮界敱寮曟搸寤鸿闃咃細闆嗙兢璧伴泦缇よ闃呭櫒锛屽摠鍏佃闃呭綋鍓?master銆?    const state: CangjieSessionState = opts.tls
+      ? cjSubCreateModeTlsValue(id, opts.topology, opts.host, opts.port, opts.masterName, opts.host,
+        opts.caPem, opts.password, callback)
+      : cjSubCreateModeValue(id, opts.topology, opts.host, opts.port, opts.masterName,
+        opts.password, callback);
+    if (!state.ok) {
+      throw new Error(state.errorCode + ': ' + state.errorMessage);
+    }
+    this.cjSubId = id;
+    this.engineSubs = new SubscriptionSet();
+    this.subStatus = '璁㈤槄杩炴帴宸插缓绔嬶紙浠撻寮曟搸锛?;
+  }
+
+  private onEngineMessage(kind: string, channel: string, message: string): void {
+    if (!this.listening) {
+      return;
+    }
+    const stamp: string = formatClockMs(systemDateTime.getTime(), new Date().getTimezoneOffset());
+    this.onRichMessage(new PubMessage(kind, channel, '', message, stamp));
+  }
+
+  private closeEngineSession(): void {
+    if (this.cjSubId.length > 0) {
+      cjSubCloseValue(this.cjSubId);
+      this.cjSubId = '';
+    }
+    this.engineSubs = new SubscriptionSet();
+  }
+
+  /**
+   * 璁㈤槄鎰忓浘鍙樻洿鍗宠惤鐩橈紙鎸夊綋鍓嶈繛鎺ラ敭锛夈€傚啓澶辫触鍙鏃ュ織锛屼笉褰卞搷鍐呭瓨璁㈤槄缁х画宸ヤ綔銆?   */
+  private persistSubs(): void {
+    if (this.connectionKey.length === 0) {
+      return;
+    }
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    SubscriptionStore.save(context, this.connectionKey, this.subs)
+      .catch((err: Error): void => {
+        Logger.warn('璁㈤槄鎸佷箙鍖栧啓鍏ュけ璐ワ細' + err.message, 'data');
+      });
+  }
+
+  private async addSubscription(): Promise<void> {
+    const name: string = this.subChannelInput.trim();
+    if (name.length === 0) {
+      this.subStatus = '璇峰～鍐欓閬撴垨妯″紡';
+      toastFail(this.subStatus);
+      return;
+    }
+    this.busy = true;
+    try {
+      await this.ensureSession();
+      let added: boolean = this.engineSubs.add(this.subKind, name);
+      if (added) {
+        const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
+          this.subKind === SUB_PATTERN ? 'pattern' : 'exact', name);
+        if (!state.ok) {
+          this.engineSubs.remove(this.subKind, name);
+          throw new Error(state.errorCode + ': ' + state.errorMessage);
+        }
+      }
+      this.subs = this.engineSubs.all();
+      this.subStatus = added ? '宸茶闃?' + name : '宸插湪璁㈤槄鍒楄〃涓?;
+      toastDone(this.subStatus);
+      if (added) {
+        this.persistSubs();
+      }
+      this.subChannelInput = '';
+    } catch (err) {
+      this.subStatus = '璁㈤槄澶辫触锛? + (err as Error).message;
+      toastFail(this.subStatus);
+    }
+    this.busy = false;
+  }
+
+  private async removeSubscription(s: Subscription): Promise<void> {
+    this.busy = true;
+    try {
+      if (this.cjSubId.length > 0) {
+        this.engineSubs.remove(s.kind, s.name);
+        cjSubUnsubscribeValue(this.cjSubId, s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
+        this.subs = this.engineSubs.all();
+        this.persistSubs();
+      }
+      this.subStatus = '宸查€€璁?' + s.name;
+      toastDone(this.subStatus);
+    } catch (err) {
+      this.subStatus = '閫€璁㈠け璐ワ細' + (err as Error).message;
+      toastFail(this.subStatus);
+    }
+    this.busy = false;
+  }
+
+  private async publish(): Promise<void> {
+    const hint: string = validatePublish(this.pubChannel, this.pubPayload);
+    if (hint.length > 0) {
+      this.receipt = hint;
+      toastFail(hint);
+      return;
+    }
+    this.busy = true;
+    try {
+      const reply: string = await this.execute(
+        ['PUBLISH', this.pubChannel.trim(), this.pubPayload]);
+      const time: string = formatClockMs(
+        systemDateTime.getTime(), new Date().getTimezoneOffset());
+      const item: PublishReceipt = new PublishReceipt(
+        this.pubChannel.trim(), this.pubPayload, parseInt(reply, 10) || 0, time);
+      this.receipt = item.detail();
+      toastDone(this.receipt);
+      this.recentPublishes = rememberPublish(this.recentPublishes, item, 5);
+      this.pubPayload = '';
+    } catch (err) {
+      this.receipt = '鍙戝竷澶辫触锛? + (err as Error).message;
+      toastFail(this.receipt);
+    }
+    this.busy = false;
+  }
+
+  private visibleMessages(): PubMessage[] {
+    return filterMessages(this.msgs, this.filterChannel, this.filterKeyword);
+  }
+
+  private openMessage(m: PubMessage): void {
+    // 鎸夊師濮嬫暟缁勪笅鏍囧畾浣嶏細杩囨护鐘舵€佷笅鎵撳紑涔熻兘瀵逛笂鍘熸秷鎭紝涓嶇敤杩囨护瑙嗗浘鐨勪笅鏍囥€?    const index: number = this.msgs.indexOf(m);
+    this.detailTarget = DetailTarget.forMessage(m, index);
+    this.detailOpen = true;
+  }
+
+  /** 鍒囧埌銆屾秷鎭€嶅垎娈碉細鐢ㄦ埛宸叉煡鐪嬶紝鏈娓呴浂銆?*/
+  private openMessages(): void {
+    this.channelPane = CHANNEL_PANE_MESSAGES;
+    this.unreadCount = 0;
+  }
+
+  private clearMessages(): void {
+    // 鍙竻灞曠ず鍒楄〃锛屼笉閿€姣佽闃呬笌杩炴帴锛涙秷鎭涪寮冿紝鏈鍚屾椂褰掗浂銆?    this.msgs = [];
+    this.unreadCount = 0;
+    toastDone('宸叉竻绌烘秷鎭?);
+  }
+
+  private resumeFollow(): void {
+    this.follow = true;
+    this.messageScroller.scrollToIndex(0, false);
+  }
+
+  // ---------------------------------------------------------------- Stream
+
+  /** XREVRANGE 鍥炲 鈫?entry 鏁扮粍锛汻ESP2 瀛楁瀵逛笌 RESP3 map 閮界敱 RespRead 鎽婂钩銆?*/
+  private parseEntries(reply: CangjieWireNode): StreamEntry[] {
+    const rows: CangjieWireNode[] = itemsOf(reply);
+    const result: StreamEntry[] = [];
+    for (const row of rows) {
+      const pair: CangjieWireNode[] = itemsOf(row);
+      if (pair.length < 2) {
+        continue;
+      }
+      const id: string = textOf(pair[0]);
+      const fieldVals: CangjieWireNode[] = itemsOf(pair[1]);
+      const fields: string[][] = [];
+      for (let i: number = 0; i + 1 < fieldVals.length; i += 2) {
+        fields.push([textOf(fieldVals[i]), textOf(fieldVals[i + 1])]);
+      }
+      result.push(new StreamEntry(id, fields));
+    }
+    return result;
+  }
+
+  /**
+   * XREADGROUP 鍦?RESP2 杩斿洖 `[[key, [[id, fields]...]]]`锛孯ESP3 杩斿洖 map銆?   * 缁熶竴鎽婂钩鎴?`[key, entries]` 瀵癸紝閬垮厤 RESP3 涓嬮潤榛樿鎴愰浂鏉°€?   */
+  private streamReadPairs(reply: CangjieWireNode): CangjieWireNode[][] {
+    if (reply.t === 'm') {
+      return pairsOf(mapEntriesOf(reply));
+    }
+    // RESP2 鏄€宲air 鐨勬暟缁勩€嶏細姣忎釜瀛愯妭鐐硅嚜宸卞氨鏄?[key, entries] 涓ゅ厓缁勩€?    const pairs: CangjieWireNode[][] = [];
+    for (const child of itemsOf(reply)) {
+      const pair: CangjieWireNode[] = itemsOf(child);
+      if (pair.length > 0) {
+        pairs.push(pair);
+      }
+    }
+    return pairs;
+  }
+
+  /** XINFO GROUPS 鐨勪竴琛屽彲鑳芥槸 RESP2 鎵佸钩鏁扮粍锛屼篃鍙兘鏄?RESP3 map銆?*/
+  private groupPairs(row: CangjieWireNode): string[][] {
+    const flat: CangjieWireNode[] = row.t === 'm' ? mapEntriesOf(row) : itemsOf(row);
+    const raw: CangjieWireNode[][] = pairsOf(flat);
+    const pairs: string[][] = [];
+    for (const pair of raw) {
+      if (pair.length > 1) {
+        pairs.push([textOf(pair[0]), textOf(pair[1])]);
+      }
+    }
+    return pairs;
+  }
+
+  /** key 鍒楄〃涓庨《閮ㄦ椂闂寸嚎鍏辩敤鍚屼竴浠藉凡鍔犺浇 entry 璁℃暟銆?*/
+  private syncKeyInfo(name: string, count: number, groups: number): void {
+    this.streamKeys = this.streamKeys.map((info: StreamKeyInfo): StreamKeyInfo => {
+      if (info.name !== name) {
+        return info;
+      }
+      return new StreamKeyInfo(info.name, count, groups);
+    });
+  }
+
+  /**
+   * 鎵畬鍏ㄥ簱鎵?stream key锛氫紭鍏堢敤 SCAN 鐨?TYPE 杩囨护鍣紙Redis 6+锛夛紝
+   * 鑰佺増鏈笉璁よ瘑 TYPE 閫夐」鏃堕€€鍥炲叏閲?SCAN 鍚庨€愪釜 TYPE 鍒ゅ畾銆?   */
+  private async scanStreamNames(): Promise<string[]> {
+    const keys: string[] = [];
+    let cursor: string = '0';
+    let pages: number = 0;
+    let typed: boolean = true;
+    while (true) {
+      const args: string[] = typed
+        ? ['SCAN', cursor, 'COUNT', '500', 'TYPE', 'stream']
+        : ['SCAN', cursor, 'COUNT', '500'];
+      const reply: CangjieWireNode = await this.executeRaw(args);
+      if (isError(reply)) {
+        if (typed && pages === 0) {
+          typed = false;
+          cursor = '0';
+          continue;
+        }
+        break;
+      }
+      const parts: CangjieWireNode[] = itemsOf(reply);
+      if (parts.length < 2) {
+        break;
+      }
+      cursor = textOf(parts[0]);
+      for (const cell of itemsOf(parts[1])) {
+        const name: string = textOf(cell);
+        if (name.length === 0) {
+          continue;
+        }
+        if (typed) {
+          keys.push(name);
+        } else {
+          const type: CangjieWireNode = await this.executeRaw(['TYPE', name]);
+          if (!isError(type) && textOf(type) === 'stream') {
+            keys.push(name);
+          }
+        }
+      }
+      pages += 1;
+      if (cursor === '0' || pages >= (typed ? 400 : 40)) {
+        break;
+      }
+    }
+    return keys;
+  }
+
+  /** 鎵弿褰撳墠搴撶殑 stream key锛屽苟琛?XLEN / XINFO GROUPS 鎽樿銆?*/
+  private async loadStreamKeys(): Promise<void> {
+    this.busy = true;
+    try {
+      const keys: string[] = await this.scanStreamNames();
+      const infos: StreamKeyInfo[] = [];
+      for (const name of keys) {
+        const lenReply: CangjieWireNode = await this.executeRaw(['XLEN', name]);
+        const groupReply: CangjieWireNode = await this.executeRaw(['XINFO', 'GROUPS', name]);
+        const groupRows: CangjieWireNode[] = isError(groupReply) ? [] : itemsOf(groupReply);
+        infos.push(new StreamKeyInfo(name, isError(lenReply) ? 0 : intOf(lenReply), groupRows.length));
+      }
+      this.streamKeys = infos;
+      this.streamStatus = '鍙戠幇 ' + infos.length.toString() + ' 涓?stream key';
+      if (this.currentKey.length === 0 && infos.length > 0) {
+        await this.loadStream(infos[0].name);
+      }
+    } catch (err) {
+      this.streamStatus = '璇诲彇 stream key 澶辫触锛? + (err as Error).message;
+    }
+    this.busy = false;
+  }
+
+  /** 杩涘叆 Stream 妯″紡鏃舵媺涓€娆?key 鍒楄〃锛涘凡杩涜繃灏卞彧鍒锋柊銆?*/
+  private enterStreamMode(): void {
+    this.mode = MODE_STREAM;
+    this.loadStreamKeys();
+    this.startPolling();
+  }
+
+  // ---- 瀹氭椂璺熼殢 ----
+  /**
+   * 瀹炴椂璺熼殢鐢ㄥ畾鏃惰疆璇㈣€屼笉鏄墜鍔ㄧ偣涓€涓嬮噸杞姐€傚彧琛ユ渶鏂版潯鐩紝涓嶈鐩栧巻鍙插洖鏀?   * 宸插姞杞界殑鏉＄洰锛沚usy 鏃惰烦杩囨湰杞紝閬垮厤鍜?XADD/XACK/鎵嬪姩璇诲彇鎶富浼氳瘽銆?   */
+  private startPolling(): void {
+    if (this.pollTimer >= 0) {
+      return;
+    }
+    this.pollTimer = setInterval((): void => {
+      if (this.mode !== MODE_STREAM || !this.streamLive || this.busy ||
+        this.currentKey.length === 0) {
+        return;
+      }
+      this.pollNewEntries();
+    }, STREAM_POLL_MS);
+  }
+
+  private stopPolling(): void {
+    if (this.pollTimer >= 0) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = -1;
+    }
+  }
+
+  /** 鍗曡疆杞锛氬彧鍙栨渶鏂颁竴椤靛苟鎸?ID 鍚堝苟锛屼笉鍔ㄦ秷璐圭粍/pending 鐘舵€併€?*/
+  private async pollNewEntries(): Promise<void> {
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        ['XREVRANGE', this.currentKey, '+', '-', 'COUNT', '100']);
+      if (isError(reply)) {
+        return;
+      }
+      const incoming: StreamEntry[] = this.parseEntries(reply);
+      const merged: StreamEntry[] = mergeNewEntries(this.entries, incoming);
+      if (merged.length > this.entries.length) {
+        this.entries = merged;
+        this.syncKeyInfo(this.currentKey, countEntries(merged), this.groups.length);
+      }
+    } catch (err) {
+      // 杞澶辫触涓嶆墦鏂晫闈細淇濈暀涓婁竴娆℃垚鍔熺殑鏁版嵁锛屼笅涓€杞啀璇曘€?    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** 瀹炴椂/鍥炴斁鍒囨崲锛氬紑鍚嵆鍚姩杞骞惰ˉ涓€娆★紝鍏抽棴绔嬪嵆鍋滆〃銆?*/
+  private toggleStreamLive(): void {
+    this.streamLive = !this.streamLive;
+    if (this.streamLive) {
+      if (this.currentKey.length > 0) {
+        this.loadStream(this.currentKey);
+      }
+      this.startPolling();
+    } else {
+      this.stopPolling();
+      this.streamStatus = '宸叉殏鍋滆窡闅?路 鍙姞杞芥洿鏃╂潯鐩?;
+    }
+  }
+
+  /** 鍔犺浇閫変腑 stream锛歑REVRANGE 鍊掑簭鏃堕棿绾?+ XINFO GROUPS 娑堣垂缁勩€?*/
+  private async loadStream(key: string): Promise<void> {
+    const name: string = key.trim();
+    if (name.length === 0) {
+      this.streamStatus = '璇峰～鍐?stream key';
+      return;
+    }
+    this.busy = true;
+    try {
+      const range: CangjieWireNode = await this.executeRaw(['XREVRANGE', name, '+', '-', 'COUNT', '100']);
+      if (isError(range)) {
+        this.streamStatus = '璇诲彇澶辫触锛? + errorText(range);
+        this.busy = false;
+        return;
+      }
+      const loaded: StreamEntry[] = this.parseEntries(range);
+
+      const groupReply: CangjieWireNode = await this.executeRaw(['XINFO', 'GROUPS', name]);
+      const groupRows: CangjieWireNode[] = isError(groupReply) ? [] : itemsOf(groupReply);
+      const groups: ConsumerGroup[] = [];
+      for (const gRow of groupRows) {
+        groups.push(groupFromPairs(this.groupPairs(gRow)));
+      }
+      this.entries = loaded;
+      this.groups = groups;
+      this.currentKey = name;
+      this.xaddKey = name;
+      this.syncKeyInfo(name, countEntries(loaded), groups.length);
+      const stillSelected: boolean = groups.some(
+        (g: ConsumerGroup): boolean => g.name === this.selectedGroup);
+      this.selectedGroup = stillSelected
+        ? this.selectedGroup
+        : (groups.length > 0 ? groups[0].name : '');
+      if (this.selectedGroup.length === 0) {
+        this.pending = [];
+      }
+      this.streamStatus = '宸插姞杞?' + countEntries(loaded) + ' 鏉?路 ' +
+        groups.length.toString() + ' 涓秷璐圭粍';
+    } catch (err) {
+      Logger.warn('Stream 鍔犺浇澶辫触锛? + (err as Error).message, 'pubsub');
+      this.streamStatus = '璇诲彇澶辫触锛? + (err as Error).message;
+    }
+    this.busy = false;
+  }
+
+  /** 鍘嗗彶鍥炴斁锛氫粠鏈€鍚庝竴鏉?entry ID 寰€鍓嶅啀鍙栦竴椤碉紝宸插睍绀烘潯鐩笉涓€?*/
+  private async loadOlder(): Promise<void> {
+    if (this.currentKey.length === 0 || this.entries.length === 0) {
+      return;
+    }
+    const lastId: string = this.entries[this.entries.length - 1].id;
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        ['XREVRANGE', this.currentKey, '(' + lastId, '-', 'COUNT', '100']);
+      if (isError(reply)) {
+        this.streamStatus = '鍥炴斁澶辫触锛? + errorText(reply);
+      } else {
+        const older: StreamEntry[] = this.parseEntries(reply);
+        this.entries = this.entries.concat(older);
+        this.streamStatus = older.length > 0
+          ? '宸插洖鏀?' + older.length.toString() + ' 鏉℃洿鏃╂潯鐩?
+          : '娌℃湁鏇存棭鏉＄洰';
+      }
+    } catch (err) {
+      this.streamStatus = '鍥炴斁澶辫触锛? + (err as Error).message;
+    }
+    this.busy = false;
+  }
+
+  /** XADD 寮瑰眰鎻愪氦锛歬ey + 澶氬瀛楁锛岀敤鏈嶅姟绔敓鎴?ID銆?*/
+  private async xadd(key: string, fields: string[][]): Promise<void> {
+    const hint: string = validateXadd(key, fields);
+    if (hint.length > 0) {
+      this.streamStatus = hint;
+      toastFail(hint);
+      return;
+    }
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(xaddCommand(key.trim(), fields));
+      if (isError(reply)) {
+        this.streamStatus = '杩藉姞澶辫触锛? + errorText(reply);
+        toastFail(this.streamStatus);
+      } else {
+        const newId: string = textOf(reply);
+        this.xaddKey = key;
+        this.xaddSheetOpen = false;
+        await this.loadStream(key.trim());
+        this.streamStatus = '宸茶拷鍔?' + newId + ' 路 ' + fields.length.toString() +
+          ' 瀵瑰瓧娈?;
+        toastDone(this.streamStatus);
+      }
+    } catch (err) {
+      this.streamStatus = '杩藉姞澶辫触锛? + (err as Error).message;
+      toastFail(this.streamStatus);
+    }
+    this.busy = false;
+  }
+
+  /** 鎵撳紑杩藉姞寮瑰眰锛氭妸褰撳墠閫変腑鐨?key 棰勫～杩涘幓銆?*/
+  private openXaddSheet(): void {
+    this.xaddSheetOpen = true;
+  }
+
+  /** 璇诲彇鏌愭秷璐圭粍鐨?pending 鍒楄〃锛欼D銆佹秷璐硅€呫€佺┖闂叉椂闀夸笌鎶曢€掓鏁般€?*/
+  private async loadPending(group: ConsumerGroup): Promise<void> {
+    this.selectedGroup = group.name;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        ['XPENDING', this.currentKey, group.name, '-', '+', '10']);
+      if (isError(reply)) {
+        this.streamStatus = '璇诲彇 pending 澶辫触锛? + errorText(reply);
+        return;
+      }
+      const rows: CangjieWireNode[] = itemsOf(reply);
+      const pending: PendingEntry[] = [];
+      for (const row of rows) {
+        const cells: CangjieWireNode[] = itemsOf(row);
+        if (cells.length >= 4) {
+          pending.push(new PendingEntry(textOf(cells[0]), textOf(cells[1]),
+            intOf(cells[2]), intOf(cells[3])));
+        } else if (cells.length > 0) {
+          pending.push(new PendingEntry(textOf(cells[0]), '', -1, 0));
+        }
+      }
+      this.pending = pending;
+    } catch (err) {
+      this.streamStatus = '璇诲彇 pending 澶辫触锛? + (err as Error).message;
+    }
+  }
+
+  /** XACK锛氱‘璁ゅ悗浠?pending 绉婚櫎骞跺噺璁℃暟銆?*/
+  private async xack(id: string): Promise<void> {
+    const group: ConsumerGroup | undefined = this.groups.find(
+      (g: ConsumerGroup) => g.name === this.selectedGroup);
+    if (group === undefined) {
+      return;
+    }
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        xackCommand(this.currentKey, group.name, id));
+      if (isError(reply)) {
+        this.streamStatus = '纭澶辫触锛? + errorText(reply);
+        toastFail(this.streamStatus);
+      } else if (ackPending(this.pending, group, id)) {
+        // ackPending 鏀圭殑鏄璞″瓧娈碉紱娴呮嫹璐濇暟缁勪笉浼氳 ArkUI 閲嶆覆鏌撳祵濂楀瓧娈碉紝
+        // 蹇呴』鎶婅娑堣垂缁勬崲鎴愭柊瀵硅薄锛屽啀鎶婃暟缁勬暣浣撴浛鎹竴娆°€?        const groupIndex: number = this.groups.findIndex(
+          (item: ConsumerGroup) => item.name === group.name);
+        if (groupIndex >= 0) {
+          this.groups[groupIndex] = new ConsumerGroup(
+            group.name, group.consumers, group.pending, group.lag);
+        }
+        this.pending = this.pending.slice();
+        this.groups = this.groups.slice();
+        this.streamStatus = '宸茬‘璁?' + id;
+        toastDone(this.streamStatus);
+      }
+    } catch (err) {
+      this.streamStatus = '纭澶辫触锛? + (err as Error).message;
+      toastFail(this.streamStatus);
+    }
+    this.busy = false;
+  }
+
+  // ---- 娑堣垂渚?----
+
+  /** 鍒涘缓娑堣垂缁勶細浠?0 寮€濮嬭锛宬ey 涓嶅瓨鍦ㄦ椂 MKSTREAM 椤哄甫寤恒€?*/
+  private async createGroup(): Promise<void> {
+    const name: string = this.newGroup.trim();
+    if (name.length === 0) {
+      this.consumeStatus = '璇峰～鍐欐秷璐圭粍鍚?;
+      toastFail(this.consumeStatus);
+      return;
+    }
+    if (this.currentKey.length === 0) {
+      this.consumeStatus = '璇峰厛璇诲彇涓€涓?stream key';
+      toastFail(this.consumeStatus);
+      return;
+    }
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        xgroupCreateCommand(this.currentKey, name));
+      if (isError(reply)) {
+        this.consumeStatus = '鍒涘缓澶辫触锛? + errorText(reply);
+        toastFail(this.consumeStatus);
+      } else {
+        this.newGroup = '';
+        this.consumeStatus = '宸插垱寤烘秷璐圭粍 ' + name;
+        toastDone(this.consumeStatus);
+        this.selectedGroup = name;
+        await this.loadStream(this.currentKey);
+      }
+    } catch (err) {
+      this.consumeStatus = '鍒涘缓澶辫触锛? + (err as Error).message;
+      toastFail(this.consumeStatus);
+    }
+    this.busy = false;
+  }
+
+  /** 鍒犻櫎娑堣垂缁勶細纭鍚庡埛鏂版椂闂寸嚎涓庢秷璐圭粍鍗°€?*/
+  private async destroyGroup(g: ConsumerGroup): Promise<void> {
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        xgroupDestroyCommand(this.currentKey, g.name));
+      if (isError(reply)) {
+        this.consumeStatus = '鍒犻櫎澶辫触锛? + errorText(reply);
+        toastFail(this.consumeStatus);
+      } else {
+        this.consumeStatus = '宸插垹闄ゆ秷璐圭粍 ' + g.name;
+        toastDone(this.consumeStatus);
+        this.pending = [];
+        this.selectedGroup = '';
+        await this.loadStream(this.currentKey);
+      }
+    } catch (err) {
+      this.consumeStatus = '鍒犻櫎澶辫触锛? + (err as Error).message;
+      toastFail(this.consumeStatus);
+    }
+    this.busy = false;
+  }
+
+  /**
+   * 浠ユ秷璐硅€呰韩浠借娑堟伅锛歑READGROUP 杩斿洖 [[key, [[id, fields]...]]]銆?   * `>` 璇讳粠鏈姇閫掔殑鏂版秷鎭紝浼氳嚜鍔ㄨ繘鍏ヨ娑堣垂鑰呯殑 pending锛沗0` 璇昏嚜宸卞凡璇绘湭纭鐨勩€?   */
+  private async consume(newMessages: boolean): Promise<void> {
+    const hint: string = validateConsumerName(this.consumerName);
+    if (hint.length > 0) {
+      this.consumeStatus = hint;
+      return;
+    }
+    if (this.currentKey.length === 0 || this.selectedGroup.length === 0) {
+      this.consumeStatus = '璇峰厛閫夋嫨 stream key 涓庢秷璐圭粍';
+      return;
+    }
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        xreadGroupCommand(this.currentKey, this.selectedGroup,
+          this.consumerName.trim(), 0, newMessages));
+      if (isError(reply)) {
+        this.consumeStatus = '璇诲彇澶辫触锛? + errorText(reply);
+      } else {
+        const streams: CangjieWireNode[][] = this.streamReadPairs(reply);
+        let read: StreamEntry[] = [];
+        for (const pair of streams) {
+          if (pair.length > 1) {
+            read = read.concat(this.parseEntries(pair[1]));
+          }
+        }
+        if (read.length > 0) {
+          this.entries = mergeNewEntries(this.entries, read);
+          this.syncKeyInfo(this.currentKey, countEntries(this.entries), this.groups.length);
+        }
+        this.consumeStatus = read.length > 0
+          ? '宸茶鍙?' + read.length.toString() + ' 鏉? + (newMessages ? '鏂版秷鎭? : '鑷韩 pending')
+          : '娌℃湁鍙鍙栫殑娑堟伅';
+        await this.loadPendingSummary();
+      }
+    } catch (err) {
+      this.consumeStatus = '璇诲彇澶辫触锛? + (err as Error).message;
+    }
+    this.busy = false;
+  }
+
+  /** 鍙鍦板埛鏂板綋鍓嶆秷璐圭粍鐨?pending 璁℃暟锛屼笉鏀瑰姩鍒楄〃閫変腑椤广€?*/
+  private async loadPendingSummary(): Promise<void> {
+    const groupReply: CangjieWireNode = await this.executeRaw(['XINFO', 'GROUPS', this.currentKey]);
+    if (isError(groupReply)) {
+      return;
+    }
+    const rows: CangjieWireNode[] = itemsOf(groupReply);
+    const groups: ConsumerGroup[] = [];
+    for (const gRow of rows) {
+      groups.push(groupFromPairs(this.groupPairs(gRow)));
+    }
+    this.groups = groups;
+  }
+
+  /** XCLAIM锛氭妸瓒呮椂 pending 璁ら鍒板綋鍓嶆秷璐硅€呭悕涓嬨€?*/
+  private async claim(p: PendingEntry): Promise<void> {
+    const hint: string = validateConsumerName(this.consumerName);
+    if (hint.length > 0) {
+      this.consumeStatus = hint;
+      toastFail(hint);
+      return;
+    }
+    if (this.selectedGroup.length === 0) {
+      this.consumeStatus = '璇峰厛閫夋嫨娑堣垂缁?;
+      toastFail(this.consumeStatus);
+      return;
+    }
+    this.busy = true;
+    try {
+      const reply: CangjieWireNode = await this.executeRaw(
+        xclaimCommand(this.currentKey, this.selectedGroup,
+          this.consumerName.trim(), 10000, [p.id]));
+      if (isError(reply)) {
+        this.consumeStatus = '璁ら澶辫触锛? + errorText(reply);
+        toastFail(this.consumeStatus);
+      } else if (claimPending(this.pending, p.id, this.consumerName.trim())) {
+        this.pending = this.pending.slice();
+        this.consumeStatus = '宸茶棰?' + p.id + ' 鈫?' + this.consumerName.trim();
+        toastDone(this.consumeStatus);
+      } else {
+        this.consumeStatus = '璁ら瀹屾垚锛屾潯鐩凡涓嶅湪 pending 鍒楄〃';
+        toastDone(this.consumeStatus);
+      }
+    } catch (err) {
+      this.consumeStatus = '璁ら澶辫触锛? + (err as Error).message;
+      toastFail(this.consumeStatus);
+    }
+    this.busy = false;
+  }
+
+  private openEntry(e: StreamEntry): void {
+    this.detailTarget = DetailTarget.forEntry(e.id, this.currentKey, e.fields);
+    this.detailOpen = true;
+  }
+
+  aboutToAppear(): void {
+    this.measureViewport();
+    // 璁颁綇鍒濆€硷細@Watch 鎷夸笉鍒?old 鍊硷紝棣栨鏋勯€犱笉瑙﹀彂閲嶇疆
+    this.appliedDb = this.currentDb;
+    this.appliedConn = this.connectionKey;
+    // 杩炴帴鍙兘宸插氨缁紙浠庤繛鎺ラ〉杩涘伐浣滃彴锛夛紝姝ゆ椂绔嬪嵆鎭㈠璁㈤槄锛?    // 鏈氨缁垯绛?onConnectedChanged 鍦ㄨ繛鎺ュ缓绔嬪悗瑙﹀彂銆?    this.maybeRestore();
+  }
+
+  private onConnectedChanged(): void {
+    if (this.connected) {
+      this.maybeRestore();
+    }
+  }
+
+  /**
+   * 鎭㈠璁㈤槄鐨勭粺涓€鍏ュ彛锛岀敱 aboutToAppear 涓?onConnectedChanged 鍏辩敤銆?   * 涓変釜鍓嶆彁缂轰竴涓嶅彲锛氬凡杩炴帴銆佹湁杩炴帴閿€佽閿皻鏈仮澶嶃€俽estoredForConn 淇濊瘉
+   * 涓や釜鍏ュ彛閮借Е鍙戞椂涔熷彧瀹為檯鎭㈠涓€娆°€?   */
+  private maybeRestore(): void {
+    if (!this.connected || this.connectionKey.length === 0) {
+      return;
+    }
+    if (this.restoredForConn === this.connectionKey || this.restoring) {
+      return;
+    }
+    this.restoreSubscriptions();
+  }
+
+  /**
+   * 鎸夊綋鍓嶈繛鎺ラ敭璇诲彇鎸佷箙鍖栬闃呮剰鍥撅紝閲嶅缓浼氳瘽骞堕€愭潯閲嶅彂璁㈤槄鍛戒护銆?   * 椤哄簭鍥哄畾锛氳鎰忓浘 鈫?寤轰細璇?鈫?鎵归噺璁㈤槄 鈫?鍒锋柊鍒楄〃 鈫?缃姸鎬併€?   * 鎭㈠鏈熼棿 listening=false 鎸′綇鍦ㄩ€旀帹閫侊紱restoreSeq 璁╂崲杩炴帴鍓嶇殑鍦ㄩ€斾换鍔′綔搴熴€?   */
+  private async restoreSubscriptions(): Promise<void> {
+    const key: string = this.connectionKey;
+    const seq: number = ++this.restoreSeq;
+    this.restoring = true;
+    const context: common.UIAbilityContext = getContext(this) as common.UIAbilityContext;
+    try {
+      const saved: Subscription[] = await SubscriptionStore.load(context, key);
+      if (seq !== this.restoreSeq) {
+        return;
+      }
+      // 绌鸿闃呬篃鏍囪宸叉仮澶嶏細閬垮厤姣忔杩炴帴鍙樺寲閮介噸澶嶈蛋涓€閬嶇┖鎭㈠
+      if (saved.length === 0) {
+        this.restoredForConn = key;
+        this.subs = [];
+        return;
+      }
+      this.listening = false;
+      this.subStatus = '姝ｅ湪鎭㈠璁㈤槄鈥?;
+      await this.ensureSession();
+      for (let i: number = 0; i < saved.length; i++) {
+        const s: Subscription = saved[i];
+        if (this.engineSubs.add(s.kind, s.name)) {
+          const state: CangjieSessionState = cjSubSubscribeValue(this.cjSubId,
+            s.kind === SUB_PATTERN ? 'pattern' : 'exact', s.name);
+          if (!state.ok) {
+            throw new Error(state.errorCode + ': ' + state.errorMessage);
+          }
+        }
+      }
+      if (seq !== this.restoreSeq) {
+        // 鏈熼棿鎹簡杩炴帴锛氭湰娆＄粨鏋滀綔搴燂紝浜ょ粰鏂拌繛鎺ョ殑鎭㈠浠诲姟鏀跺熬
+        return;
+      }
+      this.subs = this.engineSubs.all();
+      this.restoredForConn = key;
+      this.subStatus = '宸叉仮澶?' + saved.length.toString() + ' 鏉¤闃?;
+    } catch (err) {
+      if (seq !== this.restoreSeq) {
+        return;
+      }
+      // 澶辫触涓嶇疆 restoredForConn銆佷笉娓呮寔涔呭寲闆嗗悎锛屼笅娆¤繛鎺ュ氨缁垨鍐嶈繘鍏ュ彲閲嶈瘯
+      this.subStatus = '璁㈤槄鎭㈠澶辫触锛? + (err as Error).message;
+      Logger.warn('璁㈤槄鎭㈠澶辫触锛? + (err as Error).message, 'conn');
+    } finally {
+      if (seq === this.restoreSeq) {
+        this.listening = true;
+        this.restoring = false;
+      }
+    }
+  }
+
+  /** 瀹炴祴鏍瑰鍣ㄩ珮搴︼紝涓?PubSubDetail / ModalCard 鍚屾簮銆?*/
+  private measureViewport(): void {
+    try {
+      const root: componentUtils.ComponentInfo = componentUtils.getRectangleById('app-root');
+      const measured: number = px2vp(root.size.height as number);
+      if (measured > 0) {
+        this.viewportH = measured;
+      }
+    } catch (_) {
+      // 鏍瑰鍣ㄥ皻鏈繘鏍戞椂淇濈暀榛樿鍊?    }
+  }
+
+  /** key 閫夋嫨娴眰鐨勫崱鐗囬珮搴︿笂闄愩€?*/
+  private drawerMaxH(): number {
+    return capDrawerHeight(this.viewportH, this.bottomInset);
+  }
+
+  /**
+   * 鍒囧簱鍥炶皟锛氬彧閲嶆壂 Stream锛屼笉纰伴閬撴秷鎭笌鏈銆?   * Pub/Sub 鏄疄渚嬬骇璇箟锛屽垏搴撲笉褰卞搷娑堟伅璺敱锛岃闃呬細璇濅繚鎸佷笉鍔ㄣ€?   */
+  private onDbChanged(): void {
+    if (!shouldRescanStream(this.appliedDb, this.currentDb)) {
+      return;
+    }
+    this.appliedDb = this.currentDb;
+    this.stopPolling();
+    this.detailOpen = false;
+    this.detailTarget = null;
+    this.streamKeys = [];
+    this.entries = [];
+    this.groups = [];
+    this.pending = [];
+    this.currentKey = '';
+    this.selectedGroup = '';
+    if (this.mode === MODE_STREAM) {
+      this.loadStreamKeys();
+      this.startPolling();
+    }
+  }
+
+  /**
+   * 鎹㈣繛鎺ュ洖璋冿細鍋滆疆璇?鈫?鎽樼洃鍚櫒 鈫?鍏虫棫浼氳瘽 鈫?娓呮暟鎹?鈫?閲嶅缓銆?   * 椤哄簭鍥哄畾锛岄伩鍏嶆棫浼氳瘽鍦ㄩ€旀帹閫佸啓杩涘凡娓呯┖鐨勬柊鍒楄〃銆?   */
+  private onConnectionChanged(): void {
+    if (!shouldRebuildSession(this.appliedConn, this.connectionKey)) {
+      // 棣栨鏋勯€犳椂 appliedConn 涓虹┖锛欼ndex 鐨?connectionKey 鏅氫簬 aboutToAppear 鍒拌揪锛?      // 杩欐椂涓嶈閲嶅缓浼氳瘽锛屼絾瑕佹妸閿浣忓苟瑙﹀彂涓€娆¤闃呮仮澶嶏紝鍚﹀垯棣栨杩涘叆姘歌繙涓嶆仮澶嶃€?      if (this.appliedConn.length === 0 && this.connectionKey.length > 0) {
+        this.appliedConn = this.connectionKey;
+        this.maybeRestore();
+      }
+      return;
+    }
+    this.appliedConn = this.connectionKey;
+    // 浣滃簾鍦ㄩ€旀仮澶嶄换鍔★紝骞跺厑璁稿鏂拌繛鎺ラ敭閲嶆柊瑙﹀彂鎭㈠
+    this.restoreSeq += 1;
+    this.restoring = false;
+    this.restoredForConn = '';
+    this.stopPolling();
+    this.listening = false;
+    this.closeEngineSession();
+    this.msgs = [];
+    this.subs = [];
+    this.unreadCount = 0;
+    this.streamKeys = [];
+    this.entries = [];
+    this.groups = [];
+    this.pending = [];
+    this.currentKey = '';
+    this.selectedGroup = '';
+    this.detailOpen = false;
+    this.detailTarget = null;
+    this.subStatus = '鏈繛鎺ヨ闃?;
+    this.listening = true;
+    if (this.connected) {
+      // 鐢ㄦ柊杩炴帴閿鍙栨寔涔呭寲鎰忓浘骞舵仮澶嶏紱娌℃湁鎸佷箙鍖栬闃呮椂涓嶅缓璁㈤槄浼氳瘽
+      this.maybeRestore();
+      if (this.mode === MODE_STREAM) {
+        this.loadStreamKeys();
+        this.startPolling();
+      }
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.stopPolling();
+    this.closeEngineSession();
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.Bottom }) {
+      Column() {
+        // 妯″紡鍒囨崲鏉★細棰戦亾 / Stream銆傞€変腑鎬佹槸鏂瑰舰 surface step + 鍙戜笣鎻忚竟锛?        // 涓庡叾浠栫晫闈㈢殑鍒嗘鎺т欢鍚屼竴濂楄瑷€锛屼笉鐢ㄥ彂鍏夎兌鍥娿€?        Row() {
+          Text('棰戦亾')
+            .fontSize(scaledFont(12, this.fontScale))
+            .fontColor(this.mode === MODE_CHANNEL ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+            .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+            .borderRadius(RADIUS_CONTROL)
+            .backgroundColor(this.mode === MODE_CHANNEL ? $r('app.color.bg_surface') : Color.Transparent)
+            .border({ width: this.mode === MODE_CHANNEL ? 1 : 0,
+              color: $r('app.color.border_default') })
+            .onClick(() => {
+              this.mode = MODE_CHANNEL;
+              this.stopPolling();
+            })
+          Text('Stream')
+            .fontSize(scaledFont(12, this.fontScale))
+            .fontColor(this.mode === MODE_STREAM ? $r('app.color.text_primary') : $r('app.color.text_secondary'))
+            .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+            .borderRadius(RADIUS_CONTROL)
+            .backgroundColor(this.mode === MODE_STREAM ? $r('app.color.bg_surface') : Color.Transparent)
+            .border({ width: this.mode === MODE_STREAM ? 1 : 0,
+              color: $r('app.color.border_default') })
+            .margin({ left: 4 })
+            .onClick(() => this.enterStreamMode())
+        }
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+        .backgroundColor($r('app.color.bg_surface_tertiary'))
+
+        if (this.mode === MODE_CHANNEL) {
+          this.channelMode()
+        } else {
+          this.streamMode()
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('app.color.bg_page'))
+
+      // 鍏ㄦ枃璇︽儏娴眰锛氭寕鍦ㄥ伐浣滃彴鏈€澶栧眰锛屼笉鍙楀垎鏍忚鍒?      // key 鎬昏娴眰锛氭寕鍦ㄥ伐浣滃彴鏈€澶栧眰锛屼笉涓庡垎鏍忓叡鐢ㄨ鍒?      PubSubDetail({
+        target: this.detailTarget,
+        open: this.detailOpen,
+        columns: this.columns,
+        bottomInset: this.bottomInset
+      })
+      // build 鐩存帴璇诲彇寮€鍚堢姸鎬侊紝淇濊瘉 keyPickerOpen 鍙樺寲鏃舵暣妫垫诞灞傞噸寤?      if (this.keyPickerOpen) {
+        this.keyPickerOverlay()
+      }
+      // XADD 杩藉姞寮瑰眰锛氫笁绔粺涓€鐨勫瀵瑰瓧娈佃〃鍗曪紝鍖呭湪鏈€澶栧眰涓嶅彈鍒嗘爮瑁佸垏
+      XaddSheet({
+        open: this.xaddSheetOpen,
+        keyText: this.xaddKey,
+        onSubmit: (key: string, fields: string[][]): void => {
+          this.xadd(key, fields);
+        }
+      })
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  @Builder
+  channelMode() {
+    if (this.columns === 3) {
+      Row() {
+        this.subscriptionColumn('24%')
+        this.messageColumn('46%')
+        this.publishPanel()
+      }
+      .width('100%')
+      .layoutWeight(1)
+    } else if (this.columns === 2) {
+      Row() {
+        this.subscriptionColumn('38%')
+        Column() {
+          Row() {
+            Text(unreadTabLabel(this.unreadCount))
+              .fontSize(scaledFont(11, this.fontScale))
+              .fontColor(this.channelPane === 'published'
+                ? $r('app.color.text_secondary') : $r('app.color.accent'))
+              .onClick(() => this.openMessages())
+            Text('宸插彂甯?(' + this.recentPublishes.length + ')')
+              .fontSize(scaledFont(11, this.fontScale))
+              .fontColor(this.channelPane === 'published'
+                ? $r('app.color.accent') : $r('app.color.text_secondary'))
+              .margin({ left: 16 })
+              .onClick(() => this.channelPane = 'published')
+          }
+          .width('100%')
+          .padding({ left: 12, top: 6, bottom: 6 })
+          if (this.channelPane === 'published') {
+            Column() {
+              this.publishedColumn('100%')
+            }
+            .layoutWeight(1)
+          } else {
+            Column() {
+              this.messageColumn('100%')
+            }
+            .layoutWeight(1)
+          }
+          this.compactPublishBar()
+        }
+        .width('62%')
+        .height('100%')
+      }
+      .width('100%')
+      .layoutWeight(1)
+    } else {
+      Column() {
+        Row() {
+          Text('璁㈤槄')
+            .fontSize(scaledFont(11, this.fontScale))
+            .fontColor(this.channelPane === 'subs' ? $r('app.color.accent') : $r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick(() => this.channelPane = 'subs')
+          Text(unreadTabLabel(this.unreadCount))
+            .fontSize(scaledFont(11, this.fontScale))
+            .fontColor(this.channelPane === 'messages' ? $r('app.color.accent') : $r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick(() => this.openMessages())
+          Text('宸插彂甯?(' + this.recentPublishes.length + ')')
+            .fontSize(scaledFont(11, this.fontScale))
+            .fontColor(this.channelPane === 'published' ? $r('app.color.accent') : $r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick(() => this.channelPane = 'published')
+        }
+        .width('100%')
+        .padding({ left: 12, top: 6, bottom: 6 })
+
+        if (this.channelPane === 'subs') {
+          Column() {
+            this.subscriptionColumn('100%')
+          }
+          .layoutWeight(1)
+        } else if (this.channelPane === 'published') {
+          Column() {
+            this.publishedColumn('100%')
+          }
+          .layoutWeight(1)
+        } else {
+          Column() {
+            this.messageColumn('100%')
+          }
+          .layoutWeight(1)
+        }
+        this.compactPublishBar()
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+  }
+
+  @Builder
+  subscriptionColumn(width: string) {
+    Column() {
+      Text('璁㈤槄 (' + this.subs.length + ')')
+        .fontSize(scaledFont(12, this.fontScale))
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .padding({ left: 12, top: 10, bottom: 6 })
+
+      Row() {
+        Text(this.subKind === SUB_EXACT ? '绮剧‘' : '妯″紡')
+          .fontSize(scaledFont(11, this.fontScale))
+          .fontColor($r('app.color.accent'))
+          .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+          .backgroundColor($r('app.color.bg_code'))
+          .borderRadius(RADIUS_CONTROL)
+          .border({ width: 1, color: $r('app.color.accent_border') })
+          .onClick(() => {
+            this.subKind = this.subKind === SUB_EXACT ? SUB_PATTERN : SUB_EXACT;
+          })
+        Column() {
+          FloatingInput({
+            value: this.subChannelInput,
+            label: this.subKind === SUB_EXACT ? '棰戦亾鍚? : '妯″紡 sensor:*'
+          })
+        }
+        .layoutWeight(1)
+        .margin({ left: 8 })
+        Text('+')
+          .fontSize(scaledFont(16, this.fontScale))
+          .fontColor($r('app.color.accent'))
+          .padding({ left: 8 })
+          .onClick(() => this.addSubscription())
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 8 })
+      // 娴姩鏍囩涓婄Щ浼氳秺杩囪緭鍏ユ椤惰竟锛岀暀 4vp 闃叉琚埗瀹瑰櫒瑁佹帀
+      .margin({ top: 4 })
+
+      Text(this.subStatus)
+        .fontSize(scaledFont(10, this.fontScale))
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 6 })
+        .maxLines(2)
+
+      List() {
+        ForEach(this.subs, (s: Subscription) => {
+          ListItem() {
+            Row() {
+              Column() {
+                Text(s.name)
+                  .fontSize(scaledFont(12, this.fontScale))
+                  .fontColor($r('app.color.text_primary'))
+                Text(s.kind === SUB_PATTERN ? '妯″紡璁㈤槄' : '绮剧‘棰戦亾')
+                  .fontSize(scaledFont(10, this.fontScale))
+                  .fontColor($r('app.color.text_tertiary'))
+              }
+              .layoutWeight(1)
+              .alignItems(HorizontalAlign.Start)
+              Text('鉁?)
+                .fontSize(scaledFont(12, this.fontScale))
+                .fontColor($r('app.color.text_tertiary'))
+                .padding(8)
+                .onClick(() => this.removeSubscription(s))
+            }
+            .width('100%')
+            .padding({ left: 12, right: 8, top: 8, bottom: 8 })
+          }
+        }, (s: Subscription) => s.key())
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width(width)
+    .height('100%')
+    .backgroundColor($r('app.color.bg_surface'))
+    .border({ width: { right: 1 }, color: $r('app.color.border_default') })
+  }
+
+  @Builder
+  messageColumn(width: string) {
+    Column() {
+      Row() {
+        Text('娑堟伅娴?(' + this.visibleMessages().length + ')')
+          .fontSize(scaledFont(12, this.fontScale))
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+        Text(this.follow ? '璺熼殢涓? : '宸叉殏鍋?)
+          .fontSize(scaledFont(11, this.fontScale))
+          .fontColor(this.follow ? $r('app.color.success') : $r('app.color.warn'))
+          .onClick(() => {
+            if (this.follow) {
+              this.follow = false;
+            } else {
+              this.resumeFollow();
+            }
+          })
+        Text('娓呯┖')
+          .fontSize(scaledFont(11, this.fontScale))
+          .fontColor($r('app.color.text_secondary'))
+          .margin({ left: 12 })
+          .onClick(() => this.clearMessages())
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+
+      Row() {
+        Column() {
+          FloatingInput({ value: this.filterChannel, label: '棰戦亾杩囨护' })
+        }
+        .layoutWeight(1)
+        Column() {
+          FloatingInput({ value: this.filterKeyword, label: '鍐呭杩囨护' })
+        }
+        .layoutWeight(1)
+        .margin({ left: 8 })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, bottom: 8 })
+      .margin({ top: 4 })
+
+      List({ scroller: this.messageScroller }) {
+        ForEach(this.visibleMessages(), (m: PubMessage) => {
+          ListItem() {
+            Column() {
+              Row() {
+                Text(m.time)
+                  .fontSize(scaledFont(10, this.fontScale))
+                  .fontFamily('monospace')
+                  .fontColor($r('app.color.text_tertiary'))
+                Text(m.displayChannel())
+                  .fontSize(scaledFont(11, this.fontScale))
+                  .fontColor($r('app.color.accent'))
+                  .margin({ left: 8 })
+                if (m.isPatternHit()) {
+                  Text('妯″紡')
+                    .fontSize(scaledFont(9, this.fontScale))
+                    .fontColor($r('app.color.type_hash'))
+                    .margin({ left: 6 })
+                }
+              }
+              Stack({ alignContent: Alignment.BottomEnd }) {
+                Text(m.payload)
+                  .fontSize(scaledFont(12, this.fontScale))
+                  .fontFamily('monospace')
+                  .fontColor($r('app.color.text_primary'))
+                  .maxLines(3)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .width('100%')
+                  .onClick(() => this.openMessage(m))
+                if (m.payload.length > 120) {
+                  Text('灞曞紑')
+                    .fontSize(scaledFont(10, this.fontScale))
+                    .fontColor($r('app.color.accent'))
+                    .backgroundColor($r('app.color.bg_surface'))
+                    .padding({ left: 6, right: 2, top: 2, bottom: 2 })
+                    .onClick(() => this.openMessage(m))
+                }
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+          }
+        }, (m: PubMessage) => m.time + m.channel + this.messageSeq)
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width(width)
+    .height('100%')
+  }
+
+  @Builder
+  publishedColumn(width: string) {
+    Column() {
+      Text('杩戞湡鍙戝竷')
+        .fontSize(scaledFont(12, this.fontScale))
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .padding({ left: 12, top: 10, bottom: 6 })
+      List() {
+        ForEach(this.recentPublishes, (r: PublishReceipt) => {
+          ListItem() {
+            Column() {
+              Text(r.summary())
+                .fontSize(scaledFont(11, this.fontScale))
+                .fontFamily('monospace')
+                .fontColor($r('app.color.text_primary'))
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(r.detail())
+                .fontSize(scaledFont(10, this.fontScale))
+                .fontColor($r('app.color.text_tertiary'))
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+          }
+        }, (r: PublishReceipt) => r.time + r.channel)
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width(width)
+    .height('100%')
+  }
+
+  @Builder
+  publishContent() {
+    Column() {
+      FloatingInput({ value: this.pubChannel, label: '鐩爣棰戦亾' })
+        .margin({ left: 12, right: 12 })
+      FloatingInput({ value: this.pubPayload, label: '娑堟伅鍐呭', multiline: true })
+        .margin({ left: 12, right: 12, top: 8 })
+      Button('鍙戝竷')
+        .fontSize(scaledFont(12, this.fontScale))
+        .fontColor(Color.White)
+        .backgroundColor($r('app.color.accent'))
+        .height(CONTROL_H)
+        .width('calc(100% - 24vp)')
+        .margin({ left: 12, right: 12, top: 12 })
+        .borderRadius(RADIUS_CONTROL)
+        .onClick(() => this.publish())
+      Text(this.receipt)
+        .fontSize(scaledFont(11, this.fontScale))
+        .fontColor($r('app.color.success'))
+        .width('100%')
+        .padding({ left: 12, right: 12, top: 8 })
+    }
+    .width('100%')
+    .padding({ top: 4 })
+  }
+
+  @Builder
+  publishPanel() {
+    Column() {
+      Text('鍙戝竷')
+        .fontSize(scaledFont(12, this.fontScale))
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .padding({ left: 12, top: 10, bottom: 6 })
+      this.publishContent()
+    }
+    .width('30%')
+    .height('100%')
+    .backgroundColor($r('app.color.bg_surface'))
+    .border({ width: { left: 1 }, color: $r('app.color.border_default') })
+  }
+
+  @Builder
+  compactPublishBar() {
+    Row() {
+      Column() {
+        FloatingInput({ value: this.pubChannel, label: '棰戦亾' })
+      }
+      .width('26%')
+      Column() {
+        FloatingInput({ value: this.pubPayload, label: '娑堟伅鍐呭' })
+      }
+      .layoutWeight(1)
+      .margin({ left: 8 })
+      Button('鍙戝竷')
+        .fontSize(scaledFont(11, this.fontScale))
+        .fontColor(Color.White)
+        .backgroundColor($r('app.color.accent'))
+        .height(CONTROL_H)
+        .margin({ left: 8 })
+        .borderRadius(RADIUS_CONTROL)
+        .onClick(() => this.publish())
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 12, right: 12, top: 12, bottom: 8 + this.bottomInset })
+    .backgroundColor($r('app.color.bg_surface'))
+    .border({ width: { top: 1 }, color: $r('app.color.border_default') })
+  }
+
+  /**
+   * 鏂规 C锛歬ey 鎬昏鏀惰繘椤堕儴閫夋嫨鍣紝閫変腑鍚庝笅闈㈢洿鎺ユ槸宸ヤ綔鍖恒€?   * PC 鏃堕棿绾夸笌娑堣垂缁勫苟鎺掞紱鎵嬫満/骞虫澘鍒?鏃堕棿绾?娑堣垂缁?鍒嗘锛沊ADD 缁熶竴搴曢儴绱у噾鏉°€?   */
+  @Builder
+  streamMode() {
+    Column() {
+      this.keySelectorBar()
+      if (this.columns === 3) {
+        Row() {
+          Column() {
+            this.timelineColumn('100%')
+          }
+          .layoutWeight(1)
+          Column() {
+            this.consumerGroupsColumn('100%')
+          }
+          .width('38%')
+        }
+        .width('100%')
+        .layoutWeight(1)
+      } else {
+        Row() {
+          Text('鏃堕棿绾?)
+            .fontSize(scaledFont(11, this.fontScale))
+            .fontColor(this.streamPane === 'timeline'
+              ? $r('app.color.accent') : $r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick(() => this.streamPane = 'timeline')
+          Text('娑堣垂缁?)
+            .fontSize(scaledFont(11, this.fontScale))
+            .fontColor(this.streamPane === 'groups'
+              ? $r('app.color.accent') : $r('app.color.text_secondary'))
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick(() => this.streamPane = 'groups')
+        }
+        .width('100%')
+        .padding({ left: 12, top: 6, bottom: 6 })
+        if (this.streamPane === 'groups') {
+          Column() {
+            this.consumerGroupsColumn('100%')
+          }
+          .layoutWeight(1)
+        } else {
+          Column() {
+            this.timelineColumn('100%')
+          }
+          .layoutWeight(1)
+        }
+      }
+      this.compactXaddBar()
+    }
+    .width('100%')
+    .layoutWeight(1)
+  }
+
+  /** 椤堕儴 key 閫夋嫨鍣細褰撳墠 key 涓庣粍鏁版憳瑕侊紝鐐瑰嚮鎵撳紑鎬昏寮瑰眰銆?*/
+  @Builder
+  keySelectorBar() {
+    Column() {
+      Row() {
+        Column() {
+          Text(this.currentKey.length > 0 ? this.currentKey : '閫夋嫨 stream key')
+            .fontSize(scaledFont(13, this.fontScale))
+            .fontFamily('monospace')
+            .fontColor($r('app.color.text_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text(this.currentKey.length > 0
+            ? countEntries(this.entries).toString() + ' 鏉?路 ' +
+              this.groups.length.toString() + ' 缁?
+            : this.streamKeys.length.toString() + ' 涓?key')
+            .fontSize(scaledFont(10, this.fontScale))
+            .fontColor($r('app.color.text_tertiary'))
+        }
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+        Text('鍒囨崲')
+          .fontSize(scaledFont(11, this.fontScale))
+          .fontColor($r('app.color.accent'))
+          .padding({ left: 12 })
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      Text(this.streamStatus)
+        .fontSize(scaledFont(10, this.fontScale))
+        .fontColor($r('app.color.text_secondary'))
+        .width('100%')
+        .padding({ left: 12, right: 12, bottom: 6 })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .backgroundColor($r('app.color.bg_surface'))
+    .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+    .onClick(() => {
+      Logger.info('PICKERDBG bar click, open=' + this.keyPickerOpen.toString());
+      this.keyPickerOpen = true;
+      Logger.info('PICKERDBG set true');
+      this.loadStreamKeys();
+    })
+  }
+
+  /**
+   * 鏂规 C 鐨勬秷璐圭粍宸ヤ綔鍖猴細绠＄悊鍔ㄤ綔鏀惰繘鍙睍寮€闈㈡澘锛岄粯璁ゅ彧鍛堢幇缁勫崱涓?pending銆?   * 缁勫崱鐐瑰嚮灞曞紑璇ョ粍 pending锛岃棰?XACK 灏辫繎鎿嶄綔锛屼笉鍐嶅拰 key 鍒楄〃鎸ゅ湪涓€鍒椼€?   */
+  @Builder
+  consumerGroupsColumn(width: string) {
+    Column() {
+      Row() {
+        Text('娑堣垂缁?(' + this.groups.length + ')')
+          .fontSize(scaledFont(12, this.fontScale))
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+        Text(this.manageOpen ? '鏀惰捣' : '绠＄悊')
+          .fontSize(scaledFont(11, this.fontScale))
+          .fontColor($r('app.color.accent'))
+          .padding({ left: 12 })
+          .onClick(() => this.manageOpen = !this.manageOpen)
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 6 })
+
+      if (this.manageOpen) {
+        Column() {
+          Row() {
+            Column() {
+              FloatingInput({ value: this.newGroup, label: '鏂版秷璐圭粍鍚? })
+            }
+            .layoutWeight(1)
+            Button('寤虹粍')
+              .fontSize(scaledFont(11, this.fontScale))
+              .height(CONTROL_H)
+              .margin({ left: 8 })
+              .borderRadius(RADIUS_CONTROL)
+              .onClick(() => this.createGroup())
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, bottom: 4 })
+          .margin({ top: 4 })
+          // 娑堣垂鑰呭悕 + 璇绘柊娑堟伅 / 璇昏嚜韬?pending锛氭秷璐逛晶鍏ュ彛
+          Row() {
+            Column() {
+              FloatingInput({ value: this.consumerName, label: '娑堣垂鑰? })
+            }
+            .layoutWeight(1)
+            Text('璇绘柊')
+              .fontSize(scaledFont(11, this.fontScale))
+              .fontColor($r('app.color.accent'))
+              .padding({ left: 8 })
+              .onClick(() => this.consume(true))
+            Text('璇籶ending')
+              .fontSize(scaledFont(11, this.fontScale))
+              .fontColor($r('app.color.accent'))
+              .padding({ left: 8 })
+              .onClick(() => this.consume(false))
+          }
+          .width('100%')
+          .padding({ left: 12, right: 12, bottom: 4 })
+          .margin({ top: 4 })
+          if (this.consumeStatus.length > 0) {
+            Text(this.consumeStatus)
+              .fontSize(scaledFont(10, this.fontScale))
+              .fontColor($r('app.color.text_secondary'))
+              .width('100%')
+              .padding({ left: 12, right: 12, bottom: 6 })
+              .maxLines(2)
+          }
+        }
+        .width('100%')
+        .backgroundColor($r('app.color.bg_surface_tertiary'))
+      }
+
+      List() {
+        ForEach(this.groups, (g: ConsumerGroup) => {
+          ListItem() {
+            Column() {
+              Row() {
+                Text(g.name)
+                  .fontSize(scaledFont(12, this.fontScale))
+                  .fontFamily('monospace')
+                  .fontColor(this.selectedGroup === g.name
+                    ? $r('app.color.accent') : $r('app.color.text_primary'))
+                Blank()
+                Text('lag ' + g.lagText())
+                  .fontSize(scaledFont(10, this.fontScale))
+                  .fontColor($r('app.color.text_secondary'))
+              }
+              .width('100%')
+              Row() {
+                Text('娑堣垂鑰?' + g.consumers.toString() + ' 路 pending ' + g.pending.toString())
+                  .fontSize(scaledFont(10, this.fontScale))
+                  .fontColor($r('app.color.text_tertiary'))
+                  .layoutWeight(1)
+                Text('鍒犻櫎')
+                  .fontSize(scaledFont(10, this.fontScale))
+                  .fontColor($r('app.color.danger'))
+                  .padding({ left: 8 })
+                  .onClick(() => this.destroyGroup(g))
+              }
+              .width('100%')
+              if (this.selectedGroup === g.name && this.pending.length > 0) {
+                Column() {
+                  ForEach(this.pending, (p: PendingEntry) => {
+                    Row() {
+                      Column() {
+                        Text(p.id)
+                          .fontSize(scaledFont(11, this.fontScale))
+                          .fontFamily('monospace')
+                        Text(p.consumer + ' 路 ' + p.idleText() + ' 路 ' + p.deliveries.toString() + ' 娆?)
+                          .fontSize(scaledFont(9, this.fontScale))
+                          .fontColor($r('app.color.text_tertiary'))
+                      }
+                      .layoutWeight(1)
+                      .alignItems(HorizontalAlign.Start)
+                      Text('璁ら')
+                        .fontSize(scaledFont(11, this.fontScale))
+                        .fontColor($r('app.color.type_stream'))
+                        .padding({ left: 8 })
+                        .onClick(() => this.claim(p))
+                      Text('XACK')
+                        .fontSize(scaledFont(11, this.fontScale))
+                        .fontColor($r('app.color.accent'))
+                        .padding({ left: 8 })
+                        .onClick(() => this.xack(p.id))
+                    }
+                    .width('100%')
+                    .padding({ top: 6, bottom: 6 })
+                  }, (p: PendingEntry) => p.id)
+                }
+                .width('100%')
+                .padding({ left: 8, right: 8, top: 4, bottom: 4 })
+                .backgroundColor($r('app.color.bg_code'))
+              }
+            }
+            .width('100%')
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+            .onClick(() => this.loadPending(g))
+          }
+        }, (g: ConsumerGroup) => g.name + ':' + g.consumers.toString() + ':' +
+          g.pending.toString() + ':' + g.lag.toString())
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width(width)
+    .height('100%')
+    .backgroundColor($r('app.color.bg_surface'))
+    .border({ width: { right: 1 }, color: $r('app.color.border_default') })
+  }
+
+  /** 鏂规 C 鐨?key 鎬昏寮瑰眰锛氬叏閮?stream key 闆嗕腑鍦ㄦ鎸戦€夛紝閬垮厤甯搁┗鍗犲垪銆?*/
+  @Builder
+  keyPickerOverlay() {
+    Logger.info('PICKERDBG overlay build keys=' + this.streamKeys.length.toString());
+    Stack({ alignContent: Alignment.Center }) {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor($r('app.color.overlay_mask'))
+        .onClick(() => this.keyPickerOpen = false)
+
+      Column() {
+        Row() {
+          Column() {
+            Text('Stream Key (' + this.streamKeys.length + ')')
+              .fontSize(scaledFont(14, this.fontScale))
+              .fontColor($r('app.color.text_primary'))
+            Text(this.streamStatus)
+              .fontSize(scaledFont(10, this.fontScale))
+              .fontColor($r('app.color.text_tertiary'))
+              .maxLines(1)
+          }
+          .layoutWeight(1)
+          .alignItems(HorizontalAlign.Start)
+          Text('鉁?)
+            .fontSize(16)
+            .fontColor($r('app.color.text_secondary'))
+            .padding(8)
+            .onClick(() => this.keyPickerOpen = false)
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 12, bottom: 12 })
+        .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+
+        Row() {
+          Column() {
+            FloatingInput({ value: this.xaddKey, label: 'stream key' })
+          }
+          .layoutWeight(1)
+          Text('璇诲彇')
+            .fontSize(scaledFont(12, this.fontScale))
+            .fontColor($r('app.color.accent'))
+            .padding({ left: 12 })
+            .onClick(() => {
+              this.loadStream(this.xaddKey);
+              this.keyPickerOpen = false;
+            })
+        }
+        .width('100%')
+        .padding({ left: 16, right: 16, top: 10, bottom: 8 })
+        .margin({ top: 4 })
+
+        List() {
+          ForEach(this.streamKeys, (info: StreamKeyInfo) => {
+            ListItem() {
+              Row() {
+                Column() {
+                  Text(info.name)
+                    .fontSize(scaledFont(12, this.fontScale))
+                    .fontFamily('monospace')
+                    .fontColor(info.name === this.currentKey
+                      ? $r('app.color.accent') : $r('app.color.text_primary'))
+                  Text((info.name === this.currentKey
+                    ? countEntries(this.entries) : info.len).toString() + ' 鏉?路 ' +
+                    info.groups.toString() + ' 缁?)
+                    .fontSize(scaledFont(10, this.fontScale))
+                    .fontColor($r('app.color.text_tertiary'))
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+              }
+              .width('100%')
+              .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+              .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+              .onClick(() => {
+                this.xaddKey = info.name;
+                this.loadStream(info.name);
+                this.keyPickerOpen = false;
+              })
+            }
+          }, (info: StreamKeyInfo) => info.name)
+        }
+        .width('100%')
+        // 鍐呭灏戞椂鎸夊垪琛ㄥ疄闄呴珮搴︺€佸鏃跺皝椤舵粴锛屼笉鍐?layoutWeight 鎾戞弧
+        .constraintSize({ maxHeight: Math.max(80, this.drawerMaxH() - 160) })
+        .scrollBar(BarState.Auto)
+      }
+      .width(this.columns === 1 ? '100%' : 520)
+      .constraintSize({ maxWidth: 'calc(100% - 32vp)', maxHeight: this.drawerMaxH() })
+      .margin({ bottom: centeredOverlayBottomMargin(this.bottomInset) })
+      .backgroundColor($r('app.color.bg_surface'))
+      .borderRadius(12)
+      .shadow({ radius: 24, color: $r('app.color.overlay_shadow'), offsetY: 8 })
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(HitTestMode.Transparent)
+  }
+
+  @Builder
+  timelineColumn(width: string) {
+    Column() {
+      Row() {
+        Text('鏃堕棿绾?(' + countEntries(this.entries) + ')')
+          .fontSize(scaledFont(12, this.fontScale))
+          .fontColor($r('app.color.text_secondary'))
+          .layoutWeight(1)
+        Text(this.streamLive ? '瀹氭椂璺熼殢' : '鍥炴斁')
+          .fontSize(scaledFont(11, this.fontScale))
+          .fontColor($r('app.color.type_stream'))
+          .onClick(() => this.toggleStreamLive())
+        if (!this.streamLive) {
+          Text('鍔犺浇鏇存棭')
+            .fontSize(scaledFont(11, this.fontScale))
+            .fontColor($r('app.color.accent'))
+            .margin({ left: 12 })
+            .onClick(() => this.loadOlder())
+        }
+      }
+      .width('100%')
+      .padding({ left: 12, right: 12, top: 10, bottom: 8 })
+
+      List() {
+        ForEach(this.entries, (e: StreamEntry) => {
+          ListItem() {
+            Column() {
+              Text(e.id)
+                .fontSize(scaledFont(11, this.fontScale))
+                .fontFamily('monospace')
+                .fontColor($r('app.color.type_stream'))
+              ForEach(e.fields, (f: string[]) => {
+                Row() {
+                  Text(f[0])
+                    .fontSize(scaledFont(11, this.fontScale))
+                    .fontFamily('monospace')
+                    .fontColor($r('app.color.code_key'))
+                  Text('=' + f[1])
+                    .fontSize(scaledFont(11, this.fontScale))
+                    .fontFamily('monospace')
+                    .fontColor($r('app.color.text_primary'))
+                    .maxLines(2)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                }
+                .width('100%')
+              }, (f: string[]) => f[0])
+            }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
+            .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+            .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
+            .onClick(() => this.openEntry(e))
+          }
+        }, (e: StreamEntry) => e.id)
+      }
+      .width('100%')
+      .layoutWeight(1)
+    }
+    .width(width)
+    .height('100%')
+  }
+
+  @Builder
+  compactXaddBar() {
+    Row() {
+      Column() {
+        FloatingInput({ value: this.xaddKey, label: 'stream key' })
+      }
+      .layoutWeight(1)
+      Button('杩藉姞')
+        .fontSize(scaledFont(11, this.fontScale))
+        .fontColor(Color.White)
+        .backgroundColor($r('app.color.accent'))
+        .height(CONTROL_H)
+        .margin({ left: 8 })
+        .padding({ left: 12, right: 12 })
+        .borderRadius(RADIUS_CONTROL)
+        .onClick(() => this.openXaddSheet())
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 12, right: 12, top: 12, bottom: 8 + this.bottomInset })
+    .backgroundColor($r('app.color.bg_surface'))
+    .border({ width: { top: 1 }, color: $r('app.color.border_default') })
+  }
+}

@@ -35,6 +35,14 @@ public class ShellNav {
         return this.stack[0]
     }
 
+    /** 按层取屏幕标识：桥接层把栈同步回 ArkTS 时使用。 */
+    public func at(index: Int64): String {
+        if (index < 0 || index >= this.stack.size) {
+            return ""
+        }
+        return this.stack[index]
+    }
+
     /** 栈里是否已有这一层：宽屏同时展示时，返回操作要跳回而不是再叠一层。 */
     public func contains(screen: String): Bool {
         for (item in this.stack) {

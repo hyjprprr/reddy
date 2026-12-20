@@ -557,6 +557,173 @@ func emptyKeyMeta(): Array<SessionKeyMeta> {
     return ArrayList<SessionKeyMeta>().toArray()
 }
 
+func asyncOkText(ok: Bool): String {
+    if (ok) {
+        return "true"
+    }
+    return "false"
+}
+
+func asyncJsonStringArray(values: Array<String>): String {
+    let sb = StringBuilder()
+    sb.append("[")
+    var first = true
+    for (value in values) {
+        if (!first) {
+            sb.append(",")
+        }
+        first = false
+        sb.append("\"")
+        sb.append(escapeBridgeJson(value))
+        sb.append("\"")
+    }
+    sb.append("]")
+    return sb.toString()
+}
+
+func keyScanPageJson(ok: Bool, cursor: String, keys: Array<String>, code: String, message: String): String {
+    return "{\"ok\":" + asyncOkText(ok) + ",\"cursor\":\"" + escapeBridgeJson(cursor) +
+        "\",\"keys\":" + asyncJsonStringArray(keys) +
+        ",\"errorCode\":\"" + escapeBridgeJson(code) +
+        "\",\"errorMessage\":\"" + escapeBridgeJson(message) + "\"}"
+}
+
+func emptyStreamStats(): Array<StreamKeyStat> {
+    return ArrayList<StreamKeyStat>().toArray()
+}
+
+func streamKeysJson(ok: Bool, stats: Array<StreamKeyStat>, code: String, message: String): String {
+    let sb = StringBuilder()
+    sb.append("{\"ok\":")
+    sb.append(asyncOkText(ok))
+    sb.append(",\"items\":[")
+    var first = true
+    for (stat in stats) {
+        if (!first) {
+            sb.append(",")
+        }
+        first = false
+        sb.append("{\"key\":\"")
+        sb.append(escapeBridgeJson(stat.name))
+        sb.append("\",\"len\":")
+        sb.append(stat.len.toString())
+        sb.append(",\"groups\":")
+        sb.append(stat.groups.toString())
+        sb.append("}")
+    }
+    sb.append("],\"errorCode\":\"")
+    sb.append(escapeBridgeJson(code))
+    sb.append("\",\"errorMessage\":\"")
+    sb.append(escapeBridgeJson(message))
+    sb.append("\"}")
+    return sb.toString()
+}
+
+func keyMetaJson(ok: Bool, items: Array<SessionKeyMeta>, code: String, message: String): String {
+    let sb = StringBuilder()
+    sb.append("{\"ok\":")
+    sb.append(asyncOkText(ok))
+    sb.append(",\"items\":[")
+    var first = true
+    for (item in items) {
+        if (!first) {
+            sb.append(",")
+        }
+        first = false
+        sb.append("{\"key\":\"")
+        sb.append(escapeBridgeJson(item.key))
+        sb.append("\",\"type\":\"")
+        sb.append(escapeBridgeJson(item.valueType))
+        sb.append("\",\"ttl\":")
+        sb.append(Int64(item.ttl).toString())
+        sb.append("}")
+    }
+    sb.append("],\"errorCode\":\"")
+    sb.append(escapeBridgeJson(code))
+    sb.append("\",\"errorMessage\":\"")
+    sb.append(escapeBridgeJson(message))
+    sb.append("\"}")
+    return sb.toString()
+}
+
+/// 异步取一页 SCAN 键名：工作线程执行，结果经 Async 回调通道按 requestId 送回，
+/// 不阻塞 UI 线程（同步版本在 10 万键真库上会卡住主线程数秒）。
+func cjKeyScanPageAsyncImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let requestId = callInfo[0].toString()
+    let id = callInfo[1].toString()
+    let cursor = callInfo[2].toString()
+    let count = Int64(callInfo[3].toNumber())
+    let pattern = callInfo[4].toString()
+    let timeoutMs = Int64(callInfo[5].toNumber())
+    runFormatAsync(requestId) {
+        =>
+        if (count <= 0) {
+            return keyScanPageJson(false, "0", emptyKeys(), "invalid_argument", "count must be positive")
+        }
+        var result = ""
+        try {
+            let (nextCursor, keys) = scanOnSession(id, cursor, count, pattern, timeoutMs)
+            result = keyScanPageJson(true, nextCursor, keys, "", "")
+        } catch (err: RedisTimeoutException) {
+            result = keyScanPageJson(false, "0", emptyKeys(), "timeout", err.message)
+        } catch (err: RedisServerReplyException) {
+            result = keyScanPageJson(false, "0", emptyKeys(), classifyServerError(err.reply), err.reply)
+        } catch (err: Exception) {
+            result = keyScanPageJson(false, "0", emptyKeys(), "command_failed", err.message)
+        }
+        return result
+    }
+    return runtime.string("accepted").toJSValue()
+}
+
+/// 异步取一批键的 TYPE/TTL：同上，替代会阻塞 UI 线程的同步封装。
+func cjValueKeyMetaAsyncImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let requestId = callInfo[0].toString()
+    let id = callInfo[1].toString()
+    let keys = readStringArray(callInfo[2])
+    let timeoutMs = Int64(callInfo[3].toNumber())
+    runFormatAsync(requestId) {
+        =>
+        var result = ""
+        try {
+            let metas = keyMetaOnSession(id, keys, timeoutMs)
+            result = keyMetaJson(true, metas, "", "")
+        } catch (err: RedisTimeoutException) {
+            result = keyMetaJson(false, emptyKeyMeta(), "timeout", err.message)
+        } catch (err: RedisServerReplyException) {
+            result = keyMetaJson(false, emptyKeyMeta(), classifyServerError(err.reply), err.reply)
+        } catch (err: Exception) {
+            result = keyMetaJson(false, emptyKeyMeta(), "command_failed", err.message)
+        }
+        return result
+    }
+    return runtime.string("accepted").toJSValue()
+}
+
+/// 异步扫全库的 stream key：SCAN TYPE 过滤在后台跑完再回传，UI 不阻塞。
+func cjStreamKeysAsyncImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
+    let requestId = callInfo[0].toString()
+    let id = callInfo[1].toString()
+    let batch = Int64(callInfo[2].toNumber())
+    let timeoutMs = Int64(callInfo[3].toNumber())
+    runFormatAsync(requestId) {
+        =>
+        var result = ""
+        try {
+            let stats = streamKeyStatsOnSession(id, batch, timeoutMs)
+            result = streamKeysJson(true, stats, "", "")
+        } catch (err: RedisTimeoutException) {
+            result = streamKeysJson(false, emptyStreamStats(), "timeout", err.message)
+        } catch (err: RedisServerReplyException) {
+            result = streamKeysJson(false, emptyStreamStats(), classifyServerError(err.reply), err.reply)
+        } catch (err: Exception) {
+            result = streamKeysJson(false, emptyStreamStats(), "command_failed", err.message)
+        }
+        return result
+    }
+    return runtime.string("accepted").toJSValue()
+}
+
 func subEventResult(runtime: JSContext, ok: Bool, kind: String, channel: String, message: String, code: String,
     detail: String): JSValue {
     let obj = runtime.object()
@@ -816,9 +983,12 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjConnState"] = runtime.function(cjConnStateImpl).toJSValue()
         exports["cjCmdExecute"] = runtime.function(cjCmdExecuteImpl).toJSValue()
         exports["cjKeyScanPage"] = runtime.function(cjKeyScanPageImpl).toJSValue()
+        exports["cjKeyScanPageAsync"] = runtime.function(cjKeyScanPageAsyncImpl).toJSValue()
         exports["cjKeyScanAllKeys"] = runtime.function(cjKeyScanAllKeysImpl).toJSValue()
         exports["cjValueReadPage"] = runtime.function(cjValueReadPageImpl).toJSValue()
         exports["cjValueKeyMeta"] = runtime.function(cjValueKeyMetaImpl).toJSValue()
+        exports["cjValueKeyMetaAsync"] = runtime.function(cjValueKeyMetaAsyncImpl).toJSValue()
+        exports["cjStreamKeysAsync"] = runtime.function(cjStreamKeysAsyncImpl).toJSValue()
         exports["cjCmdExecuteBatch"] = runtime.function(cjCmdExecuteBatchImpl).toJSValue()
         exports["cjSubCreateTls"] = runtime.function(cjSubCreateTlsImpl).toJSValue()
         exports["cjSubCreateMode"] = runtime.function(cjSubCreateModeImpl).toJSValue()
@@ -882,7 +1052,8 @@ let EXPORT_MODULE = JSModule.registerModule {
     exports["cjProfileDisplayName"] = runtime.function(cjProfileDisplayNameImpl).toJSValue()
     exports["cjProfileGroupName"] = runtime.function(cjProfileGroupNameImpl).toJSValue()
     exports["cjProfileNormalizeFolders"] = runtime.function(cjProfileNormalizeFoldersImpl).toJSValue()
-    exports["cjProfileNormalizeAliases"] = runtime.function(cjProfileNormalizeAliasesImpl).toJSValue()    exports["cjRedactArgs"] = runtime.function(cjRedactArgsImpl).toJSValue()
+    exports["cjProfileNormalizeAliases"] = runtime.function(cjProfileNormalizeAliasesImpl).toJSValue()
+    exports["cjRedactArgs"] = runtime.function(cjRedactArgsImpl).toJSValue()
     exports["cjRedactLine"] = runtime.function(cjRedactLineImpl).toJSValue()
     exports["cjLogCategoryLabel"] = runtime.function(cjLogCategoryLabelImpl).toJSValue()
     exports["cjLogNormalizeCategory"] = runtime.function(cjLogNormalizeCategoryImpl).toJSValue()
@@ -893,5 +1064,78 @@ let EXPORT_MODULE = JSModule.registerModule {
         exports["cjConnSelect"] = runtime.function(cjConnSelectImpl).toJSValue()
         exports["cjConsoleRun"] = runtime.function(cjConsoleRunImpl).toJSValue()
         exports["cjKeyTreeFlat"] = runtime.function(cjKeyTreeFlatImpl).toJSValue()
+        exports["cjConnName"] = runtime.function(cjConnNameImpl).toJSValue()
+        exports["cjConnFolderName"] = runtime.function(cjConnFolderNameImpl).toJSValue()
+        exports["cjConnIsExpanded"] = runtime.function(cjConnIsExpandedImpl).toJSValue()
+        exports["cjConnToggle"] = runtime.function(cjConnToggleImpl).toJSValue()
+        exports["cjConnSubtree"] = runtime.function(cjConnSubtreeImpl).toJSValue()
+        exports["cjConnTreeRows"] = runtime.function(cjConnTreeRowsImpl).toJSValue()
+        exports["cjConnMove"] = runtime.function(cjConnMoveImpl).toJSValue()
+        exports["cjConnAddFolder"] = runtime.function(cjConnAddFolderImpl).toJSValue()
+        exports["cjConnRenameFolder"] = runtime.function(cjConnRenameFolderImpl).toJSValue()
+        exports["cjConnDeleteFolder"] = runtime.function(cjConnDeleteFolderImpl).toJSValue()
+        exports["cjConnRemoveEntry"] = runtime.function(cjConnRemoveEntryImpl).toJSValue()
+        exports["cjBreakpointOf"] = runtime.function(cjBreakpointOfImpl).toJSValue()
+        exports["cjBreakpointLabel"] = runtime.function(cjBreakpointLabelImpl).toJSValue()
+        exports["cjLayoutPlan"] = runtime.function(cjLayoutPlanImpl).toJSValue()
+        exports["cjScreenAfterResize"] = runtime.function(cjScreenAfterResizeImpl).toJSValue()
+        exports["cjClampConnsWidth"] = runtime.function(cjClampConnsWidthImpl).toJSValue()
+        exports["cjClampKeysWidth"] = runtime.function(cjClampKeysWidthImpl).toJSValue()
+        exports["cjNavPush"] = runtime.function(cjNavPushImpl).toJSValue()
+        exports["cjNavPop"] = runtime.function(cjNavPopImpl).toJSValue()
+        exports["cjNavDescribe"] = runtime.function(cjNavDescribeImpl).toJSValue()
+        exports["cjShortcutBack"] = runtime.function(cjShortcutBackImpl).toJSValue()
+        exports["cjShortcutOf"] = runtime.function(cjShortcutOfImpl).toJSValue()
+        exports["cjShortcutHint"] = runtime.function(cjShortcutHintImpl).toJSValue()
+        exports["cjConsoleNormalizeName"] = runtime.function(cjConsoleNormalizeNameImpl).toJSValue()
+        exports["cjConsoleShortcutRecord"] = runtime.function(cjConsoleShortcutRecordImpl).toJSValue()
+        exports["cjConsoleShortcutTop"] = runtime.function(cjConsoleShortcutTopImpl).toJSValue()
+        exports["cjConsoleShortcutSanitize"] = runtime.function(cjConsoleShortcutSanitizeImpl).toJSValue()
+        exports["cjSubFilter"] = runtime.function(cjSubFilterImpl).toJSValue()
+        exports["cjSubMessageFromFrame"] = runtime.function(cjSubMessageFromFrameImpl).toJSValue()
+        exports["cjSubIsAck"] = runtime.function(cjSubIsAckImpl).toJSValue()
+        exports["cjSubValidatePublish"] = runtime.function(cjSubValidatePublishImpl).toJSValue()
+        exports["cjSubRemember"] = runtime.function(cjSubRememberImpl).toJSValue()
+        exports["cjSubShouldCountUnread"] = runtime.function(cjSubShouldCountUnreadImpl).toJSValue()
+        exports["cjSubUnreadLabel"] = runtime.function(cjSubUnreadLabelImpl).toJSValue()
+        exports["cjSubCapDrawer"] = runtime.function(cjSubCapDrawerImpl).toJSValue()
+        exports["cjSubShouldRescan"] = runtime.function(cjSubShouldRescanImpl).toJSValue()
+        exports["cjSubShouldRebuild"] = runtime.function(cjSubShouldRebuildImpl).toJSValue()
+        exports["cjSubSerialize"] = runtime.function(cjSubSerializeImpl).toJSValue()
+        exports["cjSubParse"] = runtime.function(cjSubParseImpl).toJSValue()
+        exports["cjSubSetApply"] = runtime.function(cjSubSetApplyImpl).toJSValue()
+        exports["cjSubSetHas"] = runtime.function(cjSubSetHasImpl).toJSValue()
+        exports["cjSubSetCommands"] = runtime.function(cjSubSetCommandsImpl).toJSValue()
+        exports["cjStreamCount"] = runtime.function(cjStreamCountImpl).toJSValue()
+        exports["cjStreamXadd"] = runtime.function(cjStreamXaddImpl).toJSValue()
+        exports["cjStreamValidateXadd"] = runtime.function(cjStreamValidateXaddImpl).toJSValue()
+        exports["cjStreamPairsToArgs"] = runtime.function(cjStreamPairsToArgsImpl).toJSValue()
+        exports["cjStreamFilterPairs"] = runtime.function(cjStreamFilterPairsImpl).toJSValue()
+        exports["cjStreamXack"] = runtime.function(cjStreamXackImpl).toJSValue()
+        exports["cjStreamGroupFromPairs"] = runtime.function(cjStreamGroupFromPairsImpl).toJSValue()
+        exports["cjStreamXgroupCreate"] = runtime.function(cjStreamXgroupCreateImpl).toJSValue()
+        exports["cjStreamXgroupDestroy"] = runtime.function(cjStreamXgroupDestroyImpl).toJSValue()
+        exports["cjStreamXreadGroup"] = runtime.function(cjStreamXreadGroupImpl).toJSValue()
+        exports["cjStreamXclaim"] = runtime.function(cjStreamXclaimImpl).toJSValue()
+        exports["cjStreamValidateConsumer"] = runtime.function(cjStreamValidateConsumerImpl).toJSValue()
+        exports["cjStreamMerge"] = runtime.function(cjStreamMergeImpl).toJSValue()
+        exports["cjStreamAck"] = runtime.function(cjStreamAckImpl).toJSValue()
+        exports["cjStreamClaim"] = runtime.function(cjStreamClaimImpl).toJSValue()
+        exports["cjSettingsDefs"] = runtime.function(cjSettingsDefsImpl).toJSValue()
+        exports["cjSettingsEmpty"] = runtime.function(cjSettingsEmptyImpl).toJSValue()
+        exports["cjSettingsDefault"] = runtime.function(cjSettingsDefaultImpl).toJSValue()
+        exports["cjSettingsParse"] = runtime.function(cjSettingsParseImpl).toJSValue()
+        exports["cjSettingsMigrate"] = runtime.function(cjSettingsMigrateImpl).toJSValue()
+        exports["cjSettingsResolve"] = runtime.function(cjSettingsResolveImpl).toJSValue()
+        exports["cjSettingsFollows"] = runtime.function(cjSettingsFollowsImpl).toJSValue()
+        exports["cjSettingsValidate"] = runtime.function(cjSettingsValidateImpl).toJSValue()
+        exports["cjSettingsApply"] = runtime.function(cjSettingsApplyImpl).toJSValue()
+        exports["cjSettingsClearOverride"] = runtime.function(cjSettingsClearOverrideImpl).toJSValue()
+        exports["cjSettingsResetGroup"] = runtime.function(cjSettingsResetGroupImpl).toJSValue()
+        exports["cjSettingsKeys"] = runtime.function(cjSettingsKeysImpl).toJSValue()
+        exports["cjProfileParse"] = runtime.function(cjProfileParseImpl).toJSValue()
+        exports["cjProfileImport"] = runtime.function(cjProfileImportImpl).toJSValue()
+        exports["cjProfileExport"] = runtime.function(cjProfileExportImpl).toJSValue()
+        exports["cjProfileSummary"] = runtime.function(cjProfileSummaryImpl).toJSValue()
         ()
 }

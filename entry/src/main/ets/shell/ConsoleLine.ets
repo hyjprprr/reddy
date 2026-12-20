@@ -31,7 +31,7 @@ export function replyLines(reply: CangjieWireNode, indent: number = 0): ConsoleL
     out.push(new ConsoleLine('(nil)', 'nil', indent));
     return out;
   }
-  if (reply.t === 'array' || reply.t === 'set' || reply.t === 'push') {
+  if (reply.t === 'a' || reply.t === 'set' || reply.t === 'push') {
     const items: CangjieWireNode[] = itemsOf(reply);
     if (items.length === 0) {
       out.push(new ConsoleLine('空列表', 'empty', indent));

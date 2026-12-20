@@ -23,7 +23,7 @@ export function replyText(value: CangjieWireNode): string {
   if (value.t === 'n') {
     return '(nil)';
   }
-  if (value.t === 'array') {
+  if (value.t === 'a') {
     return '数组[' + itemsOf(value).length.toString() + ']';
   }
   if (value.t === 'set') {

@@ -1,7 +1,8 @@
-import { ConnectionOptions, normalizePem } from '../service/session/ConnectionOptions';
+﻿import { ConnectionOptions, normalizePem } from '../service/session/ConnectionOptions';
 import {
+  CangjieProfileNodeRaw, CangjieProfileParseRaw, CangjieProfileRaw,
   cjProfileDisplayNameValue, cjProfileGroupNameValue, cjProfileNewFolderIdValue,
-  cjProfileNormalizeAliasesValue, cjProfileNormalizeFoldersValue
+  cjProfileNormalizeAliasesValue, cjProfileNormalizeFoldersValue, cjProfileParseValue
 } from '../cj/CangjieBridge';
 
 /**
@@ -100,25 +101,6 @@ export class ConnectionProfile {
   }
 }
 
-/** 序列化用的扁平结构。字段全部可选，因为磁盘上的旧数据可能缺键。 */
-interface ProfileDto {
-  id?: string;
-  name?: string;
-  group?: string;
-  host?: string;
-  port?: number;
-  tls?: boolean;
-  caPem?: string;
-  username?: string;
-  db?: number;
-  topology?: string;
-  masterName?: string;
-  credentialRef?: string;
-  credentialPending?: boolean;
-  dbAliases?: Record<string, string>;
-  updatedAt?: number;
-}
-
 /**
  * 文件夹记录：稳定 id + 显示名。
  *
@@ -160,47 +142,24 @@ export class ProfileDocument {
 }
 
 /**
- * 旧版（schemaVersion 1）文档的形状，只为迁移时读取，新写入不再包含。
- * v1 的展开状态按分组名记录（`expandedGroups`），迁移时映射成文件夹 id。
- */
-interface LegacyDocument {
-  expandedGroups?: string[];
-}
-
-const TOPOLOGIES: string[] = ['standalone', 'sentinel', 'cluster'];
-/**
  * 旧配置里可能写死的「未分组」字面量：展示层把它与空分组同等对待
  * （都平铺在顶层，不出现文件夹）。新写入的配置统一存空串。
  */
 export const UNGROUPED: string = '未分组';
+
 /** 显示名默认用地址，用户改名后不会被 host/port 覆盖。 */
 export function connectionDisplayName(name: string, host: string, port: number): string {
   return cjProfileDisplayNameValue(name, host, port);
 }
 
-/**
- * 分组名统一在这里夹紧。空分组存空串而不是「未分组」字面量。
- */
+/** 分组名统一在这里夹紧。空分组存空串而不是「未分组」字面量。 */
 export function connectionGroupName(group: string): string {
   return cjProfileGroupNameValue(group);
 }
 
-/**
- * 分组列表的规范化：去空白、去重、夹紧长度，并丢掉「未分组」字面量。
- */
+/** 分组列表的规范化：去空白、去重、夹紧长度，并丢掉「未分组」字面量。 */
 export function normalizeFolders(folders: string[]): string[] {
   return cjProfileNormalizeFoldersValue(folders);
-}
-
-function text(value: string | undefined): string {
-  return value === undefined || value === null ? '' : value;
-}
-
-function int(value: number | undefined, fallback: number): number {
-  if (value === undefined || value === null || !Number.isFinite(value)) {
-    return fallback;
-  }
-  return Math.floor(value);
 }
 
 /**
@@ -220,96 +179,6 @@ export function normalizeAliases(raw: Object | undefined | null): Record<string,
   return JSON.parse(cjProfileNormalizeAliasesValue(keys, values)) as Record<string, string>;
 }
 
-function toProfile(dto: ProfileDto): ConnectionProfile | null {
-  const profile: ConnectionProfile = new ConnectionProfile();
-  profile.id = text(dto.id);
-  profile.host = text(dto.host);
-  profile.port = int(dto.port, 0);
-  // 老版本配置没有 name/group：用地址补出名称，分组留空表示顶层平铺，
-  // 旧配置里写死的「未分组」字面量也按顶层处理
-  profile.name = connectionDisplayName(text(dto.name), profile.host, profile.port);
-  profile.group = connectionGroupName(text(dto.group));
-  profile.tls = dto.tls === true;
-  profile.caPem = text(dto.caPem);
-  profile.username = text(dto.username);
-  profile.db = int(dto.db, 0);
-  profile.topology = text(dto.topology);
-  if (TOPOLOGIES.indexOf(profile.topology) < 0) {
-    profile.topology = 'standalone';
-  }
-  profile.masterName = text(dto.masterName);
-  profile.credentialRef = text(dto.credentialRef);
-  profile.credentialPending = dto.credentialPending === true && profile.credentialRef.length === 0;
-  profile.dbAliases = normalizeAliases(dto.dbAliases);
-  profile.updatedAt = int(dto.updatedAt, 0);
-  // 单条坏记录只跳过自己：一条手改坏的配置不能让整份历史消失
-  return profile.isValid() ? profile : null;
-}
-
-/**
- * 解析持久化的配置文档。
- *
- * 任何异常都退化成空列表：启动阶段为了读几条历史连接而崩掉整个应用，
- * 是比「看不到上次连接」严重得多的错误。返回值同时给出一条提示，
- * 让界面能说明「为什么没有恢复」，而不是装作从没存过。
- */
-/** 解析文件夹实体：v2 存对象（id+名字），v1 存纯名字字符串。 */
-function parseFolderRecs(raw: Object[]): FolderRec[] {
-  const recs: FolderRec[] = [];
-  const ids: string[] = [];
-  const names: string[] = [];
-  for (let i: number = 0; i < raw.length; i++) {
-    let id: string = '';
-    let name: string = '';
-    const item: Object = raw[i];
-    if (typeof item === 'string') {
-      // v1：数组里直接是名字，id 在这里补发
-      name = connectionGroupName(item as string);
-      id = newFolderId();
-    } else {
-      const rec = item as FolderRec;
-      id = text(rec.id);
-      name = connectionGroupName(text(rec.name));
-    }
-    if (name.length === 0 || name === UNGROUPED) {
-      continue;
-    }
-    if (id.length === 0 || ids.indexOf(id) >= 0 || names.indexOf(name) >= 0) {
-      // id 缺失或撞号都不致命：名字才是去重依据，补一个新 id 即可
-      if (names.indexOf(name) >= 0) {
-        continue;
-      }
-      id = newFolderId();
-    }
-    const rec: FolderRec = new FolderRec();
-    rec.id = id;
-    rec.name = name;
-    recs.push(rec);
-    ids.push(id);
-    names.push(name);
-  }
-  return recs;
-}
-
-/**
- * 解析持久化的配置文档。
- *
- * 任何异常都退化成空列表：启动阶段为了读几条历史连接而崩掉整个应用，
- * 是比「看不到上次连接」严重得多的错误。返回值同时给出一条提示，
- * 让界面能说明「为什么没有恢复」，而不是装作从没存过。
- *
- * 旧版本（schemaVersion 1）的「文件夹名字列表 + 连接上的 group 字段」
- * 在这里迁移成树：文件夹补发 id，节点全序表按旧版的展示顺序
- * （顶层连接 → 每个文件夹及其连接）生成。
- */
-function nodesContainEntry(nodes: TreeNodeRef[]): boolean {
-  for (let i: number = 0; i < nodes.length; i++) {
-    if (nodes[i].kind === 'entry') {
-      return true;
-    }
-  }
-  return false;
-}
 export class ParsedProfiles {
   profiles: ConnectionProfile[] = [];
   /** 从磁盘读回的展开状态（文件夹 id）；缺省表示所有文件夹都折叠。 */
@@ -321,147 +190,58 @@ export class ParsedProfiles {
   problem: string = '';
 }
 
+export function profileFromRaw(raw: CangjieProfileRaw): ConnectionProfile {
+  const profile: ConnectionProfile = new ConnectionProfile();
+  profile.id = raw.id;
+  profile.name = raw.name;
+  profile.group = raw.group;
+  profile.host = raw.host;
+  profile.port = raw.port;
+  profile.tls = raw.tls;
+  profile.caPem = raw.caPem;
+  profile.username = raw.username;
+  profile.db = raw.db;
+  profile.topology = raw.topology;
+  profile.masterName = raw.masterName;
+  profile.credentialRef = raw.credentialRef;
+  profile.credentialPending = raw.credentialPending;
+  profile.dbAliases = raw.dbAliases === undefined ? {} : raw.dbAliases;
+  profile.updatedAt = raw.updatedAt;
+  return profile;
+}
+
+export function nodeFromRaw(raw: CangjieProfileNodeRaw): TreeNodeRef {
+  const node: TreeNodeRef = new TreeNodeRef();
+  node.kind = raw.kind;
+  node.id = raw.id;
+  node.parentId = raw.parentId;
+  return node;
+}
+
+/**
+ * 解析持久化的配置文档。
+ *
+ * 任何异常都退化成空列表：启动阶段为了读几条历史连接而崩掉整个应用，
+ * 是比「看不到上次连接」严重得多的错误。解析、迁移与坏行过滤规则在
+ * 仓颉引擎的 `profile_model.cj` 中实现。
+ */
 export function parseProfiles(raw: string): ParsedProfiles {
   const result: ParsedProfiles = new ParsedProfiles();
-  if (raw.length === 0) {
-    return result;
+  const parsed: CangjieProfileParseRaw = cjProfileParseValue(raw);
+  for (let i: number = 0; i < parsed.profiles.length; i++) {
+    result.profiles.push(profileFromRaw(parsed.profiles[i]));
   }
-  let parsed: Object;
-  try {
-    parsed = JSON.parse(raw) as Object;
-  } catch (err) {
-    result.problem = '已保存的连接配置无法解析，已忽略';
-    return result;
+  result.expandedFolders = parsed.expandedFolders;
+  for (let i: number = 0; i < parsed.folders.length; i++) {
+    const rec: FolderRec = new FolderRec();
+    rec.id = parsed.folders[i].id;
+    rec.name = parsed.folders[i].name;
+    result.folders.push(rec);
   }
-  const doc: ProfileDocument = parsed as ProfileDocument;
-  const list: ConnectionProfile[] = doc.profiles === undefined ? [] : doc.profiles;
-  for (let i: number = 0; i < list.length; i++) {
-    const profile: ConnectionProfile | null = toProfile(list[i] as ProfileDto);
-    if (profile !== null) {
-      result.profiles.push(profile);
-    } else {
-      result.problem = '部分连接配置不完整，已跳过';
-    }
+  for (let i: number = 0; i < parsed.nodes.length; i++) {
+    result.nodes.push(nodeFromRaw(parsed.nodes[i]));
   }
-
-  // —— 文件夹实体：v2 对象数组 / v1 字符串数组 ——
-  const rawFolders: Object[] = Array.isArray(doc.folders) ? doc.folders as Object[] : [];
-  result.folders = parseFolderRecs(rawFolders);
-  // 旧配置里连接 group 引用的名字也要有实体：folders 列表漏记的名字在这里补建
-  // nameToId 是「名字 → id」（v1 迁移展开状态用）；folderIds 是合法文件夹 id 集合
-  // （节点表校验用），两个方向都要，别混用——节点表里记的全是 id
-  const nameToId: Map<string, string> = new Map<string, string>();
-  const folderIds: string[] = [];
-  for (let i: number = 0; i < result.folders.length; i++) {
-    nameToId.set(result.folders[i].name, result.folders[i].id);
-    folderIds.push(result.folders[i].id);
-  }
-  for (let i: number = 0; i < result.profiles.length; i++) {
-    const legacy: string = connectionGroupName(result.profiles[i].group);
-    if (legacy.length > 0 && legacy !== UNGROUPED && !nameToId.has(legacy)) {
-      const rec: FolderRec = new FolderRec();
-      rec.id = newFolderId();
-      rec.name = legacy;
-      result.folders.push(rec);
-      nameToId.set(legacy, rec.id);
-      folderIds.push(rec.id);
-    }
-  }
-
-  // —— 节点全序表 ——
-  const nodes: TreeNodeRef[] = [];
-  const nodeIds: string[] = [];
-  const rawNodes: Object[] = Array.isArray(doc.nodes) ? doc.nodes as Object[] : [];
-  for (let i: number = 0; i < rawNodes.length; i++) {
-    const dto = rawNodes[i] as TreeNodeRef;
-    const kind: string = dto.kind === 'folder' ? 'folder' : 'entry';
-    const id: string = text(dto.id);
-    const parentId: string = text(dto.parentId);
-    if (id.length === 0 || nodeIds.indexOf(id) >= 0) {
-      continue;
-    }
-    if (kind === 'folder' && folderIds.indexOf(id) < 0) {
-      continue; // 文件夹节点必须有实体
-    }
-    if (parentId.length > 0 && folderIds.indexOf(parentId) < 0) {
-      continue; // 父文件夹不存在：挂回顶层会打乱顺序，这里直接丢弃坏行
-    }
-    const node: TreeNodeRef = new TreeNodeRef();
-    node.kind = kind;
-    node.id = id;
-    node.parentId = parentId;
-    nodes.push(node);
-    nodeIds.push(id);
-  }
-  const hasEntryNode: boolean = nodesContainEntry(nodes);
-  if (rawNodes.length === 0 || (!hasEntryNode && result.profiles.length > 0)) {
-    // v1 迁移（或 v2 数据缺了连接节点）：按旧版展示顺序重建——
-    // 顶层连接在前，随后每个文件夹依次带上自己的连接
-    nodes.length = 0;
-    nodeIds.length = 0;
-    for (let i: number = 0; i < result.profiles.length; i++) {
-      const legacy: string = connectionGroupName(result.profiles[i].group);
-      if (legacy.length > 0 && legacy !== UNGROUPED) {
-        continue;
-      }
-      const node: TreeNodeRef = new TreeNodeRef();
-      node.kind = 'entry';
-      node.id = result.profiles[i].id;
-      node.parentId = '';
-      nodes.push(node);
-      nodeIds.push(node.id);
-    }
-    for (let i: number = 0; i < result.folders.length; i++) {
-      const folder: FolderRec = result.folders[i];
-      const folderNode: TreeNodeRef = new TreeNodeRef();
-      folderNode.kind = 'folder';
-      folderNode.id = folder.id;
-      folderNode.parentId = '';
-      nodes.push(folderNode);
-      nodeIds.push(folder.id);
-      for (let n: number = 0; n < result.profiles.length; n++) {
-        const legacy: string = connectionGroupName(result.profiles[n].group);
-        if (legacy !== folder.name) {
-          continue;
-        }
-        const node: TreeNodeRef = new TreeNodeRef();
-        node.kind = 'entry';
-        node.id = result.profiles[n].id;
-        node.parentId = folder.id;
-        nodes.push(node);
-        nodeIds.push(node.id);
-      }
-    }
-  }
-  result.nodes = nodes;
-
-  // —— 展开状态：v2 记文件夹 id；v1 记分组名，映射成 id ——
-  const rawExpanded: string[] = Array.isArray(doc.expandedFolders)
-    ? doc.expandedFolders : [];
-  if (rawExpanded.length > 0) {
-    for (let i: number = 0; i < rawExpanded.length; i++) {
-      const id: string = rawExpanded[i];
-      if (id.length > 0 && nodeIds.indexOf(id) >= 0 && result.expandedFolders.indexOf(id) < 0) {
-        result.expandedFolders.push(id);
-      }
-    }
-  } else {
-    // v1 的展开状态按分组名记，映射成 id；旧字段不在新文档类型里，走专用形状读
-    const legacy = parsed as LegacyDocument;
-    const legacyExpanded: string[] = Array.isArray(legacy.expandedGroups) ? legacy.expandedGroups : [];
-    for (let i: number = 0; i < legacyExpanded.length; i++) {
-      const id: string | undefined = nameToId.get(legacyExpanded[i]);
-      if (id !== undefined && result.expandedFolders.indexOf(id) < 0) {
-        result.expandedFolders.push(id);
-      }
-    }
-  }
-
-  // group 字段的信息已经全部转进树里，运行时不再读它；
-  // 清空防止「字段里还留着旧分组名」造成两份真相
-  for (let i: number = 0; i < result.profiles.length; i++) {
-    result.profiles[i].group = '';
-  }
+  result.problem = parsed.problem;
   return result;
 }
 
