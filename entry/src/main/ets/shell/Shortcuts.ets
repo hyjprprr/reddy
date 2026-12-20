@@ -1,8 +1,12 @@
+import {
+  cjShortcutBackValue, cjShortcutHintValue, cjShortcutOfValue
+} from '../cj/CangjieBridge';
+
 /**
  * 键盘快捷键。
  *
- * 只把「按键 + 修饰键」映射成动作名；动作做什么由页面决定。这样同一套
- * 映射既能在键盘上验证，也能在单测里断言 Ctrl+K 不会被别的分支抢走。
+ * 按键判定与层级回退规则在仓颉引擎的 `console_model.cj` 中实现；这里只保留
+ * 动作名常量与薄适配。
  */
 
 export const ACT_NONE: string = '';
@@ -23,16 +27,7 @@ export const LAYER_PAGE: string = 'page';
  * 页面只负责执行，不在多个组件里各自监听 Esc（否则叠加时跳级关闭）。
  */
 export function backTarget(hasModal: boolean, overlayKind: string, drawerOpen: boolean): string {
-  if (hasModal) {
-    return LAYER_MODAL;
-  }
-  if (overlayKind.length > 0 && overlayKind !== LAYER_NONE) {
-    return LAYER_OVERLAY;
-  }
-  if (drawerOpen) {
-    return LAYER_DRAWER;
-  }
-  return LAYER_PAGE;
+  return cjShortcutBackValue(hasModal, overlayKind, drawerOpen);
 }
 
 /** KeyCode 常量：引用数值而不是枚举，避免把 ArkUI 的枚举拖进纯逻辑层。 */
@@ -50,38 +45,10 @@ export const KEY_SLASH: number = 2064;
  * 快捷键，这一层不做焦点判断，由调用方在 onKeyEvent 里决定是否吞掉。
  */
 export function shortcutOf(keyCode: number, ctrl: boolean, meta: boolean, shift: boolean): string {
-  const mod: boolean = ctrl || meta;
-  if (keyCode === KEY_ESCAPE) {
-    return ACT_BACK;
-  }
-  if (!mod) {
-    return ACT_NONE;
-  }
-  if (keyCode === KEY_K) {
-    return ACT_TERMINAL;
-  }
-  if (keyCode === KEY_F) {
-    return ACT_SEARCH;
-  }
-  if (keyCode === KEY_R && !shift) {
-    return ACT_REFRESH;
-  }
-  return ACT_NONE;
+  return cjShortcutOfValue(keyCode, ctrl, meta, shift);
 }
 
 /** 界面上展示的按键提示。 */
 export function shortcutHint(action: string): string {
-  if (action === ACT_TERMINAL) {
-    return 'Ctrl+K';
-  }
-  if (action === ACT_SEARCH) {
-    return 'Ctrl+F';
-  }
-  if (action === ACT_REFRESH) {
-    return 'Ctrl+R';
-  }
-  if (action === ACT_BACK) {
-    return 'Esc';
-  }
-  return '';
+  return cjShortcutHintValue(action);
 }

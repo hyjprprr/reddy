@@ -98,6 +98,14 @@ export struct KeyPane {
   };
 
   private treeDataSource: TreeDataSource = new TreeDataSource();
+  /**
+   * 列表是否被用户真正滚动过。
+   *
+   * `onReachEnd` 在内容不足一屏时也会立即触发：不设这道闸，打开 20 万键的库
+   * 就会不停自动翻页（每页还要 TYPE/TTL 批量），主线程很快被喂到假死。
+   * 首屏按需翻页交给页脚点击。
+   */
+  private scrollTouched: boolean = false;
   private treeStamp: string = '';
   /** 异步预计算的序号：快速连点目录时只接受最后一次结果。 */
   private treeSeq: number = 0;
@@ -206,7 +214,7 @@ export struct KeyPane {
       }
       this.treeDataSource.replaceSilent(flat);
       setTimeout(() => this.treeDataSource.reload(), 0);
-    }).catch((): void => {
+    }).catch((_err: Error): void => {
       // 计算失败保留旧树：筛选/刷新失败时列表不闪空
     });
   }
@@ -493,6 +501,12 @@ export struct KeyPane {
       .width('100%')
       .height(ROW_H)
       .justifyContent(FlexAlign.Center)
+      // 首屏不足一屏时不会触发 onReachEnd，翻页入口留给页脚点击
+      .onClick(() => {
+        if (!this.eof && !this.loading) {
+          this.onLoadMore();
+        }
+      })
     }
   }
 
@@ -568,9 +582,14 @@ export struct KeyPane {
     .width('100%')
     .padding({ left: 6, right: 6 })
     .scrollBar(BarState.Auto)
-    .onScrollIndex((first: number) => this.onScrollTop(first))
+    .onScrollIndex((first: number) => {
+      if (first > 0) {
+        this.scrollTouched = true;
+      }
+      this.onScrollTop(first);
+    })
     .onReachEnd(() => {
-      if (!this.eof && !this.loading) {
+      if (this.scrollTouched && !this.eof && !this.loading) {
         this.onLoadMore();
       }
     })
@@ -627,8 +646,10 @@ export struct KeyPane {
           })
         }
       }, (row: TreeRow) => {
+        // 计数进 key：分组行的子树计数随分页增长，key 不变时 LazyForEach
+        // 会复用旧节点，行上的数字就停在首次渲染的值（实机复现：app 一直 401）。
         if (row.kind === TREE_ROW_GROUP) {
-          return 'g:' + row.path;
+          return 'g:' + row.path + '#' + row.count.toString();
         }
         return 'k:' + row.fullKey;
       })
@@ -640,9 +661,14 @@ export struct KeyPane {
     .width('100%')
     .padding({ left: 6, right: 6 })
     .scrollBar(BarState.Auto)
-    .onScrollIndex((first: number) => this.onScrollTop(first))
+    .onScrollIndex((first: number) => {
+      if (first > 0) {
+        this.scrollTouched = true;
+      }
+      this.onScrollTop(first);
+    })
     .onReachEnd(() => {
-      if (!this.eof && !this.loading) {
+      if (this.scrollTouched && !this.eof && !this.loading) {
         this.onLoadMore();
       }
     })

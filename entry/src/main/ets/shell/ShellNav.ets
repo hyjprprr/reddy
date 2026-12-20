@@ -1,14 +1,15 @@
 import {
   SCREEN_CONNS, SCREEN_KEYS, SCREEN_VALUE, SCREEN_PUBSUB
 } from './Breakpoints';
+import {
+  CangjieNavStateRaw, cjNavDescribeValue, cjNavPopValue, cjNavPushValue
+} from '../cj/CangjieBridge';
 
 /**
  * 窄屏导航栈。
  *
- * 只维护「当前看到第几层」，不管怎么画——单栏靠它逐级进出，双栏/三栏
- * 只读它的栈顶来决定选中态。把它单独拆出来是因为 ArkUI 的 NavPathStack
- * 是 UI 对象，在单测里造不出来，而「重复 push」「返回到某一层」这类
- * 顺序问题恰恰是最容易写错的部分。
+ * 只维护「当前看到第几层」，不管怎么画——层级推进/截断与面包屑文本规则
+ * 在仓颉引擎的 `shell_nav.cj` 中实现；这里保留栈与选中项这两个 UI 状态。
  */
 export class ShellNav {
   private stack: string[] = [];
@@ -53,13 +54,9 @@ export class ShellNav {
    * 语义是「回到键列表」，不是「在值详情上面再盖一个键列表」。
    */
   push(screen: string): string {
-    const at: number = this.indexOf(screen);
-    if (at >= 0) {
-      this.stack = this.stack.slice(0, at + 1);
-      return this.current();
-    }
-    this.stack.push(screen);
-    return this.current();
+    const raw: CangjieNavStateRaw = cjNavPushValue(this.stack, screen);
+    this.stack = raw.stack;
+    return raw.current;
   }
 
   /** 返回上一层；已经在根上则返回空串，调用方据此决定是否退出应用。 */
@@ -67,17 +64,9 @@ export class ShellNav {
     if (this.stack.length <= 1) {
       return '';
     }
-    this.stack.pop();
-    return this.current();
-  }
-
-  private indexOf(screen: string): number {
-    for (let i: number = 0; i < this.stack.length; i++) {
-      if (this.stack[i] === screen) {
-        return i;
-      }
-    }
-    return -1;
+    const raw: CangjieNavStateRaw = cjNavPopValue(this.stack);
+    this.stack = raw.stack;
+    return raw.current;
   }
 
   /**
@@ -124,17 +113,6 @@ export class ShellNav {
 
   /** 面包屑文本，例如「prod-cache › user:1001 › 值」。 */
   describe(connName: string): string {
-    const parts: string[] = [connName.length > 0 ? connName : '未选择连接'];
-    if (this.contains(SCREEN_PUBSUB)) {
-      parts.push('订阅 / 发布');
-      return parts.join(' › ');
-    }
-    if (this.contains(SCREEN_KEYS)) {
-      parts.push('键');
-    }
-    if (this.contains(SCREEN_VALUE) && this.selectedKey.length > 0) {
-      parts.push(this.selectedKey);
-    }
-    return parts.join(' › ');
+    return cjNavDescribeValue(this.stack, this.selectedKey, connName);
   }
 }

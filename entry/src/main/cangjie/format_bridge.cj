@@ -126,6 +126,18 @@ func formatReplyJson(ok: Bool, stateJson: String, code: String, message: String)
         "\",\"errorMessage\":\"" + escapeBridgeJson(message) + "\"}"
 }
 
+func hex4(r: Rune): String {
+    let value = Int64(UInt32(r))
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    let out = StringBuilder()
+    out.append("\\u")
+    out.append(digits[(value >> 12) & 0xF])
+    out.append(digits[(value >> 8) & 0xF])
+    out.append(digits[(value >> 4) & 0xF])
+    out.append(digits[value & 0xF])
+    return out.toString()
+}
+
 func escapeBridgeJson(text: String): String {
     let sb = StringBuilder()
     for (r in text.toRuneArray()) {
@@ -139,6 +151,8 @@ func escapeBridgeJson(text: String): String {
             sb.append("\\r")
         } else if (r == r'\t') {
             sb.append("\\t")
+        } else if (UInt32(r) < 0x20) {
+            sb.append(hex4(r))
         } else {
             sb.append(runeText(r))
         }
@@ -160,8 +174,11 @@ func deliverFormatResult(requestId: String, result: String): Unit {
             let resultCopy = result
             launch {
                 => try {
-                    let args = [context.string(idCopy).toJSValue(), context.string(resultCopy).toJSValue()]
-                    callback.call(args)
+                    context.newScope {
+                        =>
+                        let args = [context.string(idCopy).toJSValue(), context.string(resultCopy).toJSValue()]
+                        callback.call(args)
+                    }
                 } catch (err: Exception) {
                     ()
                 }

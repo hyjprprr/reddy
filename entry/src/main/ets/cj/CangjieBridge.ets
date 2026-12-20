@@ -1,10 +1,10 @@
-import {
+﻿import {
   cjAdd, cjEcho, cjCmdConfirmScope, cjCmdDangerousLabels, cjCmdIsWrite, cjCmdNeedsConfirm, cjInteropArray, cjInteropBool, cjInteropBytes, cjPing, cjRedisPing, cjRedisTlsPing, cjConnClose,
   cjHostInit, cjHostProbe, cjHostAdapterProbe, cjAsyncSetCallback, cjAsyncBegin,
   cjFormatOpen, cjFormatSwitch, cjFormatLayer, cjFormatLoadAll, cjFormatRemember, cjFormatClose, cjFormatCell,
   cjFormatSelfCheck, cjValueProfile, cjValueWrite, cjValueSelfCheck, cjValueMeta, cjValuePage, cjServerProbe, cjConnSelect, cjConsoleRun, cjKeyTreeFlat,
   cjConnDrainStates, cjCmdExecute, cjCmdExecuteBatch, cjConnOpen,
-  cjValueKeyMeta, cjConnOpenMode, cjConnOpenModeTls, cjConnOpenTls, cjValueReadPage, cjKeyScanAllKeys, cjKeyScanPage, cjConnSetReadOnly, cjConnState,
+  cjValueKeyMeta, cjValueKeyMetaAsync, cjConnOpenMode, cjConnOpenModeTls, cjConnOpenTls, cjValueReadPage, cjKeyScanAllKeys, cjKeyScanPage, cjKeyScanPageAsync, cjStreamKeysAsync, cjConnSetReadOnly, cjConnState,
   cjSubAwait, cjSubClose, cjSubCreate, cjSubCreateMode, cjSubCreateModeTls, cjSubCreateTls, cjSubOpen, cjSubOpenCallback, cjSubOpenPattern, cjSubSubscribe,
   cjSubUnsubscribe,
   cjKeyScanMatch, cjKeyTreeDefaultExpanded, cjKeyTreeIsExpanded, cjKeyTreeAccordion, cjKeyTreePrefix,
@@ -18,7 +18,25 @@ import {
   cjRedactArgs, cjRedactLine, cjLogCategoryLabel, cjLogNormalizeCategory,
   CangjieCommandResult, CangjieBatchResult, CangjieKeyMeta, CangjieKeyMetaPage, CangjieRespNode, CangjieScanPage,
   CangjieSessionEvent, CangjieSessionStatus, CangjieStateListener, CangjieSubEvent, CangjieValuePage,
-  CangjieAsyncListener
+  CangjieAsyncListener,
+  cjConnName, cjConnFolderName, cjConnIsExpanded, cjConnToggle, cjConnSubtree, cjConnTreeRows,
+  cjConnMove, cjConnAddFolder, cjConnRenameFolder, cjConnDeleteFolder, cjConnRemoveEntry,
+  cjBreakpointOf, cjBreakpointLabel, cjLayoutPlan, cjScreenAfterResize,
+  cjClampConnsWidth, cjClampKeysWidth,
+  cjNavPush, cjNavPop, cjNavDescribe,
+  cjShortcutBack, cjShortcutOf, cjShortcutHint,
+  cjConsoleNormalizeName, cjConsoleShortcutRecord, cjConsoleShortcutTop, cjConsoleShortcutSanitize,
+  cjSubFilter, cjSubMessageFromFrame, cjSubIsAck, cjSubValidatePublish, cjSubRemember,
+  cjSubShouldCountUnread, cjSubUnreadLabel, cjSubCapDrawer, cjSubShouldRescan, cjSubShouldRebuild,
+  cjSubSerialize, cjSubParse, cjSubSetApply, cjSubSetHas, cjSubSetCommands,
+  cjStreamCount, cjStreamXadd, cjStreamValidateXadd, cjStreamPairsToArgs, cjStreamFilterPairs,
+  cjStreamXack, cjStreamGroupFromPairs, cjStreamXgroupCreate, cjStreamXgroupDestroy,
+  cjStreamXreadGroup, cjStreamXclaim, cjStreamValidateConsumer, cjStreamMerge, cjStreamAck,
+  cjStreamClaim,
+  cjSettingsDefs, cjSettingsEmpty, cjSettingsDefault, cjSettingsParse, cjSettingsMigrate,
+  cjSettingsResolve, cjSettingsFollows, cjSettingsValidate, cjSettingsApply,
+  cjSettingsClearOverride, cjSettingsResetGroup, cjSettingsKeys,
+  cjProfileParse, cjProfileImport, cjProfileExport, cjProfileSummary
 } from 'libohos_app_cangjie_entry.so';
 
 export class CangjieSelfCheckItem {
@@ -286,6 +304,25 @@ export function cjKeyScanPageValue(sessionId: string, cursor: string, count: num
   timeoutMs: number): CangjieScanReply {
   return toScanReply(cjKeyScanPage(sessionId, cursor, count, pattern, timeoutMs));
 }
+
+/** 异步版：只投递请求，结果经 Async 回调按 requestId 返回 JSON。 */
+export function cjKeyScanPageAsyncValue(requestId: string, sessionId: string, cursor: string, count: number,
+  pattern: string, timeoutMs: number): string {
+  return cjKeyScanPageAsync(requestId, sessionId, cursor, count, pattern, timeoutMs);
+}
+
+/** 异步版键元信息：只投递请求，结果经 Async 回调按 requestId 返回 JSON。 */
+export function cjValueKeyMetaAsyncValue(requestId: string, sessionId: string, keys: string[],
+  timeoutMs: number): string {
+  return cjValueKeyMetaAsync(requestId, sessionId, keys, timeoutMs);
+}
+
+/** 异步扫全库 stream key：SCAN TYPE 过滤在后台跑完，结果按 requestId 回传 JSON。 */
+export function cjStreamKeysAsyncValue(requestId: string, sessionId: string, count: number,
+  timeoutMs: number): string {
+  return cjStreamKeysAsync(requestId, sessionId, count, timeoutMs);
+}
+
 
 export function cjKeyScanAllKeysValue(sessionId: string, pattern: string, count: number,
   timeoutMs: number): CangjieScanReply {
@@ -606,4 +643,515 @@ export function cjLogCategoryLabelValue(category: string): string {
 
 export function cjLogNormalizeCategoryValue(category: string): string {
   return cjLogNormalizeCategory(category);
+}
+
+// ---------------------------------------------------------------- 外壳模型桥出口
+
+export interface CangjieConnNodeRaw {
+  kind: string;
+  id: string;
+  parentId: string;
+}
+
+export interface CangjieConnFolderRaw {
+  id: string;
+  name: string;
+}
+
+export interface CangjieConnRowRaw {
+  kind: string;
+  id: string;
+  parentId: string;
+  name: string;
+  depth: number;
+  expanded: boolean;
+  count: number;
+}
+
+export interface CangjieConnRowsRaw {
+  rows: CangjieConnRowRaw[];
+}
+
+export interface CangjieConnMutationRaw {
+  changed: boolean;
+  nodes: CangjieConnNodeRaw[];
+  folders: CangjieConnFolderRaw[];
+  removedEntries: string[];
+}
+
+export interface CangjieConnMoveRaw {
+  changed: boolean;
+  nodes: CangjieConnNodeRaw[];
+}
+
+export interface CangjieConnNodesRaw {
+  nodes: CangjieConnNodeRaw[];
+}
+
+export interface CangjieLayoutPlanRaw {
+  breakpoint: string;
+  columns: number;
+  showConns: boolean;
+  showKeys: boolean;
+  showValue: boolean;
+  connsAsDrawer: boolean;
+  splittable: boolean;
+  railLabels: boolean;
+}
+
+export interface CangjieNavStateRaw {
+  current: string;
+  stack: string[];
+}
+
+export interface CangjieSubscriptionRaw {
+  kind: string;
+  name: string;
+}
+
+export interface CangjieSubSetRaw {
+  ok: boolean;
+  items: CangjieSubscriptionRaw[];
+}
+
+export interface CangjieSubMessageRaw {
+  kind: string;
+  channel: string;
+  pattern: string;
+  payload: string;
+}
+
+export interface CangjieSubFrameRaw {
+  hit: boolean;
+  message?: CangjieSubMessageRaw;
+}
+
+export interface CangjieStreamGroupRaw {
+  name: string;
+  consumers: number;
+  pending: number;
+  lag: number;
+}
+
+export interface CangjieStreamClaimRaw {
+  found: boolean;
+  consumers: string[];
+  deliveries: string[];
+  idle: string[];
+}
+
+export interface CangjieStreamAckRaw {
+  found: boolean;
+  pending: number;
+}
+
+export function cjConnNameValue(name: string, host: string, port: number): string {
+  return cjConnName(name, host, port);
+}
+
+export function cjConnFolderNameValue(folderIds: string[], folderNames: string[], id: string): string {
+  return cjConnFolderName(folderIds, folderNames, id);
+}
+
+export function cjConnIsExpandedValue(expanded: string[], id: string): boolean {
+  return cjConnIsExpanded(expanded, id);
+}
+
+export function cjConnToggleValue(expanded: string[], id: string): string[] {
+  return JSON.parse(cjConnToggle(expanded, id)) as string[];
+}
+
+export function cjConnSubtreeValue(kinds: string[], ids: string[], parents: string[],
+  folderId: string): string[] {
+  return JSON.parse(cjConnSubtree(kinds, ids, parents, folderId)) as string[];
+}
+
+export function cjConnTreeRowsValue(kinds: string[], ids: string[], parents: string[],
+  folderIds: string[], folderNames: string[], entryIds: string[], entryNames: string[],
+  entryHosts: string[], entryPorts: string[], expanded: string[]): CangjieConnRowRaw[] {
+  const raw: CangjieConnRowsRaw = JSON.parse(cjConnTreeRows(kinds, ids, parents, folderIds,
+    folderNames, entryIds, entryNames, entryHosts, entryPorts, expanded)) as CangjieConnRowsRaw;
+  return raw.rows;
+}
+
+export function cjConnMoveValue(kinds: string[], ids: string[], parents: string[], dragId: string,
+  targetParentId: string, beforeId: string): CangjieConnMoveRaw {
+  return JSON.parse(cjConnMove(kinds, ids, parents, dragId, targetParentId, beforeId)) as CangjieConnMoveRaw;
+}
+
+export function cjConnAddFolderValue(kinds: string[], ids: string[], parents: string[],
+  folderIds: string[], folderNames: string[], parentId: string, name: string,
+  id: string): CangjieConnMutationRaw {
+  return JSON.parse(cjConnAddFolder(kinds, ids, parents, folderIds, folderNames, parentId, name,
+    id)) as CangjieConnMutationRaw;
+}
+
+export function cjConnRenameFolderValue(folderIds: string[], folderNames: string[], id: string,
+  name: string): CangjieConnMutationRaw {
+  return JSON.parse(cjConnRenameFolder(folderIds, folderNames, id, name)) as CangjieConnMutationRaw;
+}
+
+export function cjConnDeleteFolderValue(kinds: string[], ids: string[], parents: string[],
+  folderIds: string[], folderNames: string[], id: string,
+  withChildren: boolean): CangjieConnMutationRaw {
+  return JSON.parse(cjConnDeleteFolder(kinds, ids, parents, folderIds, folderNames, id,
+    withChildren)) as CangjieConnMutationRaw;
+}
+
+export function cjConnRemoveEntryValue(kinds: string[], ids: string[], parents: string[],
+  id: string): CangjieConnNodeRaw[] {
+  const raw: CangjieConnNodesRaw = JSON.parse(cjConnRemoveEntry(kinds, ids, parents,
+    id)) as CangjieConnNodesRaw;
+  return raw.nodes;
+}
+
+export function cjBreakpointOfValue(widthVp: number): string {
+  return cjBreakpointOf(widthVp);
+}
+
+export function cjBreakpointLabelValue(breakpoint: string): string {
+  return cjBreakpointLabel(breakpoint);
+}
+
+export function cjLayoutPlanValue(widthVp: number, screen: string): CangjieLayoutPlanRaw {
+  return JSON.parse(cjLayoutPlan(widthVp, screen)) as CangjieLayoutPlanRaw;
+}
+
+export function cjScreenAfterResizeValue(widthVp: number, screen: string): string {
+  return cjScreenAfterResize(widthVp, screen);
+}
+
+export function cjClampConnsWidthValue(width: number, totalWidth: number, keysWidth: number): number {
+  return cjClampConnsWidth(width, totalWidth, keysWidth);
+}
+
+export function cjClampKeysWidthValue(width: number, totalWidth: number, connsWidth: number): number {
+  return cjClampKeysWidth(width, totalWidth, connsWidth);
+}
+
+export function cjNavPushValue(stack: string[], screen: string): CangjieNavStateRaw {
+  return JSON.parse(cjNavPush(stack, screen)) as CangjieNavStateRaw;
+}
+
+export function cjNavPopValue(stack: string[]): CangjieNavStateRaw {
+  return JSON.parse(cjNavPop(stack)) as CangjieNavStateRaw;
+}
+
+export function cjNavDescribeValue(stack: string[], selectedKey: string, connName: string): string {
+  return cjNavDescribe(stack, selectedKey, connName);
+}
+
+export function cjShortcutBackValue(hasModal: boolean, overlayKind: string, drawerOpen: boolean): string {
+  return cjShortcutBack(hasModal, overlayKind, drawerOpen);
+}
+
+export function cjShortcutOfValue(keyCode: number, ctrl: boolean, meta: boolean, shift: boolean): string {
+  return cjShortcutOf(keyCode, ctrl, meta, shift);
+}
+
+export function cjShortcutHintValue(action: string): string {
+  return cjShortcutHint(action);
+}
+
+export function cjConsoleNormalizeNameValue(text: string): string {
+  return cjConsoleNormalizeName(text);
+}
+
+export function cjConsoleShortcutRecordValue(raw: string, text: string, nowMs: number): string {
+  return cjConsoleShortcutRecord(raw, text, nowMs);
+}
+
+export function cjConsoleShortcutTopValue(raw: string, limit: number): string[] {
+  return JSON.parse(cjConsoleShortcutTop(raw, limit)) as string[];
+}
+
+export function cjConsoleShortcutSanitizeValue(raw: string): string {
+  return cjConsoleShortcutSanitize(raw);
+}
+
+export function cjSubFilterValue(channels: string[], payloads: string[], channel: string,
+  keyword: string): number[] {
+  return JSON.parse(cjSubFilter(channels, payloads, channel, keyword)) as number[];
+}
+
+export function cjSubMessageFromFrameValue(items: string[], time: string): CangjieSubFrameRaw {
+  return JSON.parse(cjSubMessageFromFrame(items, time)) as CangjieSubFrameRaw;
+}
+
+export function cjSubIsAckValue(items: string[]): boolean {
+  return cjSubIsAck(items);
+}
+
+export function cjSubValidatePublishValue(channel: string, payload: string): string {
+  return cjSubValidatePublish(channel, payload);
+}
+
+export function cjSubRememberValue(channels: string[], payloads: string[], receivers: string[],
+  channel: string, payload: string, count: number, max: number): number[] {
+  return JSON.parse(cjSubRemember(channels, payloads, receivers, channel, payload, count,
+    max)) as number[];
+}
+
+export function cjSubShouldCountUnreadValue(columns: number, channelPane: string, mode: string): boolean {
+  return cjSubShouldCountUnread(columns, channelPane, mode);
+}
+
+export function cjSubUnreadLabelValue(unread: number): string {
+  return cjSubUnreadLabel(unread);
+}
+
+export function cjSubCapDrawerValue(viewportHeight: number, bottomInset: number): number {
+  return cjSubCapDrawer(viewportHeight, bottomInset);
+}
+
+export function cjSubShouldRescanValue(oldDb: number, newDb: number): boolean {
+  return cjSubShouldRescan(oldDb, newDb);
+}
+
+export function cjSubShouldRebuildValue(oldKey: string, newKey: string): boolean {
+  return cjSubShouldRebuild(oldKey, newKey);
+}
+
+export function cjSubSerializeValue(kinds: string[], names: string[]): string {
+  return cjSubSerialize(kinds, names);
+}
+
+export function cjSubParseValue(text: string): CangjieSubscriptionRaw[] {
+  return JSON.parse(cjSubParse(text)) as CangjieSubscriptionRaw[];
+}
+
+export function cjSubSetApplyValue(kinds: string[], names: string[], operation: string,
+  kind: string, name: string): CangjieSubSetRaw {
+  return JSON.parse(cjSubSetApply(kinds, names, operation, kind, name)) as CangjieSubSetRaw;
+}
+
+export function cjSubSetHasValue(kinds: string[], names: string[], kind: string, name: string): boolean {
+  return cjSubSetHas(kinds, names, kind, name);
+}
+
+export function cjSubSetCommandsValue(kinds: string[], names: string[]): string[][] {
+  return JSON.parse(cjSubSetCommands(kinds, names)) as string[][];
+}
+
+export function cjStreamCountValue(ids: string[]): number {
+  return cjStreamCount(ids);
+}
+
+export function cjStreamXaddValue(key: string, flatFields: string[]): string[] {
+  return JSON.parse(cjStreamXadd(key, flatFields)) as string[];
+}
+
+export function cjStreamValidateXaddValue(key: string, flatFields: string[]): string {
+  return cjStreamValidateXadd(key, flatFields);
+}
+
+export function cjStreamPairsToArgsValue(flatFields: string[]): string[][] {
+  return JSON.parse(cjStreamPairsToArgs(flatFields)) as string[][];
+}
+
+export function cjStreamFilterPairsValue(flatFields: string[], index: number): string[] {
+  return JSON.parse(cjStreamFilterPairs(flatFields, index)) as string[];
+}
+
+export function cjStreamXackValue(key: string, group: string, id: string): string[] {
+  return JSON.parse(cjStreamXack(key, group, id)) as string[];
+}
+
+export function cjStreamGroupFromPairsValue(flatFields: string[]): CangjieStreamGroupRaw {
+  return JSON.parse(cjStreamGroupFromPairs(flatFields)) as CangjieStreamGroupRaw;
+}
+
+export function cjStreamXgroupCreateValue(key: string, group: string): string[] {
+  return JSON.parse(cjStreamXgroupCreate(key, group)) as string[];
+}
+
+export function cjStreamXgroupDestroyValue(key: string, group: string): string[] {
+  return JSON.parse(cjStreamXgroupDestroy(key, group)) as string[];
+}
+
+export function cjStreamXreadGroupValue(key: string, group: string, consumer: string, count: number,
+  newMessages: boolean): string[] {
+  return JSON.parse(cjStreamXreadGroup(key, group, consumer, count, newMessages)) as string[];
+}
+
+export function cjStreamXclaimValue(key: string, group: string, consumer: string, minIdleMs: number,
+  ids: string[]): string[] {
+  return JSON.parse(cjStreamXclaim(key, group, consumer, minIdleMs, ids)) as string[];
+}
+
+export function cjStreamValidateConsumerValue(name: string): string {
+  return cjStreamValidateConsumer(name);
+}
+
+export function cjStreamMergeValue(existingIds: string[], incomingIds: string[]): string[] {
+  return JSON.parse(cjStreamMerge(existingIds, incomingIds)) as string[];
+}
+
+export function cjStreamAckValue(pendingIds: string[], pendingCount: number,
+  id: string): CangjieStreamAckRaw {
+  return JSON.parse(cjStreamAck(pendingIds, pendingCount, id)) as CangjieStreamAckRaw;
+}
+
+export function cjStreamClaimValue(ids: string[], consumers: string[], deliveries: string[],
+  idle: string[], id: string, newConsumer: string): CangjieStreamClaimRaw {
+  return JSON.parse(cjStreamClaim(ids, consumers, deliveries, idle, id,
+    newConsumer)) as CangjieStreamClaimRaw;
+}
+
+// ---------------------------------------------------------------- 宿主存储桥出口
+
+export interface CangjieSettingDefRaw {
+  key: string;
+  scope: string;
+  def: string;
+  allowed: string[];
+}
+
+export interface CangjieSettingValueRaw {
+  key: string;
+  value: string;
+}
+
+export interface CangjieSettingsParseRaw {
+  doc: CangjieSettingsDocRaw;
+  damaged: boolean;
+}
+
+export interface CangjieSettingsDocRaw {
+  schemaVersion: number;
+  app: CangjieSettingValueRaw[];
+  connections: CangjieSettingsConnectionRaw[];
+}
+
+export interface CangjieSettingsConnectionRaw {
+  connId: string;
+  values: CangjieSettingValueRaw[];
+}
+
+export interface CangjieSettingsValidateRaw {
+  ok: boolean;
+  reason: string;
+  value: string;
+}
+
+export interface CangjieSettingsApplyRaw {
+  applied: boolean;
+  doc: CangjieSettingsDocRaw;
+  session: CangjieSettingValueRaw[];
+}
+
+export interface CangjieProfileRaw {
+  id: string;
+  name: string;
+  group: string;
+  host: string;
+  port: number;
+  tls: boolean;
+  caPem: string;
+  username: string;
+  db: number;
+  topology: string;
+  masterName: string;
+  credentialRef: string;
+  credentialPending: boolean;
+  updatedAt: number;
+  dbAliases: Record<string, string>;
+}
+
+export interface CangjieProfileFolderRaw {
+  id: string;
+  name: string;
+}
+
+export interface CangjieProfileNodeRaw {
+  kind: string;
+  id: string;
+  parentId: string;
+}
+
+export interface CangjieProfileParseRaw {
+  profiles: CangjieProfileRaw[];
+  expandedFolders: string[];
+  folders: CangjieProfileFolderRaw[];
+  nodes: CangjieProfileNodeRaw[];
+  problem: string;
+}
+
+export interface CangjieProfileImportRaw {
+  ok: boolean;
+  reason: string;
+  profiles: CangjieProfileRaw[];
+  folders: CangjieProfileFolderRaw[];
+  nodes: CangjieProfileNodeRaw[];
+  skipped: number;
+}
+
+export function cjSettingsDefsValue(): CangjieSettingDefRaw[] {
+  return JSON.parse(cjSettingsDefs()) as CangjieSettingDefRaw[];
+}
+
+export function cjSettingsEmptyValue(): CangjieSettingsDocRaw {
+  return JSON.parse(cjSettingsEmpty()) as CangjieSettingsDocRaw;
+}
+
+export function cjSettingsDefaultValueOf(key: string): string {
+  return cjSettingsDefault(key);
+}
+
+export function cjSettingsParseValue(text: string): CangjieSettingsParseRaw {
+  return JSON.parse(cjSettingsParse(text)) as CangjieSettingsParseRaw;
+}
+
+export function cjSettingsMigrateValue(docJson: string): CangjieSettingsDocRaw {
+  return JSON.parse(cjSettingsMigrate(docJson)) as CangjieSettingsDocRaw;
+}
+
+export function cjSettingsResolveValue(docJson: string, key: string, connId: string,
+  sessionFlat: string[]): string {
+  return cjSettingsResolve(docJson, key, connId, sessionFlat);
+}
+
+export function cjSettingsFollowsValue(docJson: string, key: string, connId: string): boolean {
+  return cjSettingsFollows(docJson, key, connId);
+}
+
+export function cjSettingsValidateValue(docJson: string, key: string, value: string, connId: string,
+  sessionFlat: string[]): CangjieSettingsValidateRaw {
+  return JSON.parse(cjSettingsValidate(docJson, key, value, connId,
+    sessionFlat)) as CangjieSettingsValidateRaw;
+}
+
+export function cjSettingsApplyValue(docJson: string, key: string, value: string, connId: string,
+  sessionFlat: string[]): CangjieSettingsApplyRaw {
+  return JSON.parse(cjSettingsApply(docJson, key, value, connId,
+    sessionFlat)) as CangjieSettingsApplyRaw;
+}
+
+export function cjSettingsClearOverrideValue(docJson: string, key: string,
+  connId: string): CangjieSettingsDocRaw {
+  return JSON.parse(cjSettingsClearOverride(docJson, key, connId)) as CangjieSettingsDocRaw;
+}
+
+export function cjSettingsResetGroupValue(docJson: string, keys: string[]): CangjieSettingsDocRaw {
+  return JSON.parse(cjSettingsResetGroup(docJson, keys)) as CangjieSettingsDocRaw;
+}
+
+export function cjSettingsKeysValue(group: string): string[] {
+  return JSON.parse(cjSettingsKeys(group)) as string[];
+}
+
+export function cjProfileParseValue(raw: string): CangjieProfileParseRaw {
+  return JSON.parse(cjProfileParse(raw)) as CangjieProfileParseRaw;
+}
+
+export function cjProfileImportValue(raw: string, nowMs: number): CangjieProfileImportRaw {
+  return JSON.parse(cjProfileImport(raw, nowMs)) as CangjieProfileImportRaw;
+}
+
+export function cjProfileExportValue(docJson: string, appVersion: string, nowMs: number): string {
+  return cjProfileExport(docJson, appVersion, nowMs);
+}
+
+export function cjProfileSummaryValue(profileCount: number, folderCount: number): string {
+  return cjProfileSummary(profileCount, folderCount);
 }

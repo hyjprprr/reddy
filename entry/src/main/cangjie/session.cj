@@ -58,9 +58,12 @@ class CangjieSessionSlot {
                 let stateCopy = snapshot
                 launch {
                     => try {
-                        let args = [ctx.string(stateCopy).toJSValue(), ctx.string(code).toJSValue(),
-                            ctx.string(message).toJSValue()]
-                        cb.call(args)
+                        ctx.newScope {
+                            =>
+                            let args = [ctx.string(stateCopy).toJSValue(), ctx.string(code).toJSValue(),
+                                ctx.string(message).toJSValue()]
+                            cb.call(args)
+                        }
                     } catch (err: Exception) {
                         ()
                     }
@@ -470,6 +473,161 @@ func scanAllOnSession(id: String, pattern: String, count: Int64, timeoutMs: Int6
         }
     }
     return result.toArray()
+}
+
+/**
+ * 扫出所有 stream 类型 key。优先用 SCAN 的 TYPE 过滤器一次扫完；
+ * 服务端不认识 TYPE 选项（Redis 6 以下）时退回全量 SCAN 后逐个 TYPE 判定。
+ * 放在后台线程执行，避免十万键的库把 UI 线程拖到无响应。
+ */
+func scanStreamKeysOnSession(id: String, count: Int64, timeoutMs: Int64): Array<String> {
+    let slot = requireSlot(id)
+    var batch = count
+    if (batch <= 0) {
+        batch = 500
+    }
+    let result = ArrayList<String>()
+    if (slot.mode != "cluster") {
+        for (key in scanStreamKeysWithClient(requireClient(id), batch, timeoutMs)) {
+            result.add(key)
+        }
+        return result.toArray()
+    }
+    let client = requireClient(id)
+    let nodesReply = executeRaw(client, CommandType.CLUSTER, singleArg("NODES"), timeoutMs)
+    let masters = clusterMasterAddresses(nodesReply.toString())
+    let seen = HashMap<String, Bool>()
+    for (master in masters) {
+        let temp = openTempClient(slot, master.host, master.port)
+        try {
+            for (key in scanStreamKeysWithClient(temp, batch, timeoutMs)) {
+                if (!seen.contains(key)) {
+                    seen[key] = true
+                    result.add(key)
+                }
+            }
+        } finally {
+            temp.close()
+        }
+    }
+    return result.toArray()
+}
+
+func scanStreamKeysWithClient(client: UnifiedRedisClient, batch: Int64, timeoutMs: Int64): Array<String> {
+    let result = ArrayList<String>()
+    var cursor = "0"
+    var typed = true
+    var pages = 0
+    let executor = client.getCommandExecutor()
+    if (timeoutMs > 0) {
+        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+    }
+    while (true) {
+        let commandArgs = CommandArgs()
+        commandArgs.add(cursor)
+        commandArgs.add("COUNT")
+        commandArgs.add(batch)
+        if (typed) {
+            commandArgs.add("TYPE")
+            commandArgs.add("stream")
+        }
+        let reply = executor.executeCommand(RedisCommand(CommandType.SCAN, commandArgs))
+        match (reply) {
+            case err: ErrorRedisMessage =>
+                if (typed && pages == 0) {
+                    typed = false
+                    cursor = "0"
+                    continue
+                }
+                throw RedisServerReplyException(err.getValue())
+            case arr: ArraysRedisMessage =>
+                let children = match (arr.getValue()) {
+                    case Some(list) => list
+                    case None => throw RedisException("empty SCAN reply")
+                }
+                if (children.size < 2) {
+                    throw RedisException("malformed SCAN reply")
+                }
+                cursor = children[0].toString()
+                match (children[1]) {
+                    case keysArray: ArraysRedisMessage =>
+                        if (let Some(list) <- keysArray.getValue()) {
+                            for (item in list) {
+                                let name = item.toString()
+                                if (typed) {
+                                    result.add(name)
+                                } else if (isStreamKey(client, name, timeoutMs)) {
+                                    result.add(name)
+                                }
+                            }
+                        }
+                    case _ => ()
+                }
+            case _ => throw RedisException("malformed SCAN reply")
+        }
+        pages += 1
+        if (cursor == "0" || pages >= (typed ? 500 : 200)) {
+            break
+        }
+    }
+    return result.toArray()
+}
+
+func isStreamKey(client: UnifiedRedisClient, key: String, timeoutMs: Int64): Bool {
+    try {
+        let typeReply = executeRaw(client, CommandType.TYPE, singleArg(key), timeoutMs)
+        return typeReply.toString() == "stream"
+    } catch (err: Exception) {
+        return false
+    }
+}
+
+class StreamKeyStat {
+    let name: String
+    let len: Int64
+    let groups: Int64
+
+    init(name: String, len: Int64, groups: Int64) {
+        this.name = name
+        this.len = len
+        this.groups = groups
+    }
+}
+
+/** 扫 stream key 并顺带取 XLEN / XINFO GROUPS 摘要，供选择器直接展示。 */
+func streamKeyStatsOnSession(id: String, count: Int64, timeoutMs: Int64): Array<StreamKeyStat> {
+    let names = scanStreamKeysOnSession(id, count, timeoutMs)
+    let client = requireClient(id)
+    let result = ArrayList<StreamKeyStat>()
+    for (name in names) {
+        var len: Int64 = 0
+        try {
+            len = Int64.parse(executeRaw(client, CommandType.XLEN, singleArg(name), timeoutMs).toString())
+        } catch (err: Exception) {
+            len = 0
+        }
+        var groups: Int64 = 0
+        try {
+            let groupArgs = CommandArgs()
+            groupArgs.add("GROUPS")
+            groupArgs.add(name)
+            groups = replyArraySize(executeRaw(client, CommandType.XINFO, groupArgs, timeoutMs))
+        } catch (err: Exception) {
+            groups = 0
+        }
+        result.add(StreamKeyStat(name, len, groups))
+    }
+    return result.toArray()
+}
+
+func replyArraySize(reply: RedisMessage): Int64 {
+    match (reply) {
+        case arr: ArraysRedisMessage => match (arr.getValue()) {
+            case Some(list) => return Int64(list.size)
+            case None => return 0
+        }
+        case _ => return 0
+    }
 }
 
 class ReadValuePage {

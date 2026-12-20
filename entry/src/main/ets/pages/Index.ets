@@ -71,6 +71,7 @@ import { window } from '@kit.ArkUI';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { itemsOf, textOf, intOf, isError } from '../data/RespRead';
 import { ValueEngine } from '../data/ValueEngine';
+import { ScanPage, ScanKeyMeta, scanKeyPage, readKeyMeta } from '../data/KeyScanEngine';
 import { CangjieBatchExecutor, CangjieCommandExecutor } from '../cj/CangjieExecutor';
 import { CommandExecutor, ValueWriter } from '../data/ValueWriter';
 import {
@@ -104,10 +105,10 @@ import { ServerPane } from '../view/ServerPane';
 import { SettingsPane } from '../view/SettingsPane';
 import { ConsolePane } from '../view/ConsolePane';
 import {
-  cjConnCloseValue, cjConnDrainStatesValue, cjCmdExecuteValue, cjValueKeyMetaValue,
+  cjConnCloseValue, cjConnDrainStatesValue, cjCmdExecuteValue,
   cjConnOpenModeTlsValue, cjConnOpenModeValue, cjConnOpenTlsValue, cjConnOpenValue,
-  cjKeyScanPageValue, cjConnSetReadOnlyValue, cjKeyScanMatchValue, CangjieKeyMetaItem,
-  CangjieKeyMetaReply, CangjieScanReply, CangjieSessionEventItem, CangjieSessionState, CangjieWireNode
+  cjConnSetReadOnlyValue, cjKeyScanMatchValue,
+  CangjieSessionEventItem, CangjieSessionState, CangjieWireNode
 } from '../cj/CangjieBridge';
 import {
   DropdownPanel, ModalCard, ACTIVE_OVERLAY_KEY, OVERLAY_NONE, OVERLAY_DB, OVERLAY_CONTEXT,
@@ -1980,52 +1981,19 @@ struct Index {
             rows.push(new KeyRow(names[i], type.length > 0 ? type : 'string', ttl, 0));
           }
         }
-      } else if (this.cjConsoleId.length > 0) {
-        // 仓颉引擎一次跨界带回整页键名，再一次带回整页 TYPE/TTL，避免逐键往返
-        const page: CangjieScanReply =
-          cjKeyScanPageValue(this.cjConsoleId, cursor, 200, match, 5000);
+      } else {
+        // SCAN 与 TYPE/TTL 必须走异步通道：仓颉侧的同步封装会阻塞 UI 线程直到整页
+        // 元数据回来，在 10 万键的真库上实测 4.7s，直接触发「应用无响应」。
+        // scanKeyPage 一次请求取整页键名，readKeyMeta 一次请求取整页 TYPE/TTL。
+        const page: ScanPage = await scanKeyPage(this.formatSessionId(), cursor, 200, match, 5000);
         if (!page.ok) {
           throw new Error('仓颉 SCAN 失败[' + page.errorCode + '] ' + page.errorMessage);
         }
         nextCursor = page.cursor;
-        const metas: CangjieKeyMetaReply = cjValueKeyMetaValue(this.cjConsoleId, page.keys, 5000);
-        if (!metas.ok) {
-          throw new Error('仓颉 TYPE/TTL 失败[' + metas.errorCode + '] ' + metas.errorMessage);
-        }
-        for (let i: number = 0; i < metas.items.length; i++) {
-          const item: CangjieKeyMetaItem = metas.items[i];
+        const metas: ScanKeyMeta[] = await readKeyMeta(this.formatSessionId(), page.keys, 5000);
+        for (let i: number = 0; i < metas.length; i++) {
+          const item: ScanKeyMeta = metas[i];
           rows.push(new KeyRow(item.key, item.type, item.ttl, 0));
-        }
-      } else {
-        const args: string[] = ['SCAN', cursor, 'COUNT', '200'];
-        if (match.length > 0) {
-          args.push('MATCH', match);
-        }
-        const reply: CangjieWireNode = await session.execute(args, 5000);
-        const parts: CangjieWireNode[] = itemsOf(reply);
-        if (parts.length < 2) {
-          throw new Error('SCAN 回复格式异常');
-        }
-        nextCursor = textOf(parts[0]);
-        const names: CangjieWireNode[] = itemsOf(parts[1]);
-        if (names.length > 0) {
-          const metaCommands: string[][] = [];
-          const keys: string[] = [];
-          for (let i: number = 0; i < names.length; i++) {
-            const key: string = textOf(names[i]);
-            if (key.length === 0) {
-              continue;
-            }
-            keys.push(key);
-            metaCommands.push(['TYPE', key]);
-            metaCommands.push(['TTL', key]);
-          }
-          const metaReplies: CangjieWireNode[] = await session.executeBatch(metaCommands, 5000);
-          for (let i: number = 0; i < keys.length; i++) {
-            const type: string = textOf(metaReplies[i * 2]);
-            const ttl: number = intOf(metaReplies[i * 2 + 1]);
-            rows.push(new KeyRow(keys[i], type.length > 0 ? type : 'string', ttl, 0));
-          }
         }
       }
       if (seq !== this.scanSeq) {

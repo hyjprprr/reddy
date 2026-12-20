@@ -1,0 +1,124 @@
+package ohos_app_cangjie_entry
+
+import std.collection.ArrayList
+
+/**
+ * 键浏览：SCAN 分页 + 类型 + 值预览。
+ *
+ * 故意不用 KEYS：本机库 10 万键，KEYS 会直接把实例卡住。
+ */
+class KeyPage {
+    var cursor: String
+    var keys: ArrayList<String>
+
+    init(cursor: String, keys: ArrayList<String>) {
+        this.cursor = cursor
+        this.keys = keys
+    }
+}
+
+class KeyPreview {
+    var key: String
+    var keyType: String
+    var sizeText: String
+    var body: String
+
+    init(key: String, keyType: String, sizeText: String, body: String) {
+        this.key = key
+        this.keyType = keyType
+        this.sizeText = sizeText
+        this.body = body
+    }
+}
+
+let PREVIEW_CHARS: Int64 = 1200
+
+func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): KeyPage {
+    let args = ArrayList<String>()
+    args.add(cursor)
+    args.add("MATCH")
+    if (pattern.size == 0) {
+        args.add("*")
+    } else {
+        args.add(pattern)
+    }
+    args.add("COUNT")
+    args.add(count.toString())
+    let reply = conn.runArray("SCAN", args)
+    let keys = ArrayList<String>()
+    if (reply.size == 0 || reply[0].startsWith("ERR")) {
+        return KeyPage("0", keys)
+    }
+    let next = reply[0]
+    for (i in 1..reply.size) {
+        keys.add(reply[i])
+    }
+    return KeyPage(next, keys)
+}
+
+func keyType(conn: RedisConn, key: String): String {
+    let args = ArrayList<String>()
+    args.add(key)
+    let reply = conn.runArray("TYPE", args)
+    if (reply.size == 0 || reply[0].startsWith("ERR")) {
+        return "?"
+    }
+    return reply[0].trimAscii()
+}
+
+func keyExists(conn: RedisConn, key: String): Bool {
+    return keyType(conn, key) != "none"
+}
+
+func readPreview(conn: RedisConn, key: String): KeyPreview {
+    let kind = keyType(conn, key)
+    let args = ArrayList<String>()
+    args.add(key)
+    if (kind == "string") {
+        let raw = conn.run("GET", args)
+        let text = clipText(raw, PREVIEW_CHARS)
+        return KeyPreview(key, kind, "chars=${raw.size}", text)
+    }
+    if (kind == "hash") {
+        let flat = conn.runArray("HGETALL", args)
+        let pairs = flat.size / 2
+        return KeyPreview(key, kind, "fields=${pairs}", joinPairs(flat))
+    }
+    if (kind == "list") {
+        let raw = conn.run("LLEN", args)
+        return KeyPreview(key, kind, "length=${raw.trimAscii()}", "")
+    }
+    if (kind == "set") {
+        let raw = conn.run("SCARD", args)
+        return KeyPreview(key, kind, "members=${raw.trimAscii()}", "")
+    }
+    if (kind == "zset") {
+        let raw = conn.run("ZCARD", args)
+        return KeyPreview(key, kind, "members=${raw.trimAscii()}", "")
+    }
+    if (kind == "stream") {
+        let raw = conn.run("XLEN", args)
+        return KeyPreview(key, kind, "entries=${raw.trimAscii()}", "")
+    }
+    return KeyPreview(key, kind, "", "")
+}
+
+func joinPairs(flat: ArrayList<String>): String {
+    var text = ""
+    var i = 0
+    while (i + 1 < flat.size && i < 40) {
+        if (text.size > 0) {
+            text = text + "\n"
+        }
+        text = text + flat[i] + " = " + flat[i + 1]
+        i = i + 2
+    }
+    return clipText(text, PREVIEW_CHARS)
+}
+
+func clipText(text: String, limit: Int64): String {
+    if (text.size <= limit) {
+        return text
+    }
+    return text[..limit] + "…"
+}

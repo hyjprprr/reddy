@@ -139,3 +139,8 @@ desktop.ini
 **/build-script-cache
 /dist
 /.parked-libs
+
+# 仓颉 UI 迁移工程的本机环境文件
+/cjapp/local.properties
+/cjapp/.sign/
+

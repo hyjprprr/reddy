@@ -22,14 +22,14 @@
 ## 4. 外壳模型收口
 
 - [x] 4.1 对照 `engine/src/{key_tree,key_filter,key_list,conn_tree,console_model,console_run,pubsub_model,stream_model,breakpoints,shell_nav}.cj` 补齐 `engine/src/test` 断言，验证树展开/过滤、引号切分、订阅淘汰与流追加用例全绿
-- [ ] 4.2 删除 `shell/` 下重复的树展开/过滤、连接分组、控制台切分、订阅/流与导航计算，保留 `KeyRow`/`TreeRow` 类型、`KeyDataSource`/`TreeDataSource` 与展示辅助，验证 `arkts_check` 通过
-- [ ] 4.3 确认 `pages/Index.ets`、`view/{KeyPane,ConnPane,ConsolePane,PubSubPane}.ets` 调用点改为引擎出口，验证 `devecocli build` 成功
+- [x] 4.2 删除 `shell/` 下重复的树展开/过滤、连接分组、控制台切分、订阅/流与导航计算，保留 `KeyRow`/`TreeRow` 类型、`KeyDataSource`/`TreeDataSource` 与展示辅助，验证 `arkts_check` 通过
+- [x] 4.3 确认 `pages/Index.ets`、`view/{KeyPane,ConnPane,ConsolePane,PubSubPane}.ets` 调用点改为引擎出口，验证 `devecocli build` 成功
 - [ ] 4.4 真机走查 10 万级键树展开、连接文件夹增删改移动、控制台 `PING`/错误行、订阅收发与流加载更多，验证行为与改造前一致
 
 ## 5. 宿主存储与设置收口
 
 - [x] 5.1 对照 `engine/src/{profile_model,profile_transfer,settings_model,theme_model,log_model,issue_model}.cj` 补齐配置版本迁移、损坏降级、上限淘汰与脱敏断言，验证 `cjpm test` 全绿
-- [ ] 5.2 删除 `storage/` 与 `service/{settings,theme,feedback}` 中重复的模型/迁移/校验逻辑，只保留 `@ohos` Preferences/文件/HTTP 端口实现与对象映射，验证 `arkts_check` 通过
+- [x] 5.2 删除 `storage/` 与 `service/{settings,theme,feedback}` 中重复的模型/迁移/校验逻辑，只保留 `@ohos` Preferences/文件/HTTP 端口实现与对象映射，验证 `arkts_check` 通过
 - [ ] 5.3 走查设置项非法刷新间隔回落、主题跟随系统、日志上限淘汰、配置导入导出不含密码与反馈失败提示，验证界面显示与持久化一致
 
 ## 6. 会话适配收口

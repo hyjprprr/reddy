@@ -341,8 +341,17 @@ export struct PubSubPane {
    * 统一摊平成 `[key, entries]` 对，避免 RESP3 下静默读成零条。
    */
   private streamReadPairs(reply: CangjieWireNode): CangjieWireNode[][] {
-    const flat: CangjieWireNode[] = reply.t === 'm' ? mapEntriesOf(reply) : itemsOf(reply);
-    return pairsOf(flat);
+    if (reply.t === 'm') {
+      return pairsOf(mapEntriesOf(reply));
+    }
+    const pairs: CangjieWireNode[][] = [];
+    for (const child of itemsOf(reply)) {
+      const pair: CangjieWireNode[] = itemsOf(child);
+      if (pair.length > 0) {
+        pairs.push(pair);
+      }
+    }
+    return pairs;
   }
 
   /** XINFO GROUPS 的一行可能是 RESP2 扁平数组，也可能是 RESP3 map。 */
@@ -368,24 +377,60 @@ export struct PubSubPane {
     });
   }
 
-  /** 扫描当前库的 stream key，并补 XLEN / XINFO GROUPS 摘要。 */
-  private async loadStreamKeys(): Promise<void> {
-    this.busy = true;
-    try {
-      const scan: CangjieWireNode = await this.executeRaw(['SCAN', '0', 'COUNT', '200']);
-      const parts: CangjieWireNode[] = itemsOf(scan);
-      const names: CangjieWireNode[] = parts.length > 1 ? itemsOf(parts[1]) : [];
-      const keys: string[] = [];
-      for (const cell of names) {
+  /**
+   * 扫完全库找 stream key：优先用 SCAN 的 TYPE 过滤器（Redis 6+），
+   * 老版本不认识 TYPE 选项时退回全量 SCAN 后逐个 TYPE 判定。
+   */
+  private async scanStreamNames(): Promise<string[]> {
+    const keys: string[] = [];
+    let cursor: string = '0';
+    let pages: number = 0;
+    let typed: boolean = true;
+    while (true) {
+      const args: string[] = typed
+        ? ['SCAN', cursor, 'COUNT', '500', 'TYPE', 'stream']
+        : ['SCAN', cursor, 'COUNT', '500'];
+      const reply: CangjieWireNode = await this.executeRaw(args);
+      if (isError(reply)) {
+        if (typed && pages === 0) {
+          typed = false;
+          cursor = '0';
+          continue;
+        }
+        break;
+      }
+      const parts: CangjieWireNode[] = itemsOf(reply);
+      if (parts.length < 2) {
+        break;
+      }
+      cursor = textOf(parts[0]);
+      for (const cell of itemsOf(parts[1])) {
         const name: string = textOf(cell);
         if (name.length === 0) {
           continue;
         }
-        const type: CangjieWireNode = await this.executeRaw(['TYPE', name]);
-        if (textOf(type) === 'stream') {
+        if (typed) {
           keys.push(name);
+        } else {
+          const type: CangjieWireNode = await this.executeRaw(['TYPE', name]);
+          if (!isError(type) && textOf(type) === 'stream') {
+            keys.push(name);
+          }
         }
       }
+      pages += 1;
+      if (cursor === '0' || pages >= (typed ? 400 : 40)) {
+        break;
+      }
+    }
+    return keys;
+  }
+
+  /** 扫描当前库的 stream key，并补 XLEN / XINFO GROUPS 摘要。 */
+  private async loadStreamKeys(): Promise<void> {
+    this.busy = true;
+    try {
+      const keys: string[] = await this.scanStreamNames();
       const infos: StreamKeyInfo[] = [];
       for (const name of keys) {
         const lenReply: CangjieWireNode = await this.executeRaw(['XLEN', name]);
@@ -406,6 +451,7 @@ export struct PubSubPane {
 
   /** 进入 Stream 模式时拉一次 key 列表；已进过就只刷新。 */
   private enterStreamMode(): void {
+    Logger.info('PICKERDBG enterStreamMode', 'pubsub');
     this.mode = MODE_STREAM;
     this.loadStreamKeys();
     this.startPolling();
@@ -1513,7 +1559,9 @@ export struct PubSubPane {
     .backgroundColor($r('app.color.bg_surface'))
     .border({ width: { bottom: 1 }, color: $r('app.color.border_default') })
     .onClick(() => {
+      Logger.info('PICKERDBG bar click, open=' + this.keyPickerOpen.toString(), 'pubsub');
       this.keyPickerOpen = true;
+      Logger.info('PICKERDBG set true', 'pubsub');
       this.loadStreamKeys();
     })
   }
