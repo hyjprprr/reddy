@@ -11,6 +11,7 @@ import ohos.ark_interop.JSValue
 import reddy_engine.format.joinStrings
 import redis_sdk.client.*
 import redis_sdk.client.api.*
+import reddy_host.*
 
 /**
  * 数据层自检的桥出口：把会话命令适配进引擎的 DataSelfCheck，逐项返回结果。

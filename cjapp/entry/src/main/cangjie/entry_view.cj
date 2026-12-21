@@ -3,6 +3,20 @@ package ohos_app_cangjie_entry
 import kit.ArkUI.*
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.arkui.state_macro_manage.*
+import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
+import ohos_app_cangjie_entry.ui.ConnPane
+import ohos_app_cangjie_entry.ui.ConnSidebar
+import ohos_app_cangjie_entry.ui.ConsolePane
+import ohos_app_cangjie_entry.ui.KeyPane
+import ohos_app_cangjie_entry.ui.NavItem
+import ohos_app_cangjie_entry.ui.NavRail
+import ohos_app_cangjie_entry.ui.PlaceholderPane
+import ohos_app_cangjie_entry.ui.PubSubPane
+import ohos_app_cangjie_entry.ui.SettingsPane
+import ohos_app_cangjie_entry.ui.UiTaskRunner
+import reddy_engine.*
+import reddy_ui_core.TaskToken
+import reddy_ui_core.{CONN_UNGROUPED, ConnRow, buildConnRows}
 import std.collection.ArrayList
 
 /**
@@ -100,6 +114,21 @@ class EntryView {
     var password: String = ""
 
     @State
+    var connMode: String = "standalone"
+
+    @State
+    var masterName: String = "mymaster"
+
+    @State
+    var tlsEnabled: Bool = false
+
+    @State
+    var tlsVerifyName: String = ""
+
+    @State
+    var tlsCa: String = ""
+
+    @State
     var dbText: String = "0"
 
     @State
@@ -110,6 +139,38 @@ class EntryView {
 
     @State
     var profiles: ArrayList<ConnProfile> = ArrayList<ConnProfile>()
+
+    @State
+    var profileLabels: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var folders: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var collapsedGroups: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var connRowsList: ArrayList<ConnRow> = ArrayList<ConnRow>()
+
+    @State
+    var renamingFolder: String = ""
+
+    @State
+    var renameText: String = ""
+
+    @State
+    var widthVp: Float64 = 390.0
+
+    @State
+    var wideFlag: Bool = false
+
+    @State
+    var threeCol: Bool = false
+
+    @State
+    var tick: Int64 = 0
+
+    private var animator: ?AnimatorResult = None
 
     @State
     var keys: ArrayList<String> = ArrayList<String>()
@@ -145,6 +206,19 @@ class EntryView {
     var alertText: String = ""
 
     private let conn: RedisConn = RedisConn()
+    private let tasks: UiTaskRunner = UiTaskRunner()
+
+    // 后台 SCAN 结果暂存（工作线程写、vsync 排空后在 UI 线程读取）。
+    private var pendingKind: String = ""
+    private var pendingExact: String = ""
+    private var pendingCursor: String = ""
+    private var pendingKeys: ArrayList<String> = ArrayList<String>()
+    private var pendingPreviewType: String = ""
+    private var pendingPreviewSize: String = ""
+    private var pendingPreviewBody: String = ""
+    private var pendingConsole: ArrayList<String> = ArrayList<String>()
+    private var pendingConsoleLine: String = ""
+    private var reconnectInFlight: Bool = false
 
     private func applyProfile(profile: ConnProfile): Unit {
         this.host = profile.host
@@ -163,17 +237,97 @@ class EntryView {
         let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
         this.stateText = "连接中…"
         this.detailText = ""
-        let failure = this.conn.connect(profile)
-        if (failure.size > 0) {
-            this.stateText = "连接失败：${failure}"
+        // 连接 + INFO + DBSIZE 放到后台线程，UI 线程只负责提交与展示。
+        this.submitTask("conn:open", { =>
+            let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
+            if (failure.size > 0) {
+                return "ERR|" + failure
+            }
+            let summary = this.conn.serverSummary()
+            let keys = this.conn.dbsize()
+            return "OK|" + profile.label() + "|" + summary + "|" + keys.toString()
+        })
+    }
+
+    /** 后台任务结果回主线程后的应用（由 vsync 滴答驱动）。 */
+    private func drainTasks(): Unit {
+        this.tasks.drain({ token, value =>
+            if (token.scope == "conn:open") {
+                this.applyConnResult(value)
+            } else if (token.scope == "keys:scan:first") {
+                this.applyScanFirst()
+            } else if (token.scope == "keys:scan:more") {
+                this.applyScanMore()
+            } else if (token.scope == "keys:preview") {
+                this.applyPreview()
+            } else if (token.scope == "console:run") {
+                this.applyConsoleRun()
+            } else if (token.scope == "conn:auto") {
+                this.reconnectInFlight = false
+                if (value.startsWith("OK|")) {
+                    this.applyConnResult(value)
+                } else {
+                    this.stateText = "重连失败"
+                }
+            }
+        })
+        if (this.conn.lostConnection) {
+            this.conn.lostConnection = false
+            this.conn.connected = false
+            this.stateText = "连接已断开，正在重连…"
+            this.detailText = ""
+            this.autoReconnect()
+        }
+        if (!this.tasks.isBusy()) {
+            this.stopTick()
+        }
+    }
+
+    /** 断线后自动重连一次（退避 1.5s）；用当前表单 + 拓扑 + TLS 重建会话。 */
+    private func autoReconnect(): Unit {
+        if (this.reconnectInFlight) {
+            return
+        }
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.stateText = "连接已断开"
+            return
+        }
+        this.reconnectInFlight = true
+        let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
+        let mode = this.connMode
+        let master = this.masterName
+        let tlsEn = this.tlsEnabled
+        let verifyName = this.tlsVerifyName
+        let ca = this.tlsCa
+        this.submitTask("conn:auto", { =>
+            sleep(Duration.millisecond * 1500)
+            let failure = this.conn.connect(profile, mode, master, tlsEn, verifyName, ca)
+            if (failure.size > 0) {
+                return "ERR|" + failure
+            }
+            return "OK|" + profile.label() + "|" + this.conn.serverSummary() + "|" + this.conn.dbsize().toString()
+        })
+    }
+
+    private func applyConnResult(value: String) {
+        if (value.startsWith("ERR|")) {
+            this.stateText = "连接失败：${value[4..]}"
             this.detailText = ""
             return
         }
-        this.stateText = "已连接 ${profile.label()}"
-        let keys = this.conn.dbsize()
-        this.detailText = "${this.conn.serverSummary()} · keys=${keys}"
+        let parts = value.split("|")
+        if (parts.size < 4) {
+            this.stateText = "连接失败：结果异常"
+            return
+        }
+        this.stateText = "已连接 ${parts[1]}"
+        this.detailText = "${parts[2]} · keys=${parts[3]}"
+        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
+            this.password)
         this.profiles = upsertProfile(this.profiles, profile)
         saveProfiles(this.profiles)
+        this.refreshProfileLabels()
     }
 
     private func doDisconnect(): Unit {
@@ -198,7 +352,7 @@ class EntryView {
             return
         }
         let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), db, this.password)
-        let failure = this.conn.connect(profile)
+        let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
         if (failure.size > 0) {
             this.stateText = "连接失败：${failure}"
             return
@@ -218,23 +372,20 @@ class EntryView {
             return
         }
         let pattern = this.scanPattern.trimAscii()
-        if (pattern.size > 0 && !pattern.contains("*") && !pattern.contains("?")) {
-            if (keyExists(this.conn, pattern)) {
-                let only = ArrayList<String>()
-                only.add(pattern)
-                this.keys = only
-                this.scanCursor = "0"
-                this.selectKey(pattern)
-                return
+        this.submitTask("keys:scan:first", { =>
+            if (pattern.size > 0 && !pattern.contains("*") && !pattern.contains("?")) {
+                if (keyExists(this.conn, pattern)) {
+                    this.pendingKind = "exact"
+                    this.pendingExact = pattern
+                    return "OK"
+                }
             }
-        }
-        let page = scanKeys(this.conn, pattern, "0", 200)
-        this.keys = page.keys
-        this.scanCursor = page.cursor
-        this.selectedKey = ""
-        this.previewType = ""
-        this.previewSize = ""
-        this.previewBody = ""
+            let page = scanKeys(this.conn, pattern, "0", 200)
+            this.pendingKind = "page"
+            this.pendingCursor = page.cursor
+            this.pendingKeys = page.keys
+            return "OK"
+        })
     }
 
     private func scanMore(): Unit {
@@ -245,16 +396,44 @@ class EntryView {
         if (this.scanCursor == "0") {
             return
         }
-        let page = scanKeys(this.conn, this.scanPattern.trimAscii(), this.scanCursor, 200)
+        let cursor = this.scanCursor
+        let pattern = this.scanPattern.trimAscii()
+        this.submitTask("keys:scan:more", { =>
+            let page = scanKeys(this.conn, pattern, cursor, 200)
+            this.pendingKind = "more"
+            this.pendingCursor = page.cursor
+            this.pendingKeys = page.keys
+            return "OK"
+        })
+    }
+
+    private func applyScanFirst(): Unit {
+        if (this.pendingKind == "exact") {
+            let only = ArrayList<String>()
+            only.add(this.pendingExact)
+            this.keys = only
+            this.scanCursor = "0"
+            this.selectKey(this.pendingExact)
+            return
+        }
+        this.keys = this.pendingKeys
+        this.scanCursor = this.pendingCursor
+        this.selectedKey = ""
+        this.previewType = ""
+        this.previewSize = ""
+        this.previewBody = ""
+    }
+
+    private func applyScanMore(): Unit {
         let merged = ArrayList<String>()
         for (item in this.keys) {
             merged.add(item)
         }
-        for (item in page.keys) {
+        for (item in this.pendingKeys) {
             merged.add(item)
         }
         this.keys = merged
-        this.scanCursor = page.cursor
+        this.scanCursor = this.pendingCursor
     }
 
     private func reloadHistory(): Unit {
@@ -270,22 +449,33 @@ class EntryView {
             return
         }
         let prompt = "> " + line
+        this.cmdText = ""
         if (!this.conn.connected) {
             this.appendConsole(prompt)
             this.appendConsole("ERR 未连接")
-            this.cmdText = ""
             return
         }
-        let result = executeCommandLine(this.conn, line)
         this.appendConsole(prompt)
-        if (result.lines.size == 0) {
-            this.appendConsole("(empty)")
+        this.submitTask("console:run", { =>
+            let result = executeCommandLine(this.conn, line)
+            let out = ArrayList<String>()
+            if (result.lines.size == 0) {
+                out.add("(empty)")
+            }
+            for (item in result.lines) {
+                out.add(clipText(item, 400))
+            }
+            this.pendingConsole = out
+            this.pendingConsoleLine = line
+            return "OK"
+        })
+    }
+
+    private func applyConsoleRun(): Unit {
+        for (item in this.pendingConsole) {
+            this.appendConsole(item)
         }
-        for (item in result.lines) {
-            this.appendConsole(clipText(item, 400))
-        }
-        this.cmdText = ""
-        this.history = pushHistory(this.history, line)
+        this.history = pushHistory(this.history, this.pendingConsoleLine)
         match (appContext) {
             case Some(ctx) => saveHistory(ctx, this.history)
             case None => ()
@@ -305,91 +495,305 @@ class EntryView {
         this.cmdText = line
     }
 
-    private func selectKey(key: String): Unit {        let preview = readPreview(this.conn, key)
-        this.selectedKey = preview.key
-        this.previewType = preview.keyType
-        this.previewSize = preview.sizeText
-        this.previewBody = preview.body
+    private func selectKey(key: String): Unit {
+        this.selectedKey = key
+        this.previewType = ""
+        this.previewSize = ""
+        this.previewBody = ""
+        this.submitTask("keys:preview", { =>
+            let preview = readPreview(this.conn, key)
+            this.pendingPreviewType = preview.keyType
+            this.pendingPreviewSize = preview.sizeText
+            this.pendingPreviewBody = preview.body
+            return "OK"
+        })
+    }
+
+    private func applyPreview(): Unit {
+        this.previewType = this.pendingPreviewType
+        this.previewSize = this.pendingPreviewSize
+        this.previewBody = this.pendingPreviewBody
     }
 
     private func dropProfile(profile: ConnProfile): Unit {
         this.profiles = removeProfile(this.profiles, profile)
         saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+    }
+
+    /** 把连接档案映射成展示标签，供 ConnPane 子组件按下标回调。 */
+    private func refreshProfileLabels(): Unit {
+        let labels = ArrayList<String>()
+        for (profile in this.profiles) {
+            labels.add(profile.label())
+        }
+        this.profileLabels = labels
+        this.refreshConnRows()
+    }
+
+    private func refreshConnRows(): Unit {
+        let labels = ArrayList<String>()
+        let groups = ArrayList<String>()
+        for (profile in this.profiles) {
+            labels.add(profile.label())
+            groups.add(profile.group)
+        }
+        this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups)
+    }
+
+    private func createFolder(): Unit {
+        this.folders.add("文件夹" + (this.folders.size + 1).toString())
+        saveFolders(this.folders)
+        this.refreshConnRows()
+    }
+
+    private func beginRename(name: String): Unit {
+        this.renamingFolder = name
+        this.renameText = name
+    }
+
+    private func commitRename(): Unit {
+        let oldName = this.renamingFolder
+        let trimmed = this.renameText.trimAscii()
+        this.renamingFolder = ""
+        if (oldName.size == 0 || trimmed.size == 0 || trimmed == oldName) {
+            return
+        }
+        for (folder in this.folders) {
+            if (folder == trimmed) {
+                return
+            }
+        }
+        let next = ArrayList<String>()
+        for (folder in this.folders) {
+            if (folder == oldName) {
+                next.add(trimmed)
+            } else {
+                next.add(folder)
+            }
+        }
+        this.folders = next
+        saveFolders(this.folders)
+        for (profile in this.profiles) {
+            if (profile.group == oldName) {
+                profile.group = trimmed
+            }
+        }
+        saveProfiles(this.profiles)
+        let collapsed = ArrayList<String>()
+        for (item in this.collapsedGroups) {
+            if (item == oldName) {
+                collapsed.add(trimmed)
+            } else {
+                collapsed.add(item)
+            }
+        }
+        this.collapsedGroups = collapsed
+        saveCollapsed(this.collapsedGroups)
+        this.refreshConnRows()
+    }
+
+    private func deleteFolder(name: String): Unit {
+        let next = ArrayList<String>()
+        for (folder in this.folders) {
+            if (folder != name) {
+                next.add(folder)
+            }
+        }
+        this.folders = next
+        saveFolders(this.folders)
+        for (profile in this.profiles) {
+            if (profile.group == name) {
+                profile.group = ""
+            }
+        }
+        saveProfiles(this.profiles)
+        let cols = ArrayList<String>()
+        for (item in this.collapsedGroups) {
+            if (item != name) {
+                cols.add(item)
+            }
+        }
+        this.collapsedGroups = cols
+        saveCollapsed(this.collapsedGroups)
+        this.refreshConnRows()
+    }
+
+    private func toggleFolder(name: String): Unit {
+        let next = ArrayList<String>()
+        var found = false
+        for (item in this.collapsedGroups) {
+            if (item == name) {
+                found = true
+            } else {
+                next.add(item)
+            }
+        }
+        if (!found) {
+            next.add(name)
+        }
+        this.collapsedGroups = next
+        saveCollapsed(this.collapsedGroups)
+        this.refreshConnRows()
+    }
+
+    private func cycleGroup(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        let options = ArrayList<String>()
+        options.add("")
+        for (folder in this.folders) {
+            options.add(folder)
+        }
+        let current = this.profiles[index].group
+        var pos: Int64 = 0
+        var i: Int64 = 0
+        while (i < options.size) {
+            if (options[i] == current) {
+                pos = i
+            }
+            i += 1
+        }
+        let next = options[(pos + 1) % options.size]
+        this.profiles[index].group = next
+        saveProfiles(this.profiles)
+        this.refreshConnRows()
+    }
+
+    private func moveEntry(index: Int64, dir: Int64): Unit {
+        let target = index + dir
+        if (index < 0 || target < 0 || index >= this.profiles.size || target >= this.profiles.size) {
+            return
+        }
+        if (this.profiles[index].group != this.profiles[target].group) {
+            return
+        }
+        let next = ArrayList<ConnProfile>()
+        var i: Int64 = 0
+        while (i < this.profiles.size) {
+            if (i == index) {
+                next.add(this.profiles[target])
+            } else if (i == target) {
+                next.add(this.profiles[index])
+            } else {
+                next.add(this.profiles[i])
+            }
+            i += 1
+        }
+        this.profiles = next
+        saveProfiles(this.profiles)
+        this.refreshConnRows()
+    }
+
+    private func exportProfiles(): Unit {
+        saveProfiles(this.profiles)
+        let result = exportProfilesToFile()
+        if (result.startsWith("ERR")) {
+            this.stateText = result
+        } else {
+            this.stateText = "已导出：" + result
+        }
+    }
+
+    private func importProfiles(): Unit {
+        let result = importProfilesFromFile()
+        if (result.startsWith("ERR")) {
+            this.stateText = result
+            return
+        }
+        this.folders = loadFolders()
+        this.collapsedGroups = loadCollapsed()
+        this.profiles = loadProfiles()
+        this.refreshProfileLabels()
+        this.stateText = "已导入"
+    }
+
+    /** 当前导航对应的引擎屏幕标识，用于断点布局决策。 */
+    private func shellScreen(): String {
+        if (this.nav == NAV_KEYS) {
+            return SCREEN_KEYS
+        }
+        if (this.nav == NAV_PUBSUB) {
+            return SCREEN_PUBSUB
+        }
+        if (this.nav == NAV_CONSOLE) {
+            return SCREEN_KEYS
+        }
+        return SCREEN_CONNS
+    }
+
+    /** 是否进入宽屏（双/三栏），由引擎 planFor 统一判定，选中状态不因宽度变化而重置。 */
+    private func applyWidth(width: Float64): Unit {
+        this.widthVp = width
+        let plan = planFor(width, this.shellScreen())
+        this.wideFlag = plan.columns > 1
+        this.threeCol = plan.columns >= 3
+    }
+
+    private func selectNav(key: String): Unit {
+        this.nav = key
+        let plan = planFor(this.widthVp, this.shellScreen())
+        this.wideFlag = plan.columns > 1
+        this.threeCol = plan.columns >= 3
+    }
+
+    /** 启动 UI 线程 vsync 滴答（Animator onFrame），用于后台任务结果回主线程排空。 */
+    /** 按需启动 vsync 滴答（仅在有事在途时运行，空闲即停，降低功耗）。 */
+    private func ensureTick(): Unit {
+        match (this.animator) {
+            case Some(_) => return
+            case None =>
+                let opts = AnimatorOptions(duration: 16, easing: "linear", delay: 0,
+                    fill: AnimatorFill.Forwards, direction: AnimatorDirection.Normal, iterations: -1,
+                    begin: 0.0, end: 1.0)
+                let anim = getUIContext().createAnimator(opts)
+                anim.onFrame = { v => this.drainTasks() }
+                anim.play()
+                this.animator = Some(anim)
+        }
+    }
+
+    private func stopTick(): Unit {
+        match (this.animator) {
+            case Some(anim) =>
+                try {
+                    anim.cancel()
+                } catch (err: Exception) {
+                    ()
+                }
+                this.animator = None
+            case None => ()
+        }
+    }
+
+    /** 提交后台任务并确保滴答在运行。 */
+    private func submitTask(scope: String, work: () -> String): Unit {
+        this.tasks.submit(scope, work)
+        this.ensureTick()
+    }
+
+    @Builder
+    func keyPaneView() {
+        KeyPane(
+            keys: this.keys,
+            scanPattern: this.scanPattern,
+            selectedKey: this.selectedKey,
+            previewType: this.previewType,
+            previewSize: this.previewSize,
+            previewBody: this.previewBody,
+            hasMore: this.scanCursor != "0",
+            wide: this.wideFlag,
+            onPatternChange: { value => this.scanPattern = value },
+            onScan: { => this.scanFirst() },
+            onLoadMore: { => this.scanMore() },
+            onSelect: { item => this.selectKey(item) })
     }
 
     func build() {
         Row() {
             // ---- 左侧导航栏 ----
-            Column() {
-                Text("R")
-                    .fontSize(20)
-                    .fontColor(THEME_ACCENT)
-                    .width(52)
-                    .height(52)
-                    .backgroundColor(THEME_ACCENT_WASH)
-                    .borderRadius(14)
-                    .textAlign(TextAlign.Center)
-                    .margin(bottom: 18)
-
-                Text("连接")
-                    .fontSize(12)
-                    .fontColor(navCellFg(this.nav, NAV_CONN))
-                    .width(64)
-                    .height(48)
-                    .textAlign(TextAlign.Center)
-                    .backgroundColor(navCellBg(this.nav, NAV_CONN))
-                    .borderRadius(12)
-                    .onClick({ _ => this.nav = NAV_CONN })
-
-                Text("键")
-                    .fontSize(12)
-                    .fontColor(navCellFg(this.nav, NAV_KEYS))
-                    .width(64)
-                    .height(48)
-                    .textAlign(TextAlign.Center)
-                    .backgroundColor(navCellBg(this.nav, NAV_KEYS))
-                    .borderRadius(12)
-                    .margin(top: 6)
-                    .onClick({ _ => this.nav = NAV_KEYS })
-
-                Text("终端")
-                    .fontSize(12)
-                    .fontColor(navCellFg(this.nav, NAV_CONSOLE))
-                    .width(64)
-                    .height(48)
-                    .textAlign(TextAlign.Center)
-                    .backgroundColor(navCellBg(this.nav, NAV_CONSOLE))
-                    .borderRadius(12)
-                    .margin(top: 6)
-                    .onClick({ _ => this.nav = NAV_CONSOLE })
-
-                Text("订阅")
-                    .fontSize(12)
-                    .fontColor(navCellFg(this.nav, NAV_PUBSUB))
-                    .width(64)
-                    .height(48)
-                    .textAlign(TextAlign.Center)
-                    .backgroundColor(navCellBg(this.nav, NAV_PUBSUB))
-                    .borderRadius(12)
-                    .margin(top: 6)
-                    .onClick({ _ => this.nav = NAV_PUBSUB })
-
-                Text("设置")
-                    .fontSize(12)
-                    .fontColor(navCellFg(this.nav, NAV_SETTINGS))
-                    .width(64)
-                    .height(48)
-                    .textAlign(TextAlign.Center)
-                    .backgroundColor(navCellBg(this.nav, NAV_SETTINGS))
-                    .borderRadius(12)
-                    .margin(top: 6)
-                    .onClick({ _ => this.nav = NAV_SETTINGS })
-            }
-            .width(88)
-            .height(100.percent)
-            .padding(top: 18, right: 0, bottom: 18, left: 0)
-            .backgroundColor(THEME_BG_RAIL)
-            .alignItems(HorizontalAlign.Center)
+            NavRail(nav: this.nav, onSelect: { key => this.selectNav(key) }, wide: this.wideFlag)
 
             // ---- 右侧主区 ----
             Column() {
@@ -409,339 +813,76 @@ class EntryView {
                 .alignItems(VerticalAlign.Center)
 
                 if (this.nav == NAV_CONN) {
-                    Column() {
-                        Column() {
-                            Text(this.stateText)
-                                .fontSize(15)
-                                .fontColor(statusColor(this.stateText))
-                            Text(this.detailText)
-                                .fontSize(12)
-                                .fontColor(THEME_TEXT_SECONDARY)
-                                .margin(top: 6)
-                        }
-                        .width(320)
-                        .height(52)
-                        .alignItems(HorizontalAlign.Start)
-
-                        Text("地址")
-                            .fontSize(12)
-                            .fontColor(THEME_TEXT_TERTIARY)
-                            .margin(top: 4)
-                        TextInput(placeholder: "127.0.0.1", text: this.host)
-                            .fontSize(13)
-                            .fontColor(THEME_TEXT_PRIMARY)
-                            .backgroundColor(THEME_BG_SURFACE)
-                            .borderRadius(10)
-                            .height(40)
-                            .width(320)
-                            .margin(top: 6)
-                            .onChange({ value => this.host = value })
-
-                        Text("端口")
-                            .fontSize(12)
-                            .fontColor(THEME_TEXT_TERTIARY)
-                            .margin(top: 10)
-                        TextInput(placeholder: "6379", text: this.port)
-                            .fontSize(13)
-                            .fontColor(THEME_TEXT_PRIMARY)
-                            .backgroundColor(THEME_BG_SURFACE)
-                            .borderRadius(10)
-                            .height(40)
-                            .width(320)
-                            .margin(top: 6)
-                            .onChange({ value => this.port = value })
-
-                        Text("DB")
-                            .fontSize(12)
-                            .fontColor(THEME_TEXT_TERTIARY)
-                            .margin(top: 10)
-                        TextInput(placeholder: "0", text: this.dbText)
-                            .fontSize(13)
-                            .fontColor(THEME_TEXT_PRIMARY)
-                            .backgroundColor(THEME_BG_SURFACE)
-                            .borderRadius(10)
-                            .height(40)
-                            .width(320)
-                            .margin(top: 6)
-                            .onChange({ value => this.dbText = value })
-
-                        Text("密码（可空）")
-                            .fontSize(12)
-                            .fontColor(THEME_TEXT_TERTIARY)
-                            .margin(top: 10)
-                        TextInput(placeholder: "留空表示无密码", text: this.password)
-                            .fontSize(13)
-                            .fontColor(THEME_TEXT_PRIMARY)
-                            .backgroundColor(THEME_BG_SURFACE)
-                            .borderRadius(10)
-                            .height(40)
-                            .width(320)
-                            .margin(top: 6)
-                            .onChange({ value => this.password = value })
-
-                        Row() {
-                            Button("连接")
-                                .fontSize(13)
-                                .height(38)
-                                .width(96)
-                                .backgroundColor(THEME_ACCENT)
-                                .fontColor(0xFFFFFFFF)
-                                .borderRadius(10)
-                                .onClick({ _ => this.doConnect() })
-                            Button("断开")
-                                .fontSize(13)
-                                .height(38)
-                                .width(96)
-                                .backgroundColor(THEME_BG_SURFACE)
-                                .fontColor(THEME_TEXT_SECONDARY)
-                                .borderRadius(10)
-                                .margin(left: 10)
-                                .onClick({ _ => this.doDisconnect() })
-                            Text("应用 DB")
-                                .fontSize(12)
-                                .fontColor(THEME_ACCENT)
-                                .margin(left: 14)
-                                .onClick({ _ => this.doSelectDb(parseCount(this.dbText)) })
-                        }
-                        .width(320)
-                        .margin(top: 16)
-                        .alignItems(VerticalAlign.Center)
-
-                        Text("最近连接")
-                            .fontSize(13)
-                            .fontColor(THEME_TEXT_SECONDARY)
-                            .margin(top: 26)
-
-                        Column() {
-                            ForEach(this.profiles,
-                                itemGenerator: { item: ConnProfile, index: Int64 =>
-                                    Row() {
-                                        Text(item.label())
-                                            .fontSize(12)
-                                            .fontColor(THEME_TEXT_PRIMARY)
-                                            .layoutWeight(1)
-                                        Text("连接")
-                                            .fontSize(12)
-                                            .fontColor(THEME_ACCENT)
-                                            .onClick({ _ => this.loadAndConnect(item) })
-                                        Text("删除")
-                                            .fontSize(12)
-                                            .fontColor(THEME_TEXT_TERTIARY)
-                                            .margin(left: 16)
-                                            .onClick({ _ => this.dropProfile(item) })
-                                    }
-                                    .width(320)
-                                    .height(44)
-                                    .padding(top: 0, right: 12, bottom: 0, left: 12)
-                                    .backgroundColor(THEME_BG_SURFACE)
-                                    .borderRadius(10)
-                                    .margin(top: 8)
-                                    .alignItems(VerticalAlign.Center)
-                                },
-                                keyGenerator: { item: ConnProfile, index: Int64 => item.label() })
-                        }
-                        .width(320)
-                        .alignItems(HorizontalAlign.Start)
-                    }
-                    .width(100.percent)
-                    .layoutWeight(1)
-                    .padding(top: 24, right: 20, bottom: 0, left: 20)
-                    .alignItems(HorizontalAlign.Start)
+                    ConnPane(
+                        stateText: this.stateText,
+                        detailText: this.detailText,
+                        host: this.host,
+                        port: this.port,
+                        dbText: this.dbText,
+                        password: this.password,
+                        rows: this.connRowsList,
+                        folders: this.folders,
+                        onHost: { value => this.host = value },
+                        onPort: { value => this.port = value },
+                        onDb: { value => this.dbText = value },
+                        onPassword: { value => this.password = value },
+                        onConnect: { => this.doConnect() },
+                        onDisconnect: { => this.doDisconnect() },
+                        onApplyDb: { => this.doSelectDb(parseCount(this.dbText)) },
+                        onToggleFolder: { name => this.toggleFolder(name) },
+                        onCreateFolder: { => this.createFolder() },
+                        onDeleteFolder: { name => this.deleteFolder(name) },
+                        onConnectEntry: { index => this.loadAndConnect(this.profiles[index]) },
+                        onDeleteEntry: { index => this.dropProfile(this.profiles[index]) },
+                        onCycleGroup: { index => this.cycleGroup(index) },
+                        onMoveEntry: { index, dir => this.moveEntry(index, dir) },
+                        onExport: { => this.exportProfiles() },
+                        onImport: { => this.importProfiles() },
+                        renamingFolder: this.renamingFolder,
+                        renameText: this.renameText,
+                        onBeginRename: { name => this.beginRename(name) },
+                        onRenameText: { value => this.renameText = value },
+                        onCommitRename: { => this.commitRename() },
+                        mode: this.connMode,
+                        masterName: this.masterName,
+                        onMode: { value => this.connMode = value },
+                        onMasterName: { value => this.masterName = value },
+                        tlsEnabled: this.tlsEnabled,
+                        tlsVerifyName: this.tlsVerifyName,
+                        tlsCa: this.tlsCa,
+                        onTls: { value => this.tlsEnabled = value },
+                        onTlsVerifyName: { value => this.tlsVerifyName = value },
+                        onTlsCa: { value => this.tlsCa = value })
                 } else if (this.nav == NAV_CONSOLE) {
-                    Column() {
-                        List() {
-                            ForEach(this.consoleLines,
-                                itemGenerator: { item: String, index: Int64 =>
-                                    ListItem() {
-                                        Text(item)
-                                            .fontSize(12)
-                                            .fontColor(consoleLineColor(item))
-                                            .width(100.percent)
-                                            .textAlign(TextAlign.Start)
-                                    }
-                                    .margin(bottom: 4)
-                                },
-                                keyGenerator: { item: String, index: Int64 => "${index}-${item}" })
-                        }
-                        .width(100.percent)
-                        .layoutWeight(1)
-                        .alignListItem(ListItemAlign.Start)
-
-                        Row() {
-                            TextInput(placeholder: "输入命令，例如 GET orders", text: this.cmdText)
-                                .fontSize(13)
-                                .height(40)
-                                .layoutWeight(1)
-                                .backgroundColor(THEME_BG_SURFACE)
-                                .borderRadius(10)
-                                .onChange({ value => this.cmdText = value })
-                                .onSubmit({ _ => this.runCommand() })
-                            Button("执行")
-                                .fontSize(13)
-                                .height(40)
-                                .width(80)
-                                .margin(left: 8)
-                                .backgroundColor(THEME_ACCENT)
-                                .fontColor(0xFFFFFFFF)
-                                .borderRadius(10)
-                                .onClick({ _ => this.runCommand() })
-                        }
-                        .width(100.percent)
-                        .margin(top: 10)
-                        .alignItems(VerticalAlign.Center)
-
-                        Text("历史")
-                            .fontSize(12)
-                            .fontColor(THEME_TEXT_TERTIARY)
-                            .margin(top: 12)
-
-                        List() {
-                            ForEach(this.history,
-                                itemGenerator: { item: String, index: Int64 =>
-                                    ListItem() {
-                                        Text(clipText(item, 120))
-                                            .fontSize(12)
-                                            .fontColor(THEME_TEXT_SECONDARY)
-                                            .width(100.percent)
-                                            .height(34)
-                                            .textAlign(TextAlign.Start)
-                                            .onClick({ _ => this.reuseHistory(item) })
-                                    }
-                                },
-                                keyGenerator: { item: String, index: Int64 => "${index}-${item}" })
-                        }
-                        .width(100.percent)
-                        .height(150)
-                    }
-                    .width(100.percent)
-                    .layoutWeight(1)
-                    .padding(top: 14, right: 20, bottom: 14, left: 20)
-                    .alignItems(HorizontalAlign.Start)
+                    ConsolePane(
+                        lines: this.consoleLines,
+                        history: this.history,
+                        cmdText: this.cmdText,
+                        onCmdChange: { value => this.cmdText = value },
+                        onRun: { => this.runCommand() },
+                        onHistory: { item => this.reuseHistory(item) })
                 } else if (this.nav == NAV_KEYS) {
-                    Row() {
-                        Column() {
-                            Row() {
-                                TextInput(placeholder: "*", text: this.scanPattern)
-                                    .fontSize(12)
-                                    .height(36)
-                                    .layoutWeight(1)
-                                    .backgroundColor(THEME_BG_SURFACE)
-                                    .borderRadius(10)
-                                    .onChange({ value => this.scanPattern = value })
-                                Button("扫描")
-                                    .fontSize(12)
-                                    .height(36)
-                                    .width(72)
-                                    .margin(left: 8)
-                                    .backgroundColor(THEME_ACCENT)
-                                    .fontColor(0xFFFFFFFF)
-                                    .borderRadius(10)
-                                    .onClick({ _ => this.scanFirst() })
+                    if (this.threeCol) {
+                        Row() {
+                            Column() {
+                                ConnSidebar(labels: this.profileLabels,
+                                    onConnect: { index => this.loadAndConnect(this.profiles[index]) })
                             }
-                            .width(100.percent)
-                            .alignItems(VerticalAlign.Center)
-
-                            Text("共 ${this.keys.size} 个键")
-                                .fontSize(11)
-                                .fontColor(THEME_TEXT_TERTIARY)
-                                .margin(top: 8)
-
-                            List() {
-                                ForEach(this.keys,
-                                    itemGenerator: { item: String, index: Int64 =>
-                                        ListItem() {
-                                            Text(item)
-                                                .fontSize(12)
-                                                .fontColor(THEME_TEXT_PRIMARY)
-                                                .width(100.percent)
-                                                .height(40)
-                                                .textAlign(TextAlign.Start)
-                                                .padding(top: 0, right: 10, bottom: 0, left: 10)
-                                                .borderRadius(8)
-                                                .backgroundColor(
-                                                    if (item == this.selectedKey) { THEME_ACCENT_WASH } else {
-                                                        THEME_BG_SURFACE
-                                                    })
-                                                .onClick({ _ => this.selectKey(item) })
-                                        }
-                                        .margin(bottom: 6)
-                                    },
-                                    keyGenerator: { item: String, index: Int64 => item })
-                                if (this.scanCursor != "0") {
-                                    ListItem() {
-                                        Button("加载更多")
-                                            .fontSize(12)
-                                            .height(36)
-                                            .width(100.percent)
-                                            .backgroundColor(THEME_BG_SURFACE)
-                                            .fontColor(THEME_TEXT_SECONDARY)
-                                            .borderRadius(10)
-                                            .onClick({ _ => this.scanMore() })
-                                    }
-                                    .margin(bottom: 6)
-                                }
-                            }
-                            .width(100.percent)
-                            .layoutWeight(1)
-                            .margin(top: 10)
+                            .width(220)
+                            .height(100.percent)
+                            this.keyPaneView()
                         }
-                        .width(320)
-                        .height(100.percent)
-                        .padding(top: 14, right: 12, bottom: 14, left: 12)
-                        .alignItems(HorizontalAlign.Start)
-
-                        Column() {
-                            if (this.selectedKey.size == 0) {
-                                Text("选择左侧的键查看预览")
-                                    .fontSize(12)
-                                    .fontColor(THEME_TEXT_TERTIARY)
-                            } else {
-                                Text(this.selectedKey)
-                                    .fontSize(14)
-                                    .fontColor(THEME_TEXT_PRIMARY)
-                                    .maxLines(2)
-                                Text("${this.previewType} · ${this.previewSize}")
-                                    .fontSize(11)
-                                    .fontColor(THEME_TEXT_TERTIARY)
-                                    .margin(top: 6)
-                                Scroll() {
-                                    Column() {
-                                        Text(this.previewBody)
-                                            .fontSize(12)
-                                            .fontColor(THEME_TEXT_SECONDARY)
-                                            .width(100.percent)
-                                            .textAlign(TextAlign.Start)
-                                    }
-                                    .width(100.percent)
-                                    .alignItems(HorizontalAlign.Start)
-                                }
-                                .width(100.percent)
-                                .layoutWeight(1)
-                                .align(Alignment.TopStart)
-                                .margin(top: 12)
-                            }
-                        }
+                        .width(100.percent)
                         .layoutWeight(1)
-                        .height(100.percent)
-                        .padding(top: 14, right: 16, bottom: 14, left: 8)
-                        .alignItems(HorizontalAlign.Start)
+                    } else {
+                        this.keyPaneView()
                     }
-                    .width(100.percent)
-                    .layoutWeight(1)
+                } else if (this.nav == NAV_PUBSUB) {
+                    PubSubPane()
+                } else if (this.nav == NAV_SETTINGS) {
+                    SettingsPane()
                 } else {
-                    Column() {
-                        Text(navTitle(this.nav))
-                            .fontSize(15)
-                            .fontColor(THEME_TEXT_SECONDARY)
-                        Text(navHint(this.nav))
-                            .fontSize(12)
-                            .fontColor(THEME_TEXT_TERTIARY)
-                            .margin(top: 10)
-                    }
-                    .width(100.percent)
-                    .layoutWeight(1)
-                    .padding(top: 28, right: 20, bottom: 0, left: 20)
-                    .alignItems(HorizontalAlign.Start)
+                    PlaceholderPane(title: navTitle(this.nav), hint: navHint(this.nav))
                 }
             }
             .layoutWeight(1)
@@ -751,8 +892,12 @@ class EntryView {
         .width(100.percent)
         .height(100.percent)
         .backgroundColor(THEME_BG_PAGE)
+        .onAreaChange({ oldArea, area => this.applyWidth(area.width.value) })
         .onAppear({ =>
+            this.folders = loadFolders()
+            this.collapsedGroups = loadCollapsed()
             this.profiles = loadProfiles()
+            this.refreshProfileLabels()
             this.reloadHistory()
         })
     }

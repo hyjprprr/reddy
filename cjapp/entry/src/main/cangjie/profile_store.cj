@@ -1,18 +1,25 @@
 package ohos_app_cangjie_entry
 
+import std.collection.ArrayList
 import std.convert.*
 import kit.AbilityKit.UIAbilityContext
 import ohos.data.preferences.*
-import std.collection.ArrayList
+import ohos.file.fs.{FileIo, OpenMode}
+import reddy_engine.{FolderRec, Profile, TreeNodeRef, parseProfiles, stringifyProfiles}
 
-/**
- * 连接档案持久化：preferences 里存一行一条，字段用 0x1F 分隔。
+/*
+ * 连接档案持久化。
  *
- * 不落密码；格式刻意做得很土，就是为了迁移期一眼能看懂、出错好排查。
+ * 目标格式与 ArkTS 版一致：`redis_easy_connections / profiles.v1`（JSON 文档）。
+ * 若首次读取时还没有 v1，就把旧的 `reddy_ui / conn.profiles`（0x1F 分隔）只读迁移一次，
+ * 写入 v1 后保留旧键，便于回滚。
  */
-let PROFILE_STORE_NAME: String = "reddy_ui"
-let PROFILE_KEY: String = "conn.profiles"
-let FIELD_SEP: String = "\u{1F}"
+let V1_STORE_NAME: String = "redis_easy_connections"
+let V1_KEY: String = "profiles.v1"
+
+let LEGACY_STORE_NAME: String = "reddy_ui"
+let LEGACY_KEY: String = "conn.profiles"
+let LEGACY_FIELD_SEP: String = "\u{1F}"
 
 var appContext: ?UIAbilityContext = None
 
@@ -20,14 +27,22 @@ func setAppContext(ctx: UIAbilityContext): Unit {
     appContext = Some(ctx)
 }
 
-func escapeField(text: String): String {
-    return text.replace(FIELD_SEP, " ").replace("\n", " ")
+func parseCount(text: String): Int64 {
+    try {
+        return Int64.parse(text.trimAscii())
+    } catch (err: Exception) {
+        return 0
+    }
 }
 
-func encodeProfiles(profiles: ArrayList<ConnProfile>): String {
+func escapeField(text: String): String {
+    return text.replace(LEGACY_FIELD_SEP, " ").replace("\n", " ")
+}
+
+func encodeLegacyProfiles(profiles: ArrayList<ConnProfile>): String {
     var out = ""
     for (p in profiles) {
-        let line = "${escapeField(p.name)}${FIELD_SEP}${escapeField(p.host)}${FIELD_SEP}${p.port}${FIELD_SEP}${p.db}"
+        let line = "${escapeField(p.name)}${LEGACY_FIELD_SEP}${escapeField(p.host)}${LEGACY_FIELD_SEP}${p.port}${LEGACY_FIELD_SEP}${p.db}"
         if (out.size > 0) {
             out = out + "\n"
         }
@@ -36,13 +51,13 @@ func encodeProfiles(profiles: ArrayList<ConnProfile>): String {
     return out
 }
 
-func decodeProfiles(raw: String): ArrayList<ConnProfile> {
+func decodeLegacyProfiles(raw: String): ArrayList<ConnProfile> {
     let list = ArrayList<ConnProfile>()
     for (line in raw.split("\n")) {
         if (line.size == 0) {
             continue
         }
-        let parts = line.split(FIELD_SEP)
+        let parts = line.split(LEGACY_FIELD_SEP)
         if (parts.size < 4) {
             continue
         }
@@ -56,48 +71,193 @@ func decodeProfiles(raw: String): ArrayList<ConnProfile> {
     return list
 }
 
-func parseCount(text: String): Int64 {
-    try {
-        return Int64.parse(text.trimAscii())
-    } catch (err: Exception) {
-        return 0
-    }
-}
-
-func loadProfiles(): ArrayList<ConnProfile> {
+func readPreference(store: String, key: String): String {
     match (appContext) {
         case Some(ctx) =>
             try {
-                let prefs = Preferences.getPreferences(ctx, PROFILE_STORE_NAME)
-                let value = prefs.get(PROFILE_KEY, StringData(""))
+                let prefs = Preferences.getPreferences(ctx, store)
+                let value = prefs.get(key, StringData(""))
                 match (value) {
-                    case StringData(raw) =>
-                        let list = decodeProfiles(raw)
-                        if (list.size == 0) {
-                            return defaultProfiles()
-                        }
-                        return list
-                    case _ => return defaultProfiles()
+                    case StringData(raw) => return raw
+                    case _ => return ""
                 }
             } catch (err: Exception) {
-                return defaultProfiles()
+                return ""
             }
-        case None => return defaultProfiles()
+        case None => return ""
     }
 }
 
-func saveProfiles(profiles: ArrayList<ConnProfile>): Unit {
+func writePreference(store: String, key: String, value: String): Unit {
     match (appContext) {
         case Some(ctx) =>
             try {
-                let prefs = Preferences.getPreferences(ctx, PROFILE_STORE_NAME)
-                prefs.put(PROFILE_KEY, StringData(encodeProfiles(profiles)))
+                let prefs = Preferences.getPreferences(ctx, store)
+                prefs.put(key, StringData(value))
                 prefs.flush()
             } catch (err: Exception) {
                 ()
             }
         case None => ()
     }
+}
+
+func profileToConn(profile: Profile): ConnProfile {
+    var port: UInt16 = 0
+    if (profile.port > 0 && profile.port <= 65535) {
+        port = UInt16(profile.port)
+    }
+    return ConnProfile(profile.name, profile.host, port, profile.db, "", group: profile.group)
+}
+
+func connToProfile(conn: ConnProfile): Profile {
+    let profile = Profile()
+    profile.id = "p:" + conn.host + ":" + conn.port.toString() + ":" + conn.db.toString()
+    profile.name = conn.name
+    profile.host = conn.host
+    profile.port = Int64(conn.port)
+    profile.db = conn.db
+    profile.topology = "standalone"
+    profile.group = conn.group
+    return profile
+}
+
+func profilesFromRawV1(raw: String): ArrayList<ConnProfile> {
+    let list = ArrayList<ConnProfile>()
+    if (raw.trimAscii().size == 0) {
+        return list
+    }
+    let parsed = parseProfiles(raw)
+    for (profile in parsed.profiles) {
+        if (profile.isValid()) {
+            list.add(profileToConn(profile))
+        }
+    }
+    return list
+}
+
+func persistV1(profiles: ArrayList<ConnProfile>): Unit {
+    let items = ArrayList<Profile>()
+    for (conn in profiles) {
+        items.add(connToProfile(conn))
+    }
+    let folders = ArrayList<FolderRec>()
+    let nodes = ArrayList<TreeNodeRef>()
+    let json = stringifyProfiles(items.toArray(), ArrayList<String>().toArray(), folders.toArray(), nodes.toArray())
+    writePreference(V1_STORE_NAME, V1_KEY, json)
+}
+
+func loadProfiles(): ArrayList<ConnProfile> {
+    let v1 = profilesFromRawV1(readPreference(V1_STORE_NAME, V1_KEY))
+    if (v1.size > 0) {
+        return v1
+    }
+    // 迁移旧格式：只读 legacy，写入 v1，旧键保留。
+    let legacy = decodeLegacyProfiles(readPreference(LEGACY_STORE_NAME, LEGACY_KEY))
+    if (legacy.size > 0) {
+        persistV1(legacy)
+        return legacy
+    }
+    return defaultProfiles()
+}
+
+func saveProfiles(profiles: ArrayList<ConnProfile>): Unit {
+    persistV1(profiles)
+}
+
+let EXPORT_FILE: String = "/reddy-profiles-export.json"
+
+/** 把当前 profiles.v1 文档导出到应用 files 目录，返回路径或 ERR。 */
+func exportProfilesToFile(): String {
+    match (appContext) {
+        case Some(ctx) =>
+            let raw = readPreference(V1_STORE_NAME, V1_KEY)
+            let path = ctx.filesDir + EXPORT_FILE
+            try {
+                let file = FileIo.open(path, mode: OpenMode.CREATE | OpenMode.READ_WRITE | OpenMode.TRUNC)
+                FileIo.write(file.fd, raw)
+                FileIo.close(file)
+                return path
+            } catch (err: Exception) {
+                return "ERR " + err.message
+            }
+        case None => return "ERR 无应用上下文"
+    }
+}
+
+/** 从应用 files 目录的导出文件导入 profiles.v1（覆盖写入）。 */
+func importProfilesFromFile(): String {
+    match (appContext) {
+        case Some(ctx) =>
+            let path = ctx.filesDir + EXPORT_FILE
+            try {
+                if (!FileIo.access(path)) {
+                    return "ERR 未找到导出文件"
+                }
+                let raw = FileIo.readText(path)
+                if (raw.trimAscii().size == 0) {
+                    return "ERR 导出文件为空"
+                }
+                let parsed = parseProfiles(raw)
+                if (parsed.profiles.size == 0) {
+                    let reason = if (parsed.problem.size > 0) { parsed.problem } else { "无可导入条目" }
+                    return "ERR " + reason
+                }
+                writePreference(V1_STORE_NAME, V1_KEY, raw)
+                return "OK " + path
+            } catch (err: Exception) {
+                return "ERR " + err.message
+            }
+        case None => return "ERR 无应用上下文"
+    }
+}
+
+let FOLDERS_KEY: String = "conn.folders"
+
+func loadFolders(): ArrayList<String> {
+    let folders = ArrayList<String>()
+    let raw = readPreference(V1_STORE_NAME, FOLDERS_KEY)
+    for (part in raw.split(LEGACY_FIELD_SEP)) {
+        if (part.size > 0) {
+            folders.add(part)
+        }
+    }
+    return folders
+}
+
+func saveFolders(folders: ArrayList<String>): Unit {
+    var text = ""
+    for (folder in folders) {
+        if (text.size > 0) {
+            text = text + LEGACY_FIELD_SEP
+        }
+        text = text + folder
+    }
+    writePreference(V1_STORE_NAME, FOLDERS_KEY, text)
+}
+
+let COLLAPSED_KEY: String = "conn.collapsed"
+
+func loadCollapsed(): ArrayList<String> {
+    let items = ArrayList<String>()
+    let raw = readPreference(V1_STORE_NAME, COLLAPSED_KEY)
+    for (part in raw.split(LEGACY_FIELD_SEP)) {
+        if (part.size > 0) {
+            items.add(part)
+        }
+    }
+    return items
+}
+
+func saveCollapsed(items: ArrayList<String>): Unit {
+    var text = ""
+    for (item in items) {
+        if (text.size > 0) {
+            text = text + LEGACY_FIELD_SEP
+        }
+        text = text + item
+    }
+    writePreference(V1_STORE_NAME, COLLAPSED_KEY, text)
 }
 
 func upsertProfile(profiles: ArrayList<ConnProfile>, profile: ConnProfile): ArrayList<ConnProfile> {

@@ -1,116 +1,82 @@
 ﻿package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
-import kit.PerformanceAnalysisKit.Hilog
-import redis_sdk.client.*
-import redis_sdk.client.api.*
+import stdx.net.tls.TlsClientConfig
+import reddy_host.*
 
 /*
- * One long lived session: build once, every command reuses the same client.
- * UI talks only through this class, never to RedisClient directly.
+ * 宿主层会话（reddy_host）的薄封装。
+ *
+ * 连接、拓扑、DB 切换、命令执行全部由 reddy_host 承担；本类只保留 UI 需要的
+ * 连接状态与「字符串 / 多行数组」两套结果形态，不再自建 RedisClient。
  */
 class RedisConn {
-    private var client: ?RedisClient = None
-    var db: Int64 = 0
+    private let sessionId: String = "cjapp-main"
+    private let timeoutMs: Int64 = 5000
     var connected: Bool = false
+    var lostConnection: Bool = false
 
-    var lastReplyDebug: String = ""
-
-    func connect(profile: ConnProfile): String {
+    func connect(profile: ConnProfile, mode: String, masterName: String, tlsEnabled: Bool, verifyName: String,
+        caPem: String): String {
         this.close()
+        var tls: ?TlsClientConfig = None
+        if (tlsEnabled && caPem.trimAscii().size > 0) {
+            tls = Some(buildTlsConfig(verifyName, caPem))
+        }
         try {
-            let config = RedisClientConfig()
-            config.host = Some(profile.host)
-            config.port = Some(profile.port)
-            let password = profile.password.trimAscii()
-            if (password.size > 0) {
-                config.password = Some(password.toArray())
+            if (mode == "sentinel" || mode == "cluster") {
+                openSessionMode(this.sessionId, mode, profile.host, profile.port, masterName, profile.password,
+                    profile.db, this.timeoutMs, tls)
+            } else {
+                openSession(this.sessionId, profile.host, profile.port, profile.password, profile.db,
+                    this.timeoutMs, tls)
             }
-            config.waitResponseTimeout = Duration.second * 5
-            let session = RedisClientBuilder.builder(config).build()
-            let pong = session.ping()
-            if (pong.size == 0) {
-                return "PING got no response"
-            }
-            if (profile.db > 0) {
-                selectDb(session, profile.db)
-            }
-            this.client = Some(session)
-            this.db = profile.db
             this.connected = true
             return ""
         } catch (err: Exception) {
-            this.client = None
             this.connected = false
             return err.message
         }
     }
 
     func close(): Unit {
-        match (this.client) {
-            case Some(session) =>
-                try {
-                    session.close()
-                } catch (err: Exception) {
-                    ()
-                }
-            case None => ()
-        }
-        this.client = None
+        closeSessionById(this.sessionId)
         this.connected = false
-        this.db = 0
     }
 
     func run(command: String, args: ArrayList<String>): String {
-        match (this.client) {
-            case Some(session) =>
-                let reply = session.getCommandExecutor().executeCommand(buildRedisCommand(command, args))
-                match (reply) {
-                    case err: ErrorRedisMessage => return "ERR ${err.getValue()}"
-                    case _ => return reply.toString()
-                }
-            case None => return "ERR not connected"
+        if (!this.connected) {
+            return "ERR not connected"
+        }
+        try {
+            let (_, value) = executeOnSession(this.sessionId, command, args.toArray(), this.timeoutMs)
+            return value
+        } catch (err: RedisServerReplyException) {
+            return "ERR ${err.reply}"
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return "ERR ${err.message}"
         }
     }
 
     func runArray(command: String, args: ArrayList<String>): ArrayList<String> {
-        return unwrapArrays(execArray(command, args))
-    }
-
-    private func execArray(command: String, args: ArrayList<String>): ArrayList<String> {
         let out = ArrayList<String>()
-        match (this.client) {
-            case Some(session) =>
-                let bytes = command.toArray()
-                Hilog.info(1, "ReddyCJ", "exec ${command} args=${args.size} bytes=${bytes} size=${bytes.size}")
-                let reply = session.getCommandExecutor().executeCommand(buildRedisCommand(command, args))
-                match (reply) {
-                    case arr: ArraysRedisMessage =>
-                        this.lastReplyDebug = "ARRAYS"
-                        if (let Some(children) <- arr.getValue()) {
-                            for (child in children) {
-                                let text = child.toString()
-                                if (text.startsWith("Arrays{")) {
-                                    for (inner in flattenArraysText(text)) {
-                                        out.add(inner)
-                                    }
-                                } else {
-                                    out.add(text)
-                                }
-                            }
-                        }
-                        return out
-                    case err: ErrorRedisMessage =>
-                        this.lastReplyDebug = "ERROR"
-                        out.add(err.getValue())
-                        return out
-                    case _ =>
-                        this.lastReplyDebug = "OTHER"
-                        return flattenArraysText(reply.toString())
-                }
-            case None =>
-                out.add("ERR not connected")
-                return out
+        if (!this.connected) {
+            out.add("ERR not connected")
+            return out
+        }
+        try {
+            for (item in executeArrayOnSession(this.sessionId, command, args.toArray(), this.timeoutMs)) {
+                out.add(item)
+            }
+            return out
+        } catch (err: RedisServerReplyException) {
+            out.add(err.reply)
+            return out
+        } catch (err: Exception) {
+            this.lostConnection = true
+            out.add("ERR ${err.message}")
+            return out
         }
     }
 
@@ -142,56 +108,5 @@ class RedisConn {
             return "Redis ${version}"
         }
         return "Redis ${version} / ${mode}"
-    }
-}
-
-func unwrapArrays(items: ArrayList<String>): ArrayList<String> {
-    if (items.size != 1) {
-        return items
-    }
-    let head = items[0].trimAscii()
-    if (!head.startsWith("Arrays{")) {
-        return items
-    }
-    return flattenArraysText(head)
-}
-
-/*
- * Fallback: when the runtime type does not match, flatten the text form of
- * ArraysRedisMessage.toString(), which looks like `Arrays{[a, b, c]}`.
- */
-func flattenArraysText(text: String): ArrayList<String> {
-    let out = ArrayList<String>()
-    var body = text.trimAscii()
-    if (!body.startsWith("Arrays{")) {
-        out.add(body)
-        return out
-    }
-    body = body["Arrays{".size..]
-    if (body.endsWith("}")) {
-        body = body[..(body.size - 1)]
-    }
-    if (body.startsWith("[")) {
-        body = body[1..]
-    }
-    if (body.endsWith("]")) {
-        body = body[..(body.size - 1)]
-    }
-    if (body.size == 0) {
-        return out
-    }
-    for (part in body.split(", ")) {
-        out.add(part)
-    }
-    return out
-}
-
-func selectDb(client: RedisClient, db: Int64): Unit {
-    let args = CommandArgs()
-    args.add(db.toString())
-    let reply = client.getCommandExecutor().executeCommand(RedisCommand(CommandType.SELECT, args))
-    match (reply) {
-        case err: ErrorRedisMessage => throw RedisException(err.getValue())
-        case _ => ()
     }
 }

@@ -1,21 +1,20 @@
-package ohos_app_cangjie_entry
+package reddy_host
 
 import std.collection.ArrayList
 import std.collection.HashMap
 import std.convert.Parsable
 import std.sync.Mutex
-import ohos.base.launch
-import ohos.ark_interop.{JSContext, JSFunction}
 import reddy_engine.*
 import redis_sdk.client.*
 import redis_sdk.client.api.*
 import stdx.net.tls.*
+import reddy_host_core.*
 
 /** 一次会话状态变迁：状态 + 可选的错误码/原因。 */
 public class SessionStateEvent {
-    let state: String
-    let code: String
-    let message: String
+    public let state: String
+    public let code: String
+    public let message: String
 
     public init(state: String, code: String, message: String) {
         this.state = state
@@ -24,7 +23,7 @@ public class SessionStateEvent {
     }
 }
 
-class CangjieSessionSlot {
+class SessionSlot {
     var client: ?UnifiedRedisClient = None
     var state: String = "idle"
     var readOnly: Bool = false
@@ -33,49 +32,34 @@ class CangjieSessionSlot {
     var port: UInt16 = 0
     var credential: String = ""
     var tlsConfig: ?TlsClientConfig = None
-    var callback: ?JSFunction = None
-    var context: ?JSContext = None
+    var sink: ?SessionSink = None
     private let stateEvents = ArrayList<SessionStateEvent>()
     private let eventMutex = Mutex()
 
     /**
-     * 状态事件先入队（供拉取兜底），再经 `ohos.base.launch` 投递到主线程回调。
-     * 网络线程与主线程都可能调用它，所以队列与回调读取都走同一把锁。
+     * 状态事件先入队（供拉取兜底），再投递给宿主注入的 SessionSink。
+     * 网络线程与主线程都可能调用它，所以队列与 sink 读取都走同一把锁。
+     * 主线程投递由 sink 实现自行负责（entry 用 ohos.base.launch，cjapp 直接更新 @State）。
      */
     func notify(code: String, message: String): Unit {
         let snapshot = state
+        var sinkCopy: ?SessionSink = None
         synchronized(eventMutex) {
             stateEvents.add(SessionStateEvent(snapshot, code, message))
+            sinkCopy = sink
         }
-        var callbackCopy: ?JSFunction = None
-        var contextCopy: ?JSContext = None
-        synchronized(eventMutex) {
-            callbackCopy = callback
-            contextCopy = context
-        }
-        if (let Some(cb) <- callbackCopy) {
-            if (let Some(ctx) <- contextCopy) {
-                let stateCopy = snapshot
-                launch {
-                    => try {
-                        ctx.newScope {
-                            =>
-                            let args = [ctx.string(stateCopy).toJSValue(), ctx.string(code).toJSValue(),
-                                ctx.string(message).toJSValue()]
-                            cb.call(args)
-                        }
-                    } catch (err: Exception) {
-                        ()
-                    }
-                }
+        if (let Some(target) <- sinkCopy) {
+            try {
+                target.onState(snapshot, code, message)
+            } catch (err: Exception) {
+                ()
             }
         }
     }
 
-    func setCallback(ctx: JSContext, cb: JSFunction): Unit {
+    func setSink(target: SessionSink): Unit {
         synchronized(eventMutex) {
-            context = Some(ctx)
-            callback = Some(cb)
+            sink = Some(target)
         }
     }
 
@@ -88,13 +72,13 @@ class CangjieSessionSlot {
     }
 }
 
-func setSessionState(slot: CangjieSessionSlot, state: String, code: String, message: String): Unit {
+func setSessionState(slot: SessionSlot, state: String, code: String, message: String): Unit {
     slot.state = state
     slot.notify(code, message)
 }
 
-class RedisServerReplyException <: Exception {
-    let reply: String
+public class RedisServerReplyException <: Exception {
+    public let reply: String
 
     init(reply: String) {
         super(reply)
@@ -102,25 +86,25 @@ class RedisServerReplyException <: Exception {
     }
 }
 
-class ReadOnlyViolationException <: Exception {
+public class ReadOnlyViolationException <: Exception {
     init(commandName: String) {
         super("read-only mode rejects write command: ${commandName}")
     }
 }
 
-let cangjieSessions = HashMap<String, CangjieSessionSlot>()
+let cangjieSessions = HashMap<String, SessionSlot>()
 
-func getOrCreateSlot(id: String): CangjieSessionSlot {
+func getOrCreateSlot(id: String): SessionSlot {
     match (cangjieSessions.get(id)) {
         case Some(slot) => slot
         case None =>
-            let created = CangjieSessionSlot()
+            let created = SessionSlot()
             cangjieSessions[id] = created
             created
     }
 }
 
-func releaseClient(slot: CangjieSessionSlot): Unit {
+func releaseClient(slot: SessionSlot): Unit {
     if (let Some(client) <- slot.client) {
         try {
             client.close()
@@ -131,9 +115,38 @@ func releaseClient(slot: CangjieSessionSlot): Unit {
     }
 }
 
-func closeSlot(slot: CangjieSessionSlot): Unit {
+func closeSlot(slot: SessionSlot): Unit {
     releaseClient(slot)
     setSessionState(slot, "idle", "", "")
+}
+
+/** 前端在 open 之前挂好事件出口；slot 不存在则创建，保证能收到「连接中」事件。 */
+public func setSessionSink(id: String, sink: SessionSink): Unit {
+    getOrCreateSlot(id).setSink(sink)
+}
+
+/** 按 id 关闭会话；不存在则忽略。 */
+public func closeSessionById(id: String): Unit {
+    match (cangjieSessions.get(id)) {
+        case Some(slot) => closeSlot(slot)
+        case None => ()
+    }
+}
+
+/** 读取当前会话状态；不存在返回 `missing`。 */
+public func sessionStateOf(id: String): String {
+    match (cangjieSessions.get(id)) {
+        case Some(slot) => slot.state
+        case None => "missing"
+    }
+}
+
+/** 拉取并清空会话状态事件（供前端兜底轮询）。 */
+public func drainSessionEvents(id: String): Array<SessionStateEvent> {
+    match (cangjieSessions.get(id)) {
+        case Some(slot) => slot.drainEvents()
+        case None => ArrayList<SessionStateEvent>().toArray()
+    }
 }
 
 func selectDb(client: UnifiedRedisClient, db: Int64): Unit {
@@ -146,7 +159,7 @@ func selectDb(client: UnifiedRedisClient, db: Int64): Unit {
     }
 }
 
-func openSession(id: String, host: String, port: UInt16, credential: String, db: Int64, timeoutMs: Int64,
+public func openSession(id: String, host: String, port: UInt16, credential: String, db: Int64, timeoutMs: Int64,
     tlsConfig: ?TlsClientConfig): String {
     let slot = getOrCreateSlot(id)
     closeSlot(slot)
@@ -185,9 +198,10 @@ func openSession(id: String, host: String, port: UInt16, credential: String, db:
     }
 }
 
-func openSessionMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String,
+public func openSessionMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String,
     db: Int64, timeoutMs: Int64, tlsConfig: ?TlsClientConfig): String {
-    if (mode == "sentinel") {
+    let topology = normalizeTopology(mode)
+    if (topology == "sentinel") {
         let slot = getOrCreateSlot(id)
         closeSlot(slot)
         slot.mode = mode
@@ -222,7 +236,7 @@ func openSessionMode(id: String, mode: String, host: String, port: UInt16, maste
             throw err
         }
     }
-    if (mode == "cluster") {
+    if (topology == "cluster") {
         let slot = getOrCreateSlot(id)
         closeSlot(slot)
         slot.mode = mode
@@ -255,14 +269,14 @@ func openSessionMode(id: String, mode: String, host: String, port: UInt16, maste
     return openSession(id, host, port, credential, db, timeoutMs, tlsConfig)
 }
 
-func requireSlot(id: String): CangjieSessionSlot {
+func requireSlot(id: String): SessionSlot {
     match (cangjieSessions.get(id)) {
         case Some(found) => found
         case None => throw RedisException("session ${id} not found")
     }
 }
 
-func requireClient(id: String): UnifiedRedisClient {
+public func requireClient(id: String): UnifiedRedisClient {
     let slot = requireSlot(id)
     match (slot.client) {
         case Some(found) => found
@@ -270,7 +284,7 @@ func requireClient(id: String): UnifiedRedisClient {
     }
 }
 
-func executeOnSession(id: String, commandName: String, args: Array<String>, timeoutMs: Int64): (String, String) {
+public func executeOnSession(id: String, commandName: String, args: Array<String>, timeoutMs: Int64): (String, String) {
     let slot = requireSlot(id)
     let client = requireClient(id)
     if (slot.readOnly && isWriteCommand(commandName)) {
@@ -298,7 +312,61 @@ func executeOnSession(id: String, commandName: String, args: Array<String>, time
     }
 }
 
-func scanOnSession(id: String, cursor: String, count: Int64, pattern: String, timeoutMs: Int64): (String, Array<String>) {
+/**
+ * 执行命令并把回复展平成字符串数组：数组逐层展开，非数组回复转成单元素。
+ * 供需要「原样多行结果」的前端（如 cjapp 的键预览、控制台）复用，避免在 UI 侧重写解析。
+ */
+public func executeArrayOnSession(id: String, commandName: String, args: Array<String>, timeoutMs: Int64): Array<String> {
+    let slot = requireSlot(id)
+    let client = requireClient(id)
+    if (slot.readOnly && isWriteCommand(commandName)) {
+        throw ReadOnlyViolationException(commandName)
+    }
+    if (commandName.size == 0) {
+        throw RedisException("empty command name")
+    }
+    let commandArgs = CommandArgs()
+    for (arg in args) {
+        commandArgs.add(arg)
+    }
+    let command = match (resolveCommandType(commandName)) {
+        case Some(found) => RedisCommand(found, commandArgs)
+        case None => RedisCommand(commandName, commandArgs)
+    }
+    let executor = client.getCommandExecutor()
+    if (timeoutMs > 0) {
+        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+    }
+    let reply = executor.executeCommand(command)
+    match (reply) {
+        case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
+        case _ => flattenReplyStrings(reply)
+    }
+}
+
+func flattenReplyStrings(message: RedisMessage): Array<String> {
+    let out = ArrayList<String>()
+    match (message) {
+        case arr: ArraysRedisMessage =>
+            match (arr.getValue()) {
+                case Some(children) =>
+                    for (child in children) {
+                        match (child) {
+                            case inner: ArraysRedisMessage =>
+                                for (item in flattenReplyStrings(inner)) {
+                                    out.add(item)
+                                }
+                            case _ => out.add(child.toString())
+                        }
+                    }
+                case None => ()
+            }
+        case _ => out.add(message.toString())
+    }
+    return out.toArray()
+}
+
+public func scanOnSession(id: String, cursor: String, count: Int64, pattern: String, timeoutMs: Int64): (String, Array<String>) {
     let client = requireClient(id)
     let commandArgs = CommandArgs()
     commandArgs.add(cursor)
@@ -369,7 +437,7 @@ func clusterMasterAddresses(nodesText: String): ArrayList<HostAndPort> {
     return result
 }
 
-func openTempClient(slot: CangjieSessionSlot, host: String, port: UInt16): RedisClient {
+func openTempClient(slot: SessionSlot, host: String, port: UInt16): RedisClient {
     let config = RedisClientConfig()
     config.host = Some(host)
     config.port = Some(port)
@@ -434,7 +502,7 @@ func scanAllWithClient(client: RedisClient, pattern: String, count: Int64, timeo
  * 全量扫键：单机/哨兵在当前连接上循环 SCAN；集群按 `CLUSTER NODES`
  * 找到所有主节点，逐个建临时连接扫完再合并去重（单扫入口节点会漏键）。
  */
-func scanAllOnSession(id: String, pattern: String, count: Int64, timeoutMs: Int64): Array<String> {
+public func scanAllOnSession(id: String, pattern: String, count: Int64, timeoutMs: Int64): Array<String> {
     let slot = requireSlot(id)
     var batch = count
     if (batch <= 0) {
@@ -566,7 +634,7 @@ func scanStreamKeysWithClient(client: UnifiedRedisClient, batch: Int64, timeoutM
             case _ => throw RedisException("malformed SCAN reply")
         }
         pages += 1
-        if (cursor == "0" || pages >= (typed ? 500 : 200)) {
+        if (cursor == "0" || pages >= (if (typed) { 500 } else { 200 })) {
             break
         }
     }
@@ -582,10 +650,10 @@ func isStreamKey(client: UnifiedRedisClient, key: String, timeoutMs: Int64): Boo
     }
 }
 
-class StreamKeyStat {
-    let name: String
-    let len: Int64
-    let groups: Int64
+public class StreamKeyStat {
+    public let name: String
+    public let len: Int64
+    public let groups: Int64
 
     init(name: String, len: Int64, groups: Int64) {
         this.name = name
@@ -595,7 +663,7 @@ class StreamKeyStat {
 }
 
 /** 扫 stream key 并顺带取 XLEN / XINFO GROUPS 摘要，供选择器直接展示。 */
-func streamKeyStatsOnSession(id: String, count: Int64, timeoutMs: Int64): Array<StreamKeyStat> {
+public func streamKeyStatsOnSession(id: String, count: Int64, timeoutMs: Int64): Array<StreamKeyStat> {
     let names = scanStreamKeysOnSession(id, count, timeoutMs)
     let client = requireClient(id)
     let result = ArrayList<StreamKeyStat>()
@@ -630,11 +698,11 @@ func replyArraySize(reply: RedisMessage): Int64 {
     }
 }
 
-class ReadValuePage {
-    let valueType: String
-    let cursor: String
-    let values: Array<String>
-    let truncated: Bool
+public class ReadValuePage {
+    public let valueType: String
+    public let cursor: String
+    public let values: Array<String>
+    public let truncated: Bool
 
     init(valueType: String, cursor: String, values: Array<String>, truncated: Bool) {
         this.valueType = valueType
@@ -644,7 +712,7 @@ class ReadValuePage {
     }
 }
 
-func executeRaw(client: UnifiedRedisClient, commandType: CommandType, args: CommandArgs, timeoutMs: Int64): RedisMessage {
+public func executeRaw(client: UnifiedRedisClient, commandType: CommandType, args: CommandArgs, timeoutMs: Int64): RedisMessage {
     let executor = client.getCommandExecutor()
     if (timeoutMs > 0) {
         executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
@@ -678,7 +746,7 @@ func emptyStrings(): Array<String> {
     return ArrayList<String>().toArray()
 }
 
-func singleArg(value: String): CommandArgs {
+public func singleArg(value: String): CommandArgs {
     let args = CommandArgs()
     args.add(value)
     return args
@@ -695,7 +763,7 @@ func parseOffset(cursor: String): Int64 {
     }
 }
 
-func readValueOnSession(id: String, key: String, cursor: String, count: Int64, timeoutMs: Int64): ReadValuePage {
+public func readValueOnSession(id: String, key: String, cursor: String, count: Int64, timeoutMs: Int64): ReadValuePage {
     let client = requireClient(id)
     var batch = count
     if (batch <= 0) {
@@ -759,7 +827,7 @@ func readValueOnSession(id: String, key: String, cursor: String, count: Int64, t
     }
 }
 
-func executeBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs: Int64): Array<RedisMessage> {
+public func executeBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs: Int64): Array<RedisMessage> {
     let slot = requireSlot(id)
     let client = requireClient(id)
     let executor = client.getCommandExecutor()
@@ -790,10 +858,10 @@ func executeBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs
     return results.toArray()
 }
 
-class SessionKeyMeta {
-    let key: String
-    let valueType: String
-    let ttl: Int64
+public class SessionKeyMeta {
+    public let key: String
+    public let valueType: String
+    public let ttl: Int64
 
     init(key: String, valueType: String, ttl: Int64) {
         this.key = key
@@ -802,7 +870,7 @@ class SessionKeyMeta {
     }
 }
 
-func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<SessionKeyMeta> {
+public func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<SessionKeyMeta> {
     let client = requireClient(id)
     let result = ArrayList<SessionKeyMeta>()
     for (key in keys) {
@@ -823,7 +891,7 @@ func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<
     return result.toArray()
 }
 
-func setSessionReadOnly(id: String, readOnly: Bool): String {
+public func setSessionReadOnly(id: String, readOnly: Bool): String {
     let slot = requireSlot(id)
     slot.readOnly = readOnly
     if (readOnly) {

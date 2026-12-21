@@ -13,6 +13,7 @@ import reddy_engine.*
 import reddy_engine.format.*
 import redis_sdk.client.*
 import redis_sdk.client.api.*
+import reddy_host.*
 
 /**
  * 格式化能力的异步出口。

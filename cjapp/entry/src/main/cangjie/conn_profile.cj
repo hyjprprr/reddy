@@ -14,13 +14,15 @@ class ConnProfile {
     var port: UInt16
     var db: Int64
     var password: String
+    var group: String
 
-    init(name: String, host: String, port: UInt16, db: Int64, password: String) {
+    init(name: String, host: String, port: UInt16, db: Int64, password: String, group!: String = "") {
         this.name = name
         this.host = host
         this.port = port
         this.db = db
         this.password = password
+        this.group = group
     }
 
     func label(): String {
