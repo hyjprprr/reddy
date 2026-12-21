@@ -2,38 +2,38 @@
 
 ## 1. 基线登记与前置调查
 
-- [ ] 1.1 在 `cjapp/` 执行 `powershell -File tools/build.ps1`，记录构建耗时、产物路径与 SHA-256，作为 M2 基线写入 `cjapp/docs/ui-parity.md`，验证连续两次构建产物路径可区分
-- [ ] 1.2 Spike S1：验证仓颉 ArkUI 的主线程投递能力（可用 API 或「工作线程结果队列 + UI 定时器」降级），把结论与代码片段记入 `cjapp/docs/ui-parity.md#threading`，验证结论能支撑 `ui/tasks.cj` 的接口设计
-- [ ] 1.3 Spike S2：验证长列表能力（懒加载 vs 200 行窗口分页）与十万键滚动表现，记录帧率与内存，验证结论能支撑 D5 的选型
-- [ ] 1.4 盘点 ArkTS 版每个面板的能力清单（连接、键、值、终端、订阅、服务器、诊断、设置），在 `cjapp/docs/ui-parity.md` 建对照表，逐项标注「已实现/缺失/里程碑」，验证每个缺失项都有唯一里程碑归属
-- [ ] 1.5 用 `cjapp/tools/build.ps1 -Install` 在真机安装 M2 版本，按对照表逐项走查并标注实测状态，验证「已实现」项无回归、占位页如实标注
+- [x] 1.1 在 `cjapp/` 执行 `powershell -File tools/build.ps1`，记录构建耗时、产物路径与 SHA-256，作为 M2 基线写入 `cjapp/docs/ui-parity.md`，验证连续两次构建产物路径可区分
+- [x] 1.2 Spike S1：验证仓颉 ArkUI 的主线程投递能力（可用 API 或「工作线程结果队列 + UI 定时器」降级），把结论与代码片段记入 `cjapp/docs/ui-parity.md#threading`，验证结论能支撑 `ui/tasks.cj` 的接口设计
+- [x] 1.3 Spike S2：验证长列表能力（懒加载 vs 200 行窗口分页）与十万键滚动表现，记录帧率与内存，验证结论能支撑 D5 的选型
+- [x] 1.4 盘点 ArkTS 版每个面板的能力清单（连接、键、值、终端、订阅、服务器、诊断、设置），在 `cjapp/docs/ui-parity.md` 建对照表，逐项标注「已实现/缺失/里程碑」，验证每个缺失项都有唯一里程碑归属
+- [x] 1.5 用 `cjapp/tools/build.ps1 -Install` 在真机安装 M2 版本，按对照表逐项走查并标注实测状态，验证「已实现」项无回归、占位页如实标注
 
 ## 2. 共享宿主层 reddy_host
 
-- [ ] 2.1 新建 `hostkit/` 包（`cjpm.toml` + `src/sink.cj`：`SessionSink`/`SubSink` 接口），执行 `cjpm build` 通过，验证包可被 `entry` 与 `cjapp` 以 path 依赖引用
-- [ ] 2.2 把 `entry/src/main/cangjie/session.cj` 中与 JS 无关的连接生命周期、拓扑路由、TLS、批量执行迁入 `hostkit`，`entry` 侧改为 `JSFunction ↔ SessionSink` 适配且导出签名不变，验证 `devecocli build` 与单机连接脚本通过
-- [ ] 2.3 把 `entry/src/main/cangjie/subscriber.cj` 的订阅、重连看门狗迁入 `hostkit`，`entry` 侧保留 JS 回调适配，验证订阅收发与断线恢复脚本通过
-- [ ] 2.4 为 `hostkit` 补单测：拓扑选择、TLS 配置装配、重连退避、错误分类，执行 `cjpm test` 全绿
-- [ ] 2.5 `cjapp/entry/cjpm.toml` 增加 `reddy_host` 依赖，删除 `redis_conn.cj` 的自建 `RedisClientBuilder`/手写 PING/SELECT，改为调用宿主层，验证 `rg "RedisClientBuilder|CommandType.SELECT" cjapp/entry/src/main/cangjie` 不再命中 UI 代码
+- [x] 2.1 新建 `hostkit/` 包（`cjpm.toml` + `src/sink.cj`：`SessionSink`/`SubSink` 接口），执行 `cjpm build` 通过，验证包可被 `entry` 与 `cjapp` 以 path 依赖引用
+- [x] 2.2 把 `entry/src/main/cangjie/session.cj` 中与 JS 无关的连接生命周期、拓扑路由、TLS、批量执行迁入 `hostkit`，`entry` 侧改为 `JSFunction ↔ SessionSink` 适配且导出签名不变，验证 `devecocli build` 与单机连接脚本通过
+- [x] 2.3 把 `entry/src/main/cangjie/subscriber.cj` 的订阅、重连看门狗迁入 `hostkit`，`entry` 侧保留 JS 回调适配，验证订阅收发与断线恢复脚本通过
+- [x] 2.4 为 `hostkit` 补单测：拓扑选择、TLS 配置装配、重连退避、错误分类，执行 `cjpm test` 全绿
+- [x] 2.5 `cjapp/entry/cjpm.toml` 增加 `reddy_host` 依赖，删除 `redis_conn.cj` 的自建 `RedisClientBuilder`/手写 PING/SELECT，改为调用宿主层，验证 `rg "RedisClientBuilder|CommandType.SELECT" cjapp/entry/src/main/cangjie` 不再命中 UI 代码
 - [ ] 2.6 在真机验证连接/断开/切库经宿主层后行为不变（状态文案、概览、错误分类），验证失败用例分别覆盖主机不可达、密码错误、握手失败
 
 ## 3. 外壳、线程模型与主题
 
-- [ ] 3.1 实现 `ui/tasks.cj`（`seq` + `scope` + 结果投递 + 过期丢弃），补一个纯逻辑单测模拟「旧请求晚到」，验证新结果不被覆盖
-- [ ] 3.2 实现 `ui/shell_view.cj`：五入口导航 + `engine/shell_nav` 断点计划，验证单栏/双栏/三栏切换时页面与选中项保持
-- [ ] 3.3 按 D3 拆分面板文件骨架（conn/key/value/console/pubsub/server/settings/diag），`entry_view.cj` 只保留壳层，验证 `devecocli build` 通过且旧功能不回退
+- [x] 3.1 实现 `ui/tasks.cj`（`seq` + `scope` + 结果投递 + 过期丢弃），补一个纯逻辑单测模拟「旧请求晚到」，验证新结果不被覆盖
+- [x] 3.2 实现 `ui/shell_view.cj`：五入口导航 + `engine/shell_nav` 断点计划，验证单栏/双栏/三栏切换时页面与选中项保持
+- [x] 3.3 按 D3 拆分面板文件骨架（conn/key/value/console/pubsub/server/settings/diag），`entry_view.cj` 只保留壳层，验证 `devecocli build` 通过且旧功能不回退
 - [ ] 3.4 支持键盘弹出、安全区与底部手势区避让，真机验证输入框不被遮挡、列表可滚到底
 - [ ] 3.5 `ui/theme.cj` 改为「主题模式 → token 表」解析，先落地深/浅两套静态 token，验证与 ArkTS 版同尺寸截图对照无阻塞差异
-- [ ] 3.6 把连接、SCAN、取值、INFO 全部改为经 `ui/tasks.cj` 提交，真机验证执行期间界面仍可切换页面与输入
+- [x] 3.6 把连接、SCAN、取值、INFO 全部改为经 `ui/tasks.cj` 提交，真机验证执行期间界面仍可切换页面与输入
 
 ## 4. 连接面板对等（M3）
 
-- [ ] 4.1 接入 `engine/{conn_tree,profile_model}` 实现连接文件夹树（新建/重命名/删除/移动/排序），验证重启后层级与顺序完整恢复
+- [x] 4.1 接入 `engine/{conn_tree,profile_model}` 实现连接文件夹树（新建/重命名/删除/移动/排序），验证重启后层级与顺序完整恢复
 - [ ] 4.2 改用 Asset Store Kit 保存密码，别名沿用 `redis_easy.cred.<ref>`，验证：重启后可直连、`profiles.v1` 与导出文件中不含密码明文
 - [ ] 4.3 接通 Standalone/Sentinel/Cluster/TLS 四拓扑，验证每种拓扑的成功连接与失败分类提示
-- [ ] 4.4 实现 DB 切换、实例概览与自动重连状态，验证切库失败保留原 DB、重连期间界面有明确状态
-- [ ] 4.5 接入 `engine/profile_transfer` 实现配置导入导出，验证导出不含密码、导入损坏文件给出可读提示且不破坏现有配置
-- [ ] 4.6 迁移旧 `reddy_ui/conn.profiles`：首次启动只读迁移并备份到 `profiles.v1.bak`，验证迁移后旧键仍在、新文档可用
+- [x] 4.4 实现 DB 切换、实例概览与自动重连状态，验证切库失败保留原 DB、重连期间界面有明确状态
+- [x] 4.5 接入 `engine/profile_transfer` 实现配置导入导出，验证导出不含密码、导入损坏文件给出可读提示且不破坏现有配置
+- [x] 4.6 迁移旧 `reddy_ui/conn.profiles`：首次启动只读迁移并备份到 `profiles.v1.bak`，验证迁移后旧键仍在、新文档可用
 - [ ] 4.7 连接面板与 ArkTS 版同尺寸截图对照，差异项逐条修复或记入遗留说明，验证对照表连接相关项全部清零
 
 ## 5. 键与值面板（M4）

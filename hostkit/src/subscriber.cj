@@ -1,18 +1,17 @@
-package ohos_app_cangjie_entry
+package reddy_host
 
 import std.collection.ArrayList
 import std.collection.HashMap
 import std.sync.Mutex
 import std.time.DateTime
-import ohos.base.launch
-import ohos.ark_interop.{JSContext, JSFunction}
 import redis_sdk.client.*
 import redis_sdk.client.api.*
+import reddy_host_core.*
 
 public class SubEvent {
-    let kind: String
-    let channel: String
-    let message: String
+    public let kind: String
+    public let channel: String
+    public let message: String
 
     public init(kind: String, channel: String, message: String) {
         this.kind = kind
@@ -21,10 +20,9 @@ public class SubEvent {
     }
 }
 
-public class CangjieSubSlot {
+class CangjieSubSlot {
     var subscriber: ?RedisSubscriber = None
-    var callback: ?JSFunction = None
-    var context: ?JSContext = None
+    var sink: ?SubSink = None
     var host: String = ""
     var port: UInt16 = 0
     var mode: String = "standalone"
@@ -43,24 +41,22 @@ public class CangjieSubSlot {
         synchronized(mutex) {
             events.add(SubEvent(kind, channel, message))
         }
-        var callbackCopy: ?JSFunction = None
-        var contextCopy: ?JSContext = None
+        var sinkCopy: ?SubSink = None
         synchronized(stateMutex) {
-            callbackCopy = callback
-            contextCopy = context
+            sinkCopy = sink
         }
-        if (let Some(cb) <- callbackCopy) {
-            if (let Some(ctx) <- contextCopy) {
-                launch {
-                    => try {
-                        let args = [ctx.string(kind).toJSValue(), ctx.string(channel).toJSValue(),
-                            ctx.string(message).toJSValue()]
-                        cb.call(args)
-                    } catch (err: Exception) {
-                        ()
-                    }
-                }
+        if (let Some(target) <- sinkCopy) {
+            try {
+                target.onEvent(kind, channel, message)
+            } catch (err: Exception) {
+                ()
             }
+        }
+    }
+
+    func setSink(target: SubSink): Unit {
+        synchronized(stateMutex) {
+            sink = Some(target)
         }
     }
 
@@ -73,7 +69,8 @@ public class CangjieSubSlot {
     }
 }
 
-public class CangjieSubListener <: SubscriberListener {
+/** 订阅回调外挂在宿主层注入的 SubSink 上；本类只做 SDK 监听器适配。 */
+class CangjieSubListener <: SubscriberListener {
     private let slot: CangjieSubSlot
 
     public init(slot: CangjieSubSlot) {
@@ -241,9 +238,9 @@ func ensureSubscriberWatchdog(): Unit {
     spawn {
         var tick = 0
         while (true) {
-            sleep(Duration.millisecond * 2000)
+            sleep(Duration.millisecond * watchdogDelayMs())
             tick = tick + 1
-            let periodic = (tick % 5 == 0)
+            let periodic = watchdogTickIsPeriodic(tick)
             let ids = synchronized(subRegistryMutex) {
                 subscriberIds.toArray()
             }
@@ -276,7 +273,7 @@ func slotOf(id: String): CangjieSubSlot {
     }
 }
 
-func closeSubscriber(id: String): Unit {
+public func closeSubscriber(id: String): Unit {
     let slot = synchronized(subRegistryMutex) {
         let found = cangjieSubscribers.get(id)
         cangjieSubscribers.remove(id)
@@ -313,7 +310,7 @@ func closeSubscriber(id: String): Unit {
     }
 }
 
-func createSubscriber(id: String, host: String, port: UInt16, credential: String): Unit {
+public func createSubscriber(id: String, host: String, port: UInt16, credential: String): Unit {
     closeSubscriber(id)
     let slot = CangjieSubSlot()
     slot.host = host
@@ -328,7 +325,7 @@ func createSubscriber(id: String, host: String, port: UInt16, credential: String
     ensureSubscriberWatchdog()
 }
 
-func createSubscriberTls(id: String, host: String, port: UInt16, verifyName: String, caPem: String, credential: String): Unit {
+public func createSubscriberTls(id: String, host: String, port: UInt16, verifyName: String, caPem: String, credential: String): Unit {
     closeSubscriber(id)
     let slot = CangjieSubSlot()
     slot.host = host
@@ -354,7 +351,7 @@ func registerSubscriberSlot(id: String, slot: CangjieSubSlot): Unit {
     ensureSubscriberWatchdog()
 }
 
-func createSubscriberMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String): Unit {
+public func createSubscriberMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String): Unit {
     closeSubscriber(id)
     let slot = CangjieSubSlot()
     slot.host = host
@@ -366,7 +363,7 @@ func createSubscriberMode(id: String, mode: String, host: String, port: UInt16, 
     registerSubscriberSlot(id, slot)
 }
 
-func createSubscriberModeTls(id: String, mode: String, host: String, port: UInt16, masterName: String,
+public func createSubscriberModeTls(id: String, mode: String, host: String, port: UInt16, masterName: String,
     verifyName: String, caPem: String, credential: String): Unit {
     closeSubscriber(id)
     let slot = CangjieSubSlot()
@@ -381,7 +378,7 @@ func createSubscriberModeTls(id: String, mode: String, host: String, port: UInt1
     registerSubscriberSlot(id, slot)
 }
 
-func subscribeOnSubscriber(id: String, kind: String, name: String): Unit {
+public func subscribeOnSubscriber(id: String, kind: String, name: String): Unit {
     let slot = slotOf(id)
     synchronized(slot.stateMutex) {
         let subscriber = match (slot.subscriber) {
@@ -402,7 +399,7 @@ func subscribeOnSubscriber(id: String, kind: String, name: String): Unit {
     }
 }
 
-func unsubscribeOnSubscriber(id: String, kind: String, name: String): Unit {
+public func unsubscribeOnSubscriber(id: String, kind: String, name: String): Unit {
     let slot = match (synchronized(subRegistryMutex) {
         cangjieSubscribers.get(id)
     }) {
@@ -433,27 +430,30 @@ func unsubscribeOnSubscriber(id: String, kind: String, name: String): Unit {
     }
 }
 
-func openSubscriber(id: String, host: String, port: UInt16, credential: String, channel: String): Unit {
+public func openSubscriber(id: String, host: String, port: UInt16, credential: String, channel: String): Unit {
     createSubscriber(id, host, port, credential)
     subscribeOnSubscriber(id, "exact", channel)
     sleep(Duration.millisecond * 300)
 }
 
-func setSubscriberCallback(id: String, ctx: JSContext, callback: JSFunction): Unit {
-    let slot = slotOf(id)
-    synchronized(slot.stateMutex) {
-        slot.context = Some(ctx)
-        slot.callback = Some(callback)
+/** 前端在订阅建立前后挂好事件出口；slot 不存在则直接忽略（订阅通常先创建）。 */
+public func setSubSink(id: String, sink: SubSink): Unit {
+    let found = synchronized(subRegistryMutex) {
+        cangjieSubscribers.get(id)
+    }
+    match (found) {
+        case Some(slot) => slot.setSink(sink)
+        case None => ()
     }
 }
 
-func openPatternSubscriber(id: String, host: String, port: UInt16, credential: String, pattern: String): Unit {
+public func openPatternSubscriber(id: String, host: String, port: UInt16, credential: String, pattern: String): Unit {
     createSubscriber(id, host, port, credential)
     subscribeOnSubscriber(id, "pattern", pattern)
     sleep(Duration.millisecond * 300)
 }
 
-func awaitSubscriber(id: String, timeoutMs: Int64): ?SubEvent {
+public func awaitSubscriber(id: String, timeoutMs: Int64): ?SubEvent {
     let slot = slotOf(id)
     let deadline = DateTime.now().toUnixTimeStamp().toMilliseconds() + timeoutMs
     while (true) {

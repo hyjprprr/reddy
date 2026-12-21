@@ -14,6 +14,7 @@ import redis_sdk.client.*
 import redis_sdk.client.api.*
 import reddy_engine.*
 import reddy_engine.core.*
+import reddy_host.*
 
 func cjAddImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let a: Float64 = callInfo[0].toNumber()
@@ -28,18 +29,6 @@ func cjEchoImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 
 func cjPingImpl(runtime: JSContext, _: JSCallInfo): JSValue {
     runtime.string("pong").toJSValue()
-}
-
-func buildTlsConfig(verifyName: String, ca: String): TlsClientConfig {
-    let certs = X509Certificate.decodeFromPem(ca)
-    let caList = ArrayList<Certificate>()
-    for (cert in certs) {
-        caList.add(cert)
-    }
-    var config = TlsClientConfig()
-    config.verifyMode = CertificateVerifyMode.CustomCA(caList.toArray())
-    config.serverName = Some(verifyName)
-    return config
 }
 
 func sdkTcpRedisPing(host: String, port: UInt16, credential: String): String {
@@ -164,7 +153,7 @@ func attachStateCallback(runtime: JSContext, id: String, callInfo: JSCallInfo, i
     try {
         let value = callInfo[index]
         if (value.isFunction()) {
-            getOrCreateSlot(id).setCallback(runtime, value.asFunction())
+            setSessionSink(id, JsSessionSink(runtime, value.asFunction()))
         }
     } catch (err: Exception) {
         ()
@@ -259,19 +248,13 @@ func cjConnOpenModeTlsImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 
 func cjConnCloseImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
-    match (cangjieSessions.get(id)) {
-        case Some(slot) => closeSlot(slot)
-        case None => ()
-    }
+    closeSessionById(id)
     return sessionStatusResult(runtime, true, "closed", "", "")
 }
 
 func cjConnStateImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
-    match (cangjieSessions.get(id)) {
-        case Some(slot) => return sessionStatusResult(runtime, true, slot.state, "", "")
-        case None => return sessionStatusResult(runtime, true, "missing", "", "")
-    }
+    return sessionStatusResult(runtime, true, sessionStateOf(id), "", "")
 }
 
 func cjCmdExecuteImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
@@ -398,15 +381,12 @@ func cjConnSetReadOnlyImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
 func cjConnDrainStatesImpl(runtime: JSContext, callInfo: JSCallInfo): JSValue {
     let id = callInfo[0].toString()
     let values = ArrayList<JSValue>()
-    match (cangjieSessions.get(id)) {
-        case Some(slot) => for (event in slot.drainEvents()) {
-            let obj = runtime.object()
-            obj.setProperty("state", runtime.string(event.state).toJSValue())
-            obj.setProperty("errorCode", runtime.string(event.code).toJSValue())
-            obj.setProperty("errorMessage", runtime.string(event.message).toJSValue())
-            values.add(obj.toJSValue())
-        }
-        case None => ()
+    for (event in drainSessionEvents(id)) {
+        let obj = runtime.object()
+        obj.setProperty("state", runtime.string(event.state).toJSValue())
+        obj.setProperty("errorCode", runtime.string(event.code).toJSValue())
+        obj.setProperty("errorMessage", runtime.string(event.message).toJSValue())
+        values.add(obj.toJSValue())
     }
     return runtime.array(values.toArray()).toJSValue()
 }
