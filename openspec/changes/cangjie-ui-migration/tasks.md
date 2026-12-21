@@ -29,7 +29,8 @@
 ## 4. 连接面板对等（M3）
 
 - [x] 4.1 接入 `engine/{conn_tree,profile_model}` 实现连接文件夹树（新建/重命名/删除/移动/排序），验证重启后层级与顺序完整恢复
-- [ ] 4.2 改用 Asset Store Kit 保存密码，别名沿用 `redis_easy.cred.<ref>`，验证：重启后可直连、`profiles.v1` 与导出文件中不含密码明文
+- [ ] 4.2 改用 HUKS（AES-256-GCM）保存密码，别名沿用 `redis_easy.cred.<ref>`，密文存 `redis_easy_connections/cred.<ref>`，验证：重启后可直连、`profiles.v1` 与导出文件中不含密码明文
+  - 实现完成（`cjapp/entry/src/main/cangjie/cred_store.cj`），构建与真机启动通过；密码重连实测并入 4.7 验收
 - [ ] 4.3 接通 Standalone/Sentinel/Cluster/TLS 四拓扑，验证每种拓扑的成功连接与失败分类提示
 - [x] 4.4 实现 DB 切换、实例概览与自动重连状态，验证切库失败保留原 DB、重连期间界面有明确状态
 - [x] 4.5 接入 `engine/profile_transfer` 实现配置导入导出，验证导出不含密码、导入损坏文件给出可读提示且不破坏现有配置
@@ -39,29 +40,44 @@
 ## 5. 键与值面板（M4）
 
 - [ ] 5.1 接入 `engine/{key_tree,key_filter,key_list}` 实现列表/树双模式与过滤，按 S2 结论落地长列表，验证十万键可交互且构建阶段不展开全量
+  - 已接入 `KeyListModel`（去重/分页）、`scanMatch`/`matchesLocal` 过滤、`buildKeyIndex`/`flattenIndex`/`accordionToggle` 树视图；待十万键真机与 LazyForEach 验收
 - [ ] 5.2 接入 `engine/{value_reader,detect}` 实现类型化预览与文本/JSON/十六进制/Base64/压缩视图切换，验证切换过程不产生服务端命令
+  - 已接入 `FormatController`（`detect` 探测链）+ `value_viewer.cj`：STRLEN/GETRANGE 原始字节一次读取，切换仅本地重渲染；待真机视图切换与命令计数验收
 - [ ] 5.3 接入 `engine/{value_writer,value_edit,value_actions}` 实现编辑写回与只读拦截，验证写后自动刷新、只读操作未发写命令
+  - 已接入 `ValueWriter`/`guardWrite`/`WriteOp`：字符串整值写回、只读在本地拦截且不发命令，写后自动重读预览；结构化行编辑待后续批次
 - [ ] 5.4 大值按批次读取并标注截断规模，验证超过阈值时界面不卡顿且标注与真实规模一致
 - [ ] 5.5 键与值面板同尺寸截图对照，验证对照表相关项清零
 
 ## 6. 终端、订阅与流（M5）
 
 - [ ] 6.1 接入 `engine/{console_run,console_model}` 替换本地命令执行，验证错误行/连接错误可区分、未知命令原样透传、行模型含耗时
+  - 已接入 `consoleRun`：引号解析、只读拦截、错误分类、`ConsoleLine` 语义着色与缩进、耗时行、500 行上限；待真机「未知命令透传 / 连接错误」验收
 - [ ] 6.2 接入 `engine/registry` 实现命令补全与自定义快捷命令，并把历史改为 `settings_model` 同源的持久化，验证重启后历史与快捷命令仍在
+  - 已完成 `completeInput`/`replaceLastToken` 补全与 `ConsoleShortcuts` 统计持久化（`reddy_ui/cmd.shortcuts`）；历史与快捷命令迁到 `settings_model` 同源待 M6 设置面板落地
 - [ ] 6.3 接入 `engine/pubsub_model` 实现订阅、按频道过滤、上限淘汰与暂停展示，验证超过上限按先进先出淘汰
+  - 已实现订阅/取消、频道+内容过滤、200 条 FIFO 淘汰、暂停计数；待真机收发验证
 - [ ] 6.4 接入 `engine/stream_model` 实现 Stream 条目、加载更多与 XADD 追加，验证加载更多不重复已有条目
+  - 已接入 `streamKeyStatsOnSession` / `XRANGE` 原始条目解析、`mergeNewEntries` 去重、`xaddCommand`/`validateXadd` 追加；待真机验证
 - [ ] 6.5 断线重连后自动恢复订阅并保留已收消息，验证重连前后列表状态连续
+  - 订阅由 hostkit 看门狗自动重建并重放频道/模式；cjapp 消息日志保留在 `subLog`；主连接重连后也会重放订阅集合。待真机断网/恢复验收
 - [ ] 6.6 终端/订阅/流三面板截图对照，验证对照表相关项清零
 
 ## 7. 服务器、诊断与设置（M6）
 
 - [ ] 7.1 接入 `engine/{server_info,server_trend}` 实现概览与指标趋势，刷新间隔非法时回落默认值并提示，验证两种刷新间隔下界面更新正确
+  - 已接入 `parseInfo`/`ServerTrend`：连接页概览、手动刷新、30 次内存采样 sparkline；设置面板的刷新间隔已驱动定时采样
 - [ ] 7.2 接入 `engine/{data_self_check,issue_model}` 实现诊断页与自检报告，验证自检结果可复制且失败项有原因
+  - 已接入 `runFormatSelfCheck` + `DataSelfCheck`（设置页运行，逐项通过/失败与失败分类）；报告复制与 `issue_model` 反馈页待 7.6
 - [ ] 7.3 接入 `engine/settings_model` 实现设置页（外观、字体缩放、显示偏好、阈值、危险操作确认），验证修改即时生效并跨重启保持
+  - 已接入 `redis_easy_settings/settings.v1` 与设置面板：选项校验/三层解析/重置外观/刷新间隔定时生效/损坏回落；主题与字号的视觉接线、阈值接 `FormatLimits` 待 7.4
 - [ ] 7.4 主题支持「跟随系统」并监听系统深浅色变化，验证切换系统主题后应用无需重启即变化
+  - 已试做「UI_TOKENS 可切换 + themeVersion 强制重绘」，但构建在 `CompileCangjie` 阶段卡住 8 分钟无输出，改动未验证，详见 `cjapp/docs/build-issues.md`；明日先复现/回退再继续
 - [ ] 7.5 实现日志页与保留上限淘汰，验证超限后条数与设置一致、最旧记录被淘汰
+  - 已接入 `LogBuffer`（上限 400、FIFO 淘汰）并在设置页展示/清空；连接、发布、设置、自检事件已记录；日志条数尚未做成可配置项
 - [ ] 7.6 实现反馈与关于页（含架构与依赖说明），验证反馈失败保留输入并显示可读原因、关于页无「逐步迁移」等过时表述
+  - 已接入 `issue_model` + HTTP issues 列表（过滤、失败原因保留输入）与关于信息；关于页由设置页承载，待真机联网验收
 - [ ] 7.7 持久化降级验证：截断 `profiles.v1`/`settings.v1` 后启动，验证应用以可用空状态启动、原文件保留、其他设置不受影响
+  - 已实现损坏回落：`loadProfiles` 记录 parse 问题并回落默认，`parseSettingsDocument` 损坏时回落默认且不覆盖原文件；连接页与日志提示，待真机截断文件验收
 - [ ] 7.8 服务器/诊断/设置面板截图对照，验证对照表相关项清零
 
 ## 8. 构建产物与发布（M7）

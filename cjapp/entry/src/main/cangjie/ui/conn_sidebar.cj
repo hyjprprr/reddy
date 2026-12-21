@@ -5,11 +5,11 @@ import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 
 /**
- * 展开布局（三栏）左侧的连接侧栏：紧凑的连接档案列表，点按即连接。
- * 与 ConnPane（完整表单）不同，这里只做「选连接」。
- */
+ * 灞曞紑甯冨眬锛堜笁鏍忥級宸︿晶鐨勮繛鎺ヤ晶鏍忥細绱у噾鐨勮繛鎺ユ。妗堝垪琛紝鐐规寜鍗宠繛鎺ャ€? * 涓?ConnPane锛堝畬鏁磋〃鍗曪級涓嶅悓锛岃繖閲屽彧鍋氥€岄€夎繛鎺ャ€嶃€? */
 @Component
 public class ConnSidebar {
+    @Prop
+    var themeVersion: Int64
     @Prop
     var labels: ArrayList<String>
     @Prop
@@ -17,7 +17,7 @@ public class ConnSidebar {
 
     func build() {
         Column() {
-            Text("连接")
+            Text("杩炴帴")
                 .fontSize(13)
                 .fontColor(UI_TOKENS.textSecondary)
                 .margin(bottom: 8)
@@ -51,3 +51,4 @@ public class ConnSidebar {
         .alignItems(HorizontalAlign.Start)
     }
 }
+

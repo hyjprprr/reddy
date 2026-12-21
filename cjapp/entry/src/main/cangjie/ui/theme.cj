@@ -4,14 +4,16 @@ import reddy_ui_core.*
 
 /**
  * UI 子包主题入口。
- *
- * M2 固定深色；后续（M6）把 DEFAULT_THEME_MODE 接到设置项与「跟随系统」后，
- * 各面板统一经 uiTokens 取色，不再各自持有颜色常量。
+ * 当前 token 由设置页触发切换；各面板统一从 UI_TOKENS 取色。
+ * 「跟随系统」在缺少系统深浅色查询 API 时回落到深色。
  */
-let DEFAULT_THEME_MODE: String = "dark"
 
-/** 当前生效的一套 token（M2 固定深色）。 */
-let UI_TOKENS: ThemeTokens = resolveTokens(DEFAULT_THEME_MODE, true)
+var UI_TOKENS: ThemeTokens = resolveTokens("dark", true)
+
+/** 按主题模式切换全局 token；调用方需触发一次界面刷新。 */
+func applyThemeMode(mode: String): Unit {
+    UI_TOKENS = resolveTokens(mode, true)
+}
 
 /** 按主题模式与系统深浅解析出一套 token。 */
 func uiTokens(mode: String, systemDark: Bool): ThemeTokens {

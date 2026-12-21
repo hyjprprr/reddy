@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.KeyRow
 
 /**
  * 键浏览：SCAN 分页 + 类型 + 值预览。
@@ -33,8 +34,7 @@ class KeyPreview {
 
 let PREVIEW_CHARS: Int64 = 1200
 
-func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): KeyPage {
-    let args = ArrayList<String>()
+func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): KeyPage {    let args = ArrayList<String>()
     args.add(cursor)
     args.add("MATCH")
     if (pattern.size == 0) {
@@ -54,6 +54,15 @@ func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): K
         keys.add(reply[i])
     }
     return KeyPage(next, keys)
+}
+
+/** SCAN 只返回键名；类型/规模由预览或后续 key_meta 阶段补齐，列表阶段先留空。 */
+func toKeyRows(keys: ArrayList<String>): Array<KeyRow> {
+    let rows = ArrayList<KeyRow>()
+    for (key in keys) {
+        rows.add(KeyRow(key, "", -1, 0))
+    }
+    return rows.toArray()
 }
 
 func keyType(conn: RedisConn, key: String): String {
