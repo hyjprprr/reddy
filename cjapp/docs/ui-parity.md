@@ -76,94 +76,94 @@
 
 ### 4.2 连接
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 建连/断开/DB 切换/PING | ✔ | ◐（UI 线程同步） | M3（后台化） |
-| Standalone/Sentinel/Cluster/TLS 四拓扑 | ✔（Router/CangjieSession） | ✘（仅 standalone 直连） | M3 |
-| 实例概览（INFO 摘要） | ✔（ServerPane） | ✘ | M3 |
-| 连接文件夹树（增删改移/排序） | ✔（ConnGroup） | ✘（平铺最近连接） | M3 |
-| 凭据加密（Asset Store，别名 `redis_easy.cred.<ref>`） | ✔（CredentialStore） | ✘（不存密码） | M3 |
-| 配置导入导出（不含密码） | ✔（ProfileTransfer） | ✘ | M3 |
-| 旧 `reddy_ui/conn.profiles` 迁移 | n/a | ✘ | M3 |
-| 自动重连与状态提示 | ✔ | ✘ | M3 |
+| 建连/断开/DB 切换/PING | ✔ | ✔（后台任务 + vsync 回投） | M3 |
+| Standalone/Sentinel/Cluster/TLS 四拓扑 | ✔（Router/CangjieSession） | ✔（代码，待 4.3 真机四拓扑） | M3 |
+| 实例概览（INFO 摘要） | ✔（ServerPane） | ✔ | M3 |
+| 连接文件夹树（增删改移/排序） | ✔（ConnGroup） | ✔ | M3 |
+| 凭据加密（HUKS AES-GCM，别名 `redis_easy.cred.<ref>`） | ✔（Asset Store） | ✔（待真机密码重连验收） | M3 |
+| 配置导入导出（不含密码） | ✔（ProfileTransfer） | ✔ | M3 |
+| 旧 `reddy_ui/conn.profiles` 迁移 | n/a | ✔ | M3 |
+| 自动重连与状态提示 | ✔ | ◐（单次退避自动重连 + 手动重连） | M3 |
 
 ### 4.3 键
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| SCAN 分页与「加载更多」 | ✔ | ◐ | M4 |
-| 键树（前缀折叠） | ✔（KeyTree/KeyTreeEngine） | ✘（仅列表） | M4 |
-| 过滤/搜索 | ✔（KeyListModel/keyFilter） | ✘ | M4 |
-| 类型着色与基础预览 | ✔ | ◐ | M4 |
-| 十万键长列表（LazyForEach） | ✔ | ✘（ForEach 全量） | M4 |
+| SCAN 分页与「加载更多」 | ✔ | ✔（KeyListModel 去重/游标） | M4 |
+| 键树（前缀折叠） | ✔（KeyTree/KeyTreeEngine） | ✔（engine key_tree 列表/树双模式） | M4 |
+| 过滤/搜索 | ✔（KeyListModel/keyFilter） | ✔（本地子串 + 通配符转 SCAN MATCH） | M4 |
+| 类型着色与基础预览 | ✔ | ◐（预览有类型，列表未着色） | M4 |
+| 十万键长列表（LazyForEach） | ✔ | ◐（KeyListModel + ForEach，待 LazyForEach 实测） | M4 |
 | 复制键名 | ✔ | ✘ | M4 |
 
 ### 4.4 值
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 类型化预览 | ✔（ValuePane） | ◐（string/hash 简版） | M4 |
-| 多视图（文本/JSON/十六进制/Base64/压缩） | ✔（format/*） | ✘ | M4 |
-| 编辑写回与只读拦截 | ✔（ValueEdit/ValueWriter） | ✘（只读预览） | M4 |
-| 结构化单元格查看/编辑 | ✔（CellFormat/ValueOverlay） | ✘ | M4 |
-| 大值分页与截断规模标注 | ✔（Limits） | ◐（固定 1200 字符） | M4 |
+| 类型化预览 | ✔（ValuePane） | ✔（FormatController 探测链 + 原始字节） | M4 |
+| 多视图（文本/JSON/十六进制/Base64/压缩） | ✔（format/*） | ✔（视图切换仅本地重渲染） | M4 |
+| 编辑写回与只读拦截 | ✔（ValueEdit/ValueWriter） | ✔（字符串整值写回；只读本地拦截不发命令；写后自动刷新） | M4 |
+| 结构化单元格查看/编辑 | ✔（CellFormat/ValueOverlay） | ◐（结构化行已展示，未做单元格编辑） | M4 |
+| 大值分页与截断规模标注 | ✔（Limits） | ✔（4KB 探测 / 64KB 展示 / 64MB 硬上限，含「加载全部」） | M4 |
 
 ### 4.5 终端
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 命令行执行与引号解析 | ✔ | ◐（parseCommandLine） | M5 |
+| 命令行执行与引号解析 | ✔ | ✔（`consoleRun` + `splitCommand`） | M5 |
 | 历史持久化 | ✔ | ◐（`reddy_ui/cmd.history`，上限 40） | M5（改 settings 同源） |
-| 命令补全与自定义快捷命令 | ✔（ConsoleShortcuts/registry） | ✘ | M5 |
-| 行模型（耗时/着色） | ✔（ConsoleLine/ConsoleModel） | ◐（前缀着色） | M5 |
-| 错误行与连接错误区分 | ✔ | ◐ | M5 |
+| 命令补全与自定义快捷命令 | ✔（ConsoleShortcuts/registry） | ✔（命令/键名前缀补全 + 快捷命令统计持久化） | M5 |
+| 行模型（耗时/着色） | ✔（ConsoleLine/ConsoleModel） | ✔（kind 着色 + indent + 耗时行） | M5 |
+| 错误行与连接错误区分 | ✔ | ◐（服务端错误已分类；连接异常统一为 err） | M5 |
 
 ### 4.6 订阅/流
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 频道订阅/取消/按频道过滤 | ✔（PubSubModel） | ✘（占位页） | M5 |
-| 上限淘汰/未读计数/暂停展示 | ✔ | ✘ | M5 |
-| 发布与回执 | ✔ | ✘ | M5 |
-| 断线重连恢复订阅 | ✔ | ✘ | M5 |
-| Stream 条目/加载更多/XADD | ✔（StreamModel） | ✘ | M5 |
+| 频道订阅/取消/按频道过滤 | ✔（PubSubModel） | ✔（精确/模式订阅、取消、频道+内容过滤） | M5 |
+| 上限淘汰/未读计数/暂停展示 | ✔ | ✔（200 条 FIFO 淘汰、暂停计数） | M5 |
+| 发布与回执 | ✔ | ✔（PUBLISH + Top5 回执 + 送达数/时间） | M5 |
+| 断线重连恢复订阅 | ✔ | ✔（hostkit 订阅看门狗重建 + 订阅集合重放 + 消息日志保留） | M5 |
+| Stream 条目/加载更多/XADD | ✔（StreamModel） | ✔（key 列表、XRANGE 时间线、加载更多去重、XADD） | M5 |
 
 ### 4.7 服务器
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 概览指标卡 | ✔（ServerPane） | ✘ | M6 |
-| 指标趋势 | ✔（ServerTrend） | ✘ | M6 |
-| keyspace / cluster 节点 | ✔ | ✘ | M6 |
+| 概览指标卡 | ✔（ServerPane） | ✔（连接页 INFO 概览 + 手动刷新） | M6 |
+| 指标趋势 | ✔（ServerTrend） | ✔（30 次内存采样 sparkline） | M6 |
+| keyspace / cluster 节点 | ✔ | ◐（非空 DB 计数；cluster 节点未接入） | M6 |
 
 ### 4.8 诊断
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 协议/数据/格式化端到端自检 | ✔（DiagPane/DataSelfCheck/FormatSelfCheck/CangjieProbe） | ✘ | M6 |
-| 自检报告复制 | ✔ | ✘ | M6 |
+| 协议/数据/格式化端到端自检 | ✔（DiagPane/DataSelfCheck/FormatSelfCheck/CangjieProbe） | ✔（格式自检 + 数据自检，设置页内运行） | M6 |
+| 自检报告复制 | ✔ | ✘（暂只展示） | M6 |
 
 ### 4.9 设置
 
-| 能力项 | ArkTS | cjapp M2 | 里程碑 |
+| 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 主题模式（深/浅/跟随系统） | ✔（ThemeStore/ThemeMode） | ◐（仅深色常量 `theme.cj`） | M6 |
-| 字体缩放 | ✔（FontScale） | ✘ | M6 |
-| 显示偏好（时间/二进制/字节阈值） | ✔ | ✘ | M6 |
-| 刷新间隔（非法回落） | ✔（RefreshInterval） | ✘ | M6 |
-| 只读/危险操作确认 | ✔（CommandGuard/SettingsModel） | ✘ | M6 |
+| 主题模式（深/浅/跟随系统） | ✔（ThemeStore/ThemeMode） | ◐（选择已持久化；UI token 仍固定深色，待 7.4） | M6 |
+| 字体缩放 | ✔（FontScale） | ◐（偏好已持久化，UI 字号尚未接线） | M6 |
+| 显示偏好（时间/二进制/字节阈值） | ✔ | ◐（时间/二进制已持久化；阈值未接 FormatLimits） | M6 |
+| 刷新间隔（非法回落） | ✔（RefreshInterval） | ✔（`parseRefreshSeconds` 校验 + 定时 INFO 刷新） | M6 |
+| 只读/危险操作确认 | ✔（CommandGuard/SettingsModel） | ◐（只读开关生效；危险确认已持久化未接命令守卫） | M6 |
 | 握姿/运动开关 | ✔（GripStore/motion） | ✘ | M6（可选） |
-| 日志页与上限淘汰 | ✔（LogView/LogCenter） | ✘ | M6 |
-| 反馈与关于 | ✔（IssueService） | ✘ | M6 |
+| 日志页与上限淘汰 | ✔（LogView/LogCenter） | ✔（LogBuffer 400 条 FIFO，设置页展示/清空） | M6 |
+| 反馈与关于 | ✔（IssueService） | ✔（issues 列表/过滤/失败原因 + 版本与架构说明） | M6 |
 
 ### 4.10 持久化与数据
 
 | 能力项 | ArkTS | cjapp M2 | 里程碑 |
 | --- | --- | --- | --- |
-| `redis_easy_connections/profiles.v1` 文档格式 | ✔ | ✘（`reddy_ui/conn.profiles` 0x1F 分隔） | M3 |
+| `redis_easy_connections/profiles.v1` 文档格式 | ✔ | ✔（引擎 parse/stringify） | M3 |
 | `redis_easy_settings/settings.v1` | ✔ | ✘ | M6 |
-| 凭据 Asset 别名与回滚保留 | ✔ | ✘ | M3 |
-| 损坏数据降级为空配置 | ✔ | ◐（回落默认档案） | M3/M6 |
+| 凭据别名与回滚保留 | ✔（Asset） | ✔（HUKS 密钥 + `cred.<ref>` 密文，旧 profiles 保留） | M3 |
+| 损坏数据降级为空配置 | ✔ | ✔（profiles/settings 损坏回落默认、保留原文件、连接页与日志提示） | M3/M6 |
 
 ## 5. 归属完整性自检
 
@@ -201,9 +201,11 @@
 | 断线提示与重连 | ✔（手动） | 后台任务连接类异常标记「连接已断开」；「重连」复用当前表单+拓扑+TLS |
 | 持久化 | ✔ | `redis_easy_connections/profiles.v1`（引擎 parse/stringify）；旧 `reddy_ui/conn.profiles` 只读迁移 |
 | 导入导出 | ✔ | 导出到应用 files `reddy-profiles-export.json`；导入校验后覆盖 v1 |
-| 凭据加密（Asset） | ✖ 阻塞 | 仓颉 SDK 无系统 Asset Kit，需 HUKS 自加密或平台 FFI |
+| 凭据加密（HUKS） | ✔（代码） | AES-256-GCM，密钥别名 `redis_easy.cred.<ref>`；密文存 `redis_easy_connections/cred.<ref>`，不写入 `profiles.v1` 与导出文件；空密码等价删除 |
+| 键列表 / 树 / 过滤 | ✔（代码） | `KeyListModel` 去重分页；`buildKeyIndex`/`flattenIndex`/`accordionToggle` 列表/树双模式；本地子串过滤，含通配符才转 `SCAN MATCH` |
 
 未验证 / 环境限制：
 - 哨兵(26379)/集群(7001)实连：本机集群仅单节点、哨兵 master 地址为 127.0.0.1，模拟器需 hdc rport 端口映射，暂未做运行时四拓扑走查（属 4.7/真机）。
-- 自动重连状态机（断线后自动退避重试）未实现，仅提供手动「重连」。
+- 自动重连状态机（断线后自动退避重试）已接入单次 1.5s 退避，尚无多轮指数退避。
 - 截图对照需同尺寸 ArkTS 基线，另安排。
+- HUKS 密码重连需真机首次输入密码后重启验证；当前构建与启动已通过。

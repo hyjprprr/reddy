@@ -4,11 +4,11 @@ import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 
 /**
- * 左侧导航轨：Logo + 五入口（连接/键/终端/订阅/设置）。
- * 只持有「当前选中 + 选中回调」，不碰业务状态；屏幕标识与父组件保持同一套字符串。
- */
+ * 宸︿晶瀵艰埅杞細Logo + 浜斿叆鍙ｏ紙杩炴帴/閿?缁堢/璁㈤槄/璁剧疆锛夈€? * 鍙寔鏈夈€屽綋鍓嶉€変腑 + 閫変腑鍥炶皟銆嶏紝涓嶇涓氬姟鐘舵€侊紱灞忓箷鏍囪瘑涓庣埗缁勪欢淇濇寔鍚屼竴濂楀瓧绗︿覆銆? */
 @Component
 public class NavRail {
+    @Prop
+    var themeVersion: Int64
     @Prop
     var nav: String
     @Prop
@@ -29,26 +29,26 @@ public class NavRail {
                 .margin(bottom: 18)
 
             Column() {
-                NavItem(label: "连接", active: this.nav == "conn", onSelect: { => this.onSelect("conn") })
+                NavItem(themeVersion: this.themeVersion, label: "杩炴帴", active: this.nav == "conn", onSelect: { => this.onSelect("conn") })
             }
             .width(64)
             Column() {
-                NavItem(label: "键", active: this.nav == "keys", onSelect: { => this.onSelect("keys") })
-            }
-            .width(64)
-            .margin(top: 6)
-            Column() {
-                NavItem(label: "终端", active: this.nav == "console", onSelect: { => this.onSelect("console") })
+                NavItem(themeVersion: this.themeVersion, label: "閿?, active: this.nav == "keys", onSelect: { => this.onSelect("keys") })
             }
             .width(64)
             .margin(top: 6)
             Column() {
-                NavItem(label: "订阅", active: this.nav == "pubsub", onSelect: { => this.onSelect("pubsub") })
+                NavItem(themeVersion: this.themeVersion, label: "缁堢", active: this.nav == "console", onSelect: { => this.onSelect("console") })
             }
             .width(64)
             .margin(top: 6)
             Column() {
-                NavItem(label: "设置", active: this.nav == "settings", onSelect: { => this.onSelect("settings") })
+                NavItem(themeVersion: this.themeVersion, label: "璁㈤槄", active: this.nav == "pubsub", onSelect: { => this.onSelect("pubsub") })
+            }
+            .width(64)
+            .margin(top: 6)
+            Column() {
+                NavItem(themeVersion: this.themeVersion, label: "璁剧疆", active: this.nav == "settings", onSelect: { => this.onSelect("settings") })
             }
             .width(64)
             .margin(top: 6)
@@ -60,3 +60,5 @@ public class NavRail {
         .alignItems(HorizontalAlign.Center)
     }
 }
+
+

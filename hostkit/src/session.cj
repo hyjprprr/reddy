@@ -688,8 +688,39 @@ public func streamKeyStatsOnSession(id: String, count: Int64, timeoutMs: Int64):
     return result.toArray()
 }
 
-func replyArraySize(reply: RedisMessage): Int64 {
-    match (reply) {
+/** XRANGE 原始条目：id + 字段对，供 Stream 工作台时间线使用。 */
+public func streamEntriesOnSession(id: String, key: String, start: String, end: String, count: Int64,
+    timeoutMs: Int64): Array<StreamEntry> {
+    let client = requireClient(id)
+    let args = CommandArgs()
+    args.add(key)
+    args.add(start)
+    args.add(end)
+    if (count > 0) {
+        args.add("COUNT")
+        args.add(count)
+    }
+    let reply = executeRaw(client, CommandType.XRANGE, args, timeoutMs)
+    let entries = ArrayList<StreamEntry>()
+    for (item in arrayChildren(reply)) {
+        let parts = arrayChildren(item)
+        if (parts.size < 2) {
+            continue
+        }
+        let entryId = parts[0].toString()
+        let flat = arrayChildren(parts[1])
+        let fields = ArrayList<Array<String>>()
+        var i: Int64 = 0
+        while (i + 1 < flat.size) {
+            fields.add([flat[i].toString(), flat[i + 1].toString()])
+            i += 2
+        }
+        entries.add(StreamEntry(entryId, fields.toArray()))
+    }
+    return entries.toArray()
+}
+
+func replyArraySize(reply: RedisMessage): Int64 {    match (reply) {
         case arr: ArraysRedisMessage => match (arr.getValue()) {
             case Some(list) => return Int64(list.size)
             case None => return 0
@@ -889,6 +920,45 @@ public func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64):
         result.add(SessionKeyMeta(key, typeName, ttl))
     }
     return result.toArray()
+}
+
+/** 原始字节读取结果：Bulk String 不再经过 UTF-8 解码，二进制值可完整参与探测。 */
+public class RawRead {
+    public let bytes: Array<UInt8>
+    public let error: String
+
+    init(bytes: Array<UInt8>, error: String) {
+        this.bytes = bytes
+        this.error = error
+    }
+}
+
+public func strlenOnSession(id: String, key: String, timeoutMs: Int64): Int64 {
+    let client = requireClient(id)
+    let reply = executeRaw(client, CommandType.STRLEN, singleArg(key), timeoutMs)
+    try {
+        return Int64.parse(reply.toString())
+    } catch (err: Exception) {
+        return -1
+    }
+}
+
+/** 只读区间读取；返回原始字节，失败时 error 给出可读原因。 */
+public func readRangeOnSession(id: String, key: String, start: Int64, end: Int64, timeoutMs: Int64): RawRead {
+    let client = requireClient(id)
+    let args = CommandArgs()
+    args.add(key)
+    args.add(start)
+    args.add(end)
+    let reply = executeRaw(client, CommandType.GETRANGE, args, timeoutMs)
+    match (reply) {
+        case bulk: BulkStringRedisMessage =>
+            match (bulk.getByteArray()) {
+                case Some(bytes) => return RawRead(bytes, "")
+                case None => return RawRead(Array<UInt8>(), "")
+            }
+        case _ => return RawRead(Array<UInt8>(), "GETRANGE 回复不是二进制串")
+    }
 }
 
 public func setSessionReadOnly(id: String, readOnly: Bool): String {

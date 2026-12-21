@@ -5,8 +5,7 @@ import std.collection.ArrayList
 /**
  * 连接档案：一条记录就是「一个可重连的 Redis 端点」。
  *
- * 密码只留在内存里参与本次会话，不落盘；
- * 加密凭据存储放到平台能力里程碑（OH_Asset_* FFI）再补。
+ * 密码不落明文：内存里参与本次会话，持久化走 `cred_store.cj` 的 HUKS 密文。
  */
 class ConnProfile {
     var name: String

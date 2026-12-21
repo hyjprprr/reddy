@@ -3,6 +3,7 @@
 import std.collection.ArrayList
 import ohos.data.preferences.*
 import kit.AbilityKit.UIAbilityContext
+import reddy_engine.ConsoleShortcuts
 
 /*
  * Console: command line parsing, execution and history.
@@ -128,4 +129,50 @@ func pushHistory(items: ArrayList<String>, line: String): ArrayList<String> {
         }
     }
     return next
+}
+
+let SHORTCUT_STORE: String = "reddy_ui"
+let SHORTCUT_KEY: String = "cmd.shortcuts"
+
+/** 常用命令表：补全只按前缀匹配，不做语法校验。 */
+let REDIS_COMMANDS: Array<String> = [
+    "APPEND", "AUTH", "BITCOUNT", "BITFIELD", "BITOP", "BITPOS", "BLPOP", "BRPOP",
+    "CLIENT", "CLUSTER", "COMMAND", "CONFIG", "DBSIZE", "DECR", "DECRBY", "DEL",
+    "DUMP", "ECHO", "EVAL", "EVALSHA", "EXISTS", "EXPIRE", "EXPIREAT", "FLUSHALL",
+    "FLUSHDB", "GEOADD", "GEODIST", "GEOHASH", "GEOPOS", "GEOSEARCH", "GET", "GETDEL",
+    "GETRANGE", "GETSET", "HDEL", "HEXISTS", "HGET", "HGETALL", "HINCRBY", "HKEYS",
+    "HLEN", "HMGET", "HMSET", "HRANDFIELD", "HSCAN", "HSET", "HSETNX", "HSTRLEN",
+    "HVALS", "INCR", "INCRBY", "INCRBYFLOAT", "INFO", "KEYS", "LASTSAVE", "LATENCY",
+    "LINDEX", "LINSERT", "LLEN", "LPOP", "LPOS", "LPUSH", "LPUSHX", "LRANGE",
+    "LREM", "LSET", "LTRIM", "MEMORY", "MGET", "MOVE", "MSET", "MSETNX",
+    "MULTI", "OBJECT", "PERSIST", "PEXPIRE", "PFADD", "PFCOUNT", "PFMERGE", "PING",
+    "PSETEX", "PSUBSCRIBE", "PTTL", "PUBLISH", "PUBSUB", "PUNSUBSCRIBE", "QUIT", "RANDOMKEY",
+    "RENAME", "RENAMENX", "RESTORE", "ROLE", "RPOP", "RPOPLPUSH", "RPUSH", "RPUSHX",
+    "SADD", "SCAN", "SCARD", "SCRIPT", "SDIFF", "SDIFFSTORE", "SELECT", "SET",
+    "SETBIT", "SETEX", "SETNX", "SETRANGE", "SHUTDOWN", "SINTER", "SINTERSTORE", "SISMEMBER",
+    "SLAVEOF", "SLOWLOG", "SMEMBERS", "SMISMEMBER", "SMOVE", "SORT", "SPOP", "SRANDMEMBER",
+    "SREM", "SSCAN", "STRLEN", "SUBSCRIBE", "SUNION", "SUNIONSTORE", "SWAPDB", "TIME",
+    "TOUCH", "TTL", "TYPE", "UNLINK", "UNSUBSCRIBE", "UNWATCH", "WATCH", "XACK",
+    "XADD", "XAUTOCLAIM", "XCLAIM", "XDEL", "XGROUP", "XINFO", "XLEN", "XPENDING",
+    "XRANGE", "XREAD", "XREADGROUP", "XREVRANGE", "XTRIM", "ZADD", "ZCARD", "ZCOUNT",
+    "ZDIFF", "ZINCRBY", "ZINTER", "ZLEXCOUNT", "ZMSCORE", "ZPOPMAX", "ZPOPMIN", "ZRANDMEMBER",
+    "ZRANGE", "ZRANGEBYLEX", "ZRANGEBYSCORE", "ZRANK", "ZREM", "ZREMRANGEBYLEX", "ZREMRANGEBYRANK",
+    "ZREMRANGEBYSCORE", "ZREVRANGE", "ZREVRANGEBYLEX", "ZREVRANGEBYSCORE", "ZREVRANK", "ZSCAN", "ZSCORE",
+    "ZUNION"
+]
+
+func arrayToList(items: Array<String>): ArrayList<String> {
+    let out = ArrayList<String>()
+    for (item in items) {
+        out.add(item)
+    }
+    return out
+}
+
+func loadShortcutStats(): ConsoleShortcuts {
+    return ConsoleShortcuts.fromJson(readPreference(SHORTCUT_STORE, SHORTCUT_KEY))
+}
+
+func saveShortcutStats(stats: ConsoleShortcuts): Unit {
+    writePreference(SHORTCUT_STORE, SHORTCUT_KEY, stats.toJson())
 }

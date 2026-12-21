@@ -3,6 +3,7 @@
 import std.collection.ArrayList
 import stdx.net.tls.TlsClientConfig
 import reddy_host.*
+import reddy_engine.StreamEntry
 
 /*
  * 宿主层会话（reddy_host）的薄封装。
@@ -108,5 +109,79 @@ class RedisConn {
             return "Redis ${version}"
         }
         return "Redis ${version} / ${mode}"
+    }
+
+    /** 切换宿主层只读标志；写命令会在 hostkit 内被拦截。 */
+    func setReadOnly(flag: Bool): String {
+        try {
+            return setSessionReadOnly(this.sessionId, flag)
+        } catch (err: Exception) {
+            return "ERR ${err.message}"
+        }
+    }
+
+    func streamKeyStats(count: Int64): Array<StreamKeyStat> {
+        try {
+            return streamKeyStatsOnSession(this.sessionId, count, this.timeoutMs)
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return Array<StreamKeyStat>()
+        }
+    }
+
+    func streamEntries(key: String, start: String, end: String, count: Int64): Array<StreamEntry> {
+        try {
+            return streamEntriesOnSession(this.sessionId, key, start, end, count, this.timeoutMs)
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return Array<StreamEntry>()
+        }
+    }
+
+    func executeArrayCommand(command: Array<String>): String {
+        if (command.size == 0) {
+            return "ERR 空命令"
+        }
+        let args = ArrayList<String>()
+        var i: Int64 = 1
+        while (i < command.size) {
+            args.add(command[i])
+            i += 1
+        }
+        return this.run(command[0], args)
+    }
+
+    /** STRLEN；-1 表示键不存在或读取失败。 */
+    func valueLength(key: String): Int64 {
+        if (!this.connected) {
+            return -1
+        }
+        try {
+            let length = strlenOnSession(this.sessionId, key, this.timeoutMs)
+            if (length < 0) {
+                this.lostConnection = true
+            }
+            return length
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return -1
+        }
+    }
+
+    /** GETRANGE 原始字节（左闭右闭）。 */
+    func readRange(key: String, start: Int64, end: Int64): (Array<UInt8>, String) {
+        if (!this.connected) {
+            return (Array<UInt8>(), "未连接")
+        }
+        try {
+            let read = readRangeOnSession(this.sessionId, key, start, end, this.timeoutMs)
+            if (read.error.size > 0) {
+                return (Array<UInt8>(), read.error)
+            }
+            return (read.bytes, "")
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return (Array<UInt8>(), err.message)
+        }
     }
 }

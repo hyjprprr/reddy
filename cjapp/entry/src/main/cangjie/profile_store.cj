@@ -147,10 +147,21 @@ func persistV1(profiles: ArrayList<ConnProfile>): Unit {
     writePreference(V1_STORE_NAME, V1_KEY, json)
 }
 
+/** 最近一次加载 profiles.v1 时发现的问题；空串表示正常。 */
+var lastProfileProblem: String = ""
+
 func loadProfiles(): ArrayList<ConnProfile> {
-    let v1 = profilesFromRawV1(readPreference(V1_STORE_NAME, V1_KEY))
+    lastProfileProblem = ""
+    let rawV1 = readPreference(V1_STORE_NAME, V1_KEY)
+    let v1 = profilesFromRawV1(rawV1)
     if (v1.size > 0) {
         return v1
+    }
+    if (rawV1.trimAscii().size > 0) {
+        let parsed = parseProfiles(rawV1)
+        if (parsed.problem.size > 0) {
+            lastProfileProblem = parsed.problem
+        }
     }
     // 迁移旧格式：只读 legacy，写入 v1，旧键保留。
     let legacy = decodeLegacyProfiles(readPreference(LEGACY_STORE_NAME, LEGACY_KEY))
