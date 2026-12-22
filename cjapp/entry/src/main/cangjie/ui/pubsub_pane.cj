@@ -5,8 +5,10 @@ import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 
 /**
- * 璁㈤槄 / Stream 宸ヤ綔鍙帮細
- * - 璁㈤槄锛氶閬?妯″紡璁㈤槄銆佽繃婊ゃ€佹殏鍋溿€佹秷鎭祦锛? * - Stream锛歬ey 鍒楄〃銆佹潯鐩椂闂寸嚎銆佸姞杞芥洿澶氫笌 XADD 杩藉姞銆? */
+ * 订阅 / Stream 工作台：
+ * - 订阅：频道/模式订阅、过滤、暂停、消息流。
+ * - Stream：key 列表、条目时间线、加载更多与 XADD 追加。
+ */
 @Component
 public class PubSubPane {
     @Prop
@@ -85,8 +87,8 @@ public class PubSubPane {
     @Builder
     func tabBar() {
         Row() {
-            Button("璁㈤槄")
-                .fontSize(12)
+            Button("订阅")
+                .fontSize(fsz(12))
                 .height(32)
                 .width(88)
                 .backgroundColor(if (this.tab == "sub") { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
@@ -94,7 +96,7 @@ public class PubSubPane {
                 .borderRadius(8)
                 .onClick({ _ => this.onTab("sub") })
             Button("Stream")
-                .fontSize(12)
+                .fontSize(fsz(12))
                 .height(32)
                 .width(88)
                 .margin(left: 8)
@@ -110,16 +112,16 @@ public class PubSubPane {
     @Builder
     func subBody() {
         Row() {
-            TextInput(placeholder: "棰戦亾鎴栨ā寮忥紝渚嬪 news.*", text: this.channelInput)
-                .fontSize(12)
+            TextInput(placeholder: "频道或模式，例如 news.*", text: this.channelInput)
+                .fontSize(fsz(12))
                 .height(36)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurface)
                 .borderRadius(10)
                 .onChange({ value => this.onInput(value) })
                 .onSubmit({ _ => this.onSubscribe() })
-            Button(if (this.patternMode) { "妯″紡" } else { "绮剧‘" })
-                .fontSize(12)
+            Button(if (this.patternMode) { "模式" } else { "精确" })
+                .fontSize(fsz(12))
                 .height(36)
                 .width(56)
                 .margin(left: 8)
@@ -127,8 +129,8 @@ public class PubSubPane {
                 .fontColor(UI_TOKENS.textSecondary)
                 .borderRadius(10)
                 .onClick({ _ => this.onToggleMode() })
-            Button("璁㈤槄")
-                .fontSize(12)
+            Button("订阅")
+                .fontSize(fsz(12))
                 .height(36)
                 .width(64)
                 .margin(left: 8)
@@ -145,8 +147,8 @@ public class PubSubPane {
                 Row() {
                     ForEach(this.labels,
                         itemGenerator: { item: String, index: Int64 =>
-                            Button(item + "  脳")
-                                .fontSize(11)
+                            Button(item + "  ×")
+                                .fontSize(fsz(11))
                                 .height(28)
                                 .margin(right: 6)
                                 .backgroundColor(UI_TOKENS.accentWash)
@@ -164,23 +166,23 @@ public class PubSubPane {
         }
 
         Row() {
-            TextInput(placeholder: "鍙戝竷棰戦亾", text: this.pubChannel)
-                .fontSize(12)
+            TextInput(placeholder: "发布频道", text: this.pubChannel)
+                .fontSize(fsz(12))
                 .height(32)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurface)
                 .borderRadius(8)
                 .onChange({ value => this.onPubChannel(value) })
-            TextInput(placeholder: "娑堟伅鍐呭", text: this.pubPayload)
-                .fontSize(12)
+            TextInput(placeholder: "消息内容", text: this.pubPayload)
+                .fontSize(fsz(12))
                 .height(32)
                 .layoutWeight(1)
                 .margin(left: 8)
                 .backgroundColor(UI_TOKENS.bgSurface)
                 .borderRadius(8)
                 .onChange({ value => this.onPubPayload(value) })
-            Button("鍙戝竷")
-                .fontSize(11)
+            Button("发布")
+                .fontSize(fsz(11))
                 .height(32)
                 .width(64)
                 .margin(left: 8)
@@ -195,7 +197,7 @@ public class PubSubPane {
 
         if (this.pubReceipts.size > 0) {
             Text(this.pubReceipts[0])
-                .fontSize(10)
+                .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textTertiary)
                 .maxLines(1)
                 .textOverflow(TextOverflow.Ellipsis)
@@ -203,15 +205,15 @@ public class PubSubPane {
         }
 
         Row() {
-            TextInput(placeholder: "鎸夐閬撴垨鍐呭杩囨护", text: this.filterInput)
-                .fontSize(12)
+            TextInput(placeholder: "按频道或内容过滤", text: this.filterInput)
+                .fontSize(fsz(12))
                 .height(32)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurface)
                 .borderRadius(8)
                 .onChange({ value => this.onFilter(value) })
-            Button(if (this.paused) { "缁х画" } else { "鏆傚仠" })
-                .fontSize(11)
+            Button(if (this.paused) { "继续" } else { "暂停" })
+                .fontSize(fsz(11))
                 .height(32)
                 .width(64)
                 .margin(left: 8)
@@ -225,13 +227,13 @@ public class PubSubPane {
         .alignItems(VerticalAlign.Center)
 
         Text(if (this.paused) {
-            "宸叉殏鍋滃睍绀?路 鏂板 ${this.pausedCount} 鏉?
+            "已暂停展示 · 新增 ${this.pausedCount} 条"
         } else if (this.status.size > 0) {
             this.status
         } else {
-            "鍏?${this.messages.size} 鏉℃秷鎭?
+            "共 ${this.messages.size} 条消息"
         })
-            .fontSize(11)
+            .fontSize(fsz(11))
             .fontColor(UI_TOKENS.textTertiary)
             .margin(top: 8)
 
@@ -240,7 +242,7 @@ public class PubSubPane {
                 itemGenerator: { item: String, index: Int64 =>
                     ListItem() {
                         Text(item)
-                            .fontSize(12)
+                            .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .width(100.percent)
                             .textAlign(TextAlign.Start)
@@ -259,14 +261,14 @@ public class PubSubPane {
     func streamBody() {
         Row() {
             TextInput(placeholder: "stream key", text: this.streamKeyInput)
-                .fontSize(12)
+                .fontSize(fsz(12))
                 .height(36)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurface)
                 .borderRadius(10)
                 .onChange({ value => this.onStreamKeyInput(value) })
-            Button("鍔犺浇 keys")
-                .fontSize(12)
+            Button("加载 keys")
+                .fontSize(fsz(12))
                 .height(36)
                 .width(88)
                 .margin(left: 8)
@@ -284,7 +286,7 @@ public class PubSubPane {
                     ForEach(this.streamKeyLabels,
                         itemGenerator: { item: String, index: Int64 =>
                             Button(item)
-                                .fontSize(11)
+                                .fontSize(fsz(11))
                                 .height(28)
                                 .margin(right: 6)
                                 .backgroundColor(if (this.streamSelected.size > 0 && item.startsWith(this.streamSelected + "  ")) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
@@ -302,15 +304,15 @@ public class PubSubPane {
         }
 
         Row() {
-            TextInput(placeholder: "瀛楁锛屼緥濡?f1=v1 f2=v2", text: this.streamFields)
-                .fontSize(12)
+            TextInput(placeholder: "字段，例如 f1=v1 f2=v2", text: this.streamFields)
+                .fontSize(fsz(12))
                 .height(32)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurface)
                 .borderRadius(8)
                 .onChange({ value => this.onStreamFields(value) })
             Button("XADD")
-                .fontSize(11)
+                .fontSize(fsz(11))
                 .height(32)
                 .width(64)
                 .margin(left: 8)
@@ -326,11 +328,11 @@ public class PubSubPane {
         Text(if (this.streamStatus.size > 0) {
             this.streamStatus
         } else if (this.streamSelected.size > 0) {
-            this.streamSelected + " 路 ${this.streamEntries.size} 鏉?
+            this.streamSelected + " · ${this.streamEntries.size} 条"
         } else {
-            "鍏堥€夋嫨鎴栬緭鍏ヤ竴涓?stream key"
+            "先选择或输入一个 stream key"
         })
-            .fontSize(11)
+            .fontSize(fsz(11))
             .fontColor(UI_TOKENS.textTertiary)
             .margin(top: 8)
 
@@ -339,7 +341,7 @@ public class PubSubPane {
                 itemGenerator: { item: String, index: Int64 =>
                     ListItem() {
                         Text(item)
-                            .fontSize(12)
+                            .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .width(100.percent)
                             .textAlign(TextAlign.Start)
@@ -349,8 +351,8 @@ public class PubSubPane {
                 keyGenerator: { item: String, index: Int64 => "se-${index}-${item}" })
             if (this.streamCanMore) {
                 ListItem() {
-                    Button("鍔犺浇鏇村")
-                        .fontSize(11)
+                    Button("加载更多")
+                        .fontSize(fsz(11))
                         .height(32)
                         .width(100.percent)
                         .backgroundColor(UI_TOKENS.bgSurface)

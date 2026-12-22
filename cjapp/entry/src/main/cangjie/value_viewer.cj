@@ -58,11 +58,23 @@ class SessionFormatSource <: FormatSource {
 
 public class ValueViewer {
     private let source: SessionFormatSource
-    private let controller: FormatController
+    private var controller: FormatController
 
     init() {
         this.source = SessionFormatSource()
         this.controller = FormatController(this.source, FormatLimits.defaults(), ViewPreferences())
+    }
+
+    /** 按设置里的探测/展示/全量上限重建控制器；非法组合保持默认值。 */
+    func setLimits(probe: Int64, view: Int64, hard: Int64): Unit {
+        if (probe <= 0 || view < probe || hard < view) {
+            return
+        }
+        let limits = FormatLimits.defaults()
+        limits.probeBytes = probe
+        limits.viewBytes = view
+        limits.hardBytes = hard
+        this.controller = FormatController(this.source, limits, ViewPreferences())
     }
 
     func open(conn: RedisConn, key: String): FormatState {
