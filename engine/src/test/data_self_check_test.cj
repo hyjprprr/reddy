@@ -52,6 +52,65 @@ func findItem(report: DataCheckReport, name: String): ?DataCheckItem {
     return None
 }
 
+/** 首页合法返回 0 个键（cursor 未归零）时，应继续翻页取样本，而不是判成空库。 */
+class EmptyFirstPageScan <: SelfCheckExecutor {
+    public var scanCalls: Int64 = 0
+
+    public func execute(command: Array<String>): RespValue {
+        let name = if (command.size > 0) { command[0].toAsciiUpper() } else { "" }
+        if (name == "PING") {
+            return RespSimple("PONG")
+        }
+        if (name == "DBSIZE") {
+            return RespInteger(100000, "100000")
+        }
+        if (name == "SCAN") {
+            this.scanCalls += 1
+            if (this.scanCalls == 1) {
+                return RespArray([RespBulk(utf8Encode("977")), RespArray(Array<RespValue>())])
+            }
+            return RespArray([RespBulk(utf8Encode("0")), RespArray([RespBulk(utf8Encode("big:key"))])])
+        }
+        if (name == "TYPE") {
+            return RespSimple("string")
+        }
+        return RespSimple("OK")
+    }
+
+    public func executeBatch(commands: Array<Array<String>>): Array<RespValue> {
+        let out = ArrayList<RespValue>()
+        for (command in commands) {
+            let name = if (command.size > 0) { command[0].toAsciiUpper() } else { "" }
+            if (name == "STRLEN") {
+                out.add(RespInteger(5, "5"))
+            } else if (name == "GETRANGE") {
+                out.add(RespBulk(utf8Encode("hello")))
+            } else {
+                out.add(RespSimple("OK"))
+            }
+        }
+        return out.toArray()
+    }
+}
+
+@Test
+func testDataSelfCheckScansPastEmptyFirstPage(): Unit {    let fake = EmptyFirstPageScan()
+    let report = DataSelfCheck(fake, true).run("t:self")
+    @Expect(fake.scanCalls, 2)
+    match (findItem(report, "键扫描 SCAN")) {
+        case Some(item) =>
+            @Expect(item.ok, true)
+            @Expect(item.detail.contains("big:key"), true)
+        case None => @Expect("missing", "键扫描 SCAN")
+    }
+    match (findItem(report, "类型判定 TYPE")) {
+        case Some(item) => @Expect(item.ok, true)
+        case None => @Expect("missing", "类型判定")
+    }
+    @Expect(report.skipped(), 0)
+    @Expect(report.failed(), 0)
+}
+
 @Test
 func testDataSelfCheckReachableSession(): Unit {
     let report = DataSelfCheck(FakeSelfCheck(), true).run("t:self")
@@ -80,7 +139,9 @@ func testDataSelfCheckUnreachableSessionStillReturns(): Unit {
     let report = DataSelfCheck(fake, true).run("t:self")
     @Expect(report.items.size, 6)
     @Expect(report.passed(), 2)
-    @Expect(report.failed(), 4)
+    @Expect(report.failed(), 1)
+    @Expect(report.skipped(), 3)
+    @Expect(report.summary().contains("3 跳过"), true)
     match (findItem(report, "连接 PING")) {
         case Some(item) =>
             @Expect(item.ok, false)
@@ -117,4 +178,57 @@ func testDataSelfCheckSingleFailureDoesNotStop(): Unit {
     @Expect(classifyCheckFailure("i/o timeout"), "timeout")
     @Expect(classifyCheckFailure("connection refused"), "connect_failed")
     @Expect(classifyCheckFailure("WRONGTYPE bad"), "wrong_type")
+}
+
+/** 大值只加载前一段属于正常分页读，不能判成读取失败。 */
+class TruncatingValueSelfCheck <: SelfCheckExecutor {
+    public func execute(command: Array<String>): RespValue {
+        let name = if (command.size > 0) { command[0].toAsciiUpper() } else { "" }
+        if (name == "PING") {
+            return RespSimple("PONG")
+        }
+        if (name == "DBSIZE") {
+            return RespInteger(1, "1")
+        }
+        if (name == "SCAN") {
+            return RespArray([RespBulk(utf8Encode("0")), RespArray([RespBulk(utf8Encode("big:blob"))])])
+        }
+        if (name == "TYPE") {
+            return RespSimple("string")
+        }
+        return RespSimple("OK")
+    }
+
+    public func executeBatch(commands: Array<Array<String>>): Array<RespValue> {
+        let out = ArrayList<RespValue>()
+        var filler = ""
+        var i: Int64 = 0
+        while (i < 200) {
+            filler = filler + "a"
+            i += 1
+        }
+        for (command in commands) {
+            let name = if (command.size > 0) { command[0].toAsciiUpper() } else { "" }
+            if (name == "STRLEN") {
+                out.add(RespInteger(200, "200"))
+            } else if (name == "GETRANGE") {
+                out.add(RespBulk(utf8Encode(filler)))
+            } else {
+                out.add(RespSimple("OK"))
+            }
+        }
+        return out.toArray()
+    }
+}
+
+@Test
+func testDataSelfCheckTruncatedValueIsNotFailure(): Unit {
+    let report = DataSelfCheck(TruncatingValueSelfCheck(), true).run("t:self")
+    @Expect(report.failed(), 0)
+    match (findItem(report, "值读取")) {
+        case Some(item) =>
+            @Expect(item.ok, true)
+            @Expect(item.detail.contains("已截断"), true)
+        case None => @Expect("missing", "值读取")
+    }
 }

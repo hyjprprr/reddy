@@ -250,6 +250,17 @@ hdc shell "hilog -x | grep -E 'Cangjie runtime started|ReddyCJ: first frame' | t
 ```
 该口径不含进程 fork/appspawn 段（约 0.1–0.2 s）。arm64 真机冷启动与 ArkTS 版同口径对比待补：ArkTS `entry` 只有 arm64 库，x86_64 模拟器上跑不起来（见上一节）。
 
+arm64 真机冷启动（2026-12-22，HUAWEI Mate 80 Pro Max / HarmonyOS 7.0.0，arm64 签名包，口径同上）：
+
+| 轮次 | 耗时 |
+| --- | --- |
+| 1 | 453 ms |
+| 2 | 361 ms |
+| 3 | 387 ms |
+
+中位 387 ms，比 x86_64 模拟器（567 ms）快约 180 ms。真机首次冷启动首帧前窗口内容区是透明的（能透视到下层应用），疑与 `startWindow` 背景配置相关，已记入遗留项。
+
+
 #### 产物校验（2026-12-22，M7-8.3）
 
 ```powershell
