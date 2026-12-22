@@ -1,18 +1,29 @@
 package ohos_app_cangjie_entry.ui
 
-import reddy_engine.fontScaleFor
+import reddy_engine.{fontScaleFor, resolveDark}
 import reddy_ui_core.*
 
 /**
- * UI 子包主题入口。
- * 当前 token 由设置页触发切换；各面板统一从 UI_TOKENS 取色。
- * 「跟随系统」由调用方传入系统深浅色后解析。
+ * UI 子包主题入口：把「主题模式（system/light/dark）+ 系统深浅色」解析成一套 token。
+ *
+ * token 表（深/浅两套静态值）在 `reddy_ui_core`（`theme_tokens.cj`），取值逐项对齐
+ * ArkTS 版 `resources/{base,dark}/element/color.json`；模式判定复用引擎的
+ * `resolveDark`，避免界面与引擎各写一套规则。
+ *
+ * 用法：`applyThemeMode(mode, systemDark)` 换表，再让界面按最新 `UI_TOKENS` 重绘
+ * （整棵 UI 树按 `themeVersion` 重建，因为全局 token 不是响应式状态）。
  */
 
-public var UI_TOKENS: ThemeTokens = resolveTokens("dark", true)
+/** 全局 token 表：默认先用浅色，窗口出现后由设置里的主题模式覆盖。 */
+public var UI_TOKENS: ThemeTokens = resolveTokens("light", false)
 
 /** 全局字体缩放倍率；面板统一通过 fsz() 取字号。 */
 public var UI_FONT_SCALE: Float64 = 1.0
+
+/** 当前是否为深色：系统栏前景色等需要知道明暗的地方用它。 */
+public func isDarkTheme(mode: String, systemDark: Bool): Bool {
+    return resolveDark(mode, systemDark)
+}
 
 /** 按主题模式与系统深浅色切换全局 token；调用方需触发一次界面刷新。 */
 public func applyThemeMode(mode: String, systemDark: Bool): Unit {

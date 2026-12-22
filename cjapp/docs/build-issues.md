@@ -60,3 +60,13 @@ cjc -p <包目录> --scan-dependency --cfg 'APILevel_level=24,product=default,ta
 - 开发期已补 `x86_64`（发布单架构校验仍按任务 8.1/8.2 单独处理）。
 - 安装干净包请用 `devecocli run --skip-build --device 127.0.0.1:5555 --uninstall`，避免旧版本残留导致
   `install version downgrade` 或加载旧 `.so`。
+
+## 2026-12-22：single-arch 打包脚本（8.1/8.2）
+
+- `tools/build.ps1` 新增 `-Abi arm64|x86_64|all`：按参数临时改写 `entry/build-profile.json5` 的
+  `cangjieOptions.abiFilters`，`finally` 里还原；产物归档到 `build/out/<abi>/` 并打印 SHA-256。
+- 签名材料只从 `local.properties` 读取，缺 `signing.*` 时直接报错并给指引，不产出无签名包。
+- 手工验证安装：`hdc file send build/out/x86_64/entry-default-signed.hap /data/local/tmp/x.hap`
+  后 `hdc shell bm install -p /data/local/tmp/x.hap`；**先 `bm uninstall -n com.nyaquqi.reddy`**，
+  否则覆盖安装会卡在启动页（进程起不来、无 faultlog），卸载后重装即正常。
+- 脚本必须存为 UTF-8 **带 BOM**：PowerShell 5.1 读无 BOM 的中文注释会解析报 `Unexpected token`。
