@@ -72,7 +72,7 @@
 | 五入口导航（连接/键/终端/订阅/设置） | ✔ | ✔（窄屏底部 dock / 宽屏左侧 rail） | M3 |
 | 单栏/双栏/三栏断点布局 | ✔（Breakpoints/ShellNav） | ✘（固定 rail+内容） | M3 |
 | 顶部胶囊（库/状态/主题）与底部 dock | ✔（ShellParts） | ◐（状态胶囊 + 主题按钮 + 底部 dock；库选择与库胶囊待补） | M3/M6 |
-| 键盘弹出、安全区、手势区避让 | ✔ | ✘ | M3 |
+| 键盘弹出、安全区、手势区避让 | ✔（`setWindowSystemBarProperties` 透明系统栏） | ◐（键盘弹起输入框不被遮挡；状态栏/手势条留白按 `window.getWindowAvoidArea` 补；系统导航条底色无法透明，见遗留项） | M3 |
 
 ### 4.2 连接
 
@@ -220,4 +220,89 @@
 - 设置项接线：字节阈值 → `ValueViewer.setLimits` → `FormatLimits`；危险命令 → `needsConfirm` 二次执行确认；集群概览补节点统计。
 - 构建配置：`abiFilters` 临时加入 `x86_64` 供模拟器；发布单架构仍留给 8.1/8.2。
 
-仍未对齐（需后续）：边缘到边缘沉浸式状态栏/手势区避让、库选择胶囊、键列表类型着色与复制、结构化单元格编辑、自检报告复制（Cangjie SDK 暂无 pasteboard）。
+仍未对齐（需后续）：系统导航条底色透明化、库选择胶囊、键列表类型着色与复制、结构化单元格编辑、自检报告复制（Cangjie SDK 暂无 pasteboard）。
+
+#### 包体积与冷启动基线（2026-12-22，M7-8.4）
+
+包体积（`tools/build.ps1 -Abi ...` 产出的签名包，未做资源压缩对比）：
+
+| 产物 | 大小 | 说明 |
+| --- | --- | --- |
+| cjapp arm64-v8a（发布用） | 33.75 MB | 纯仓颉：libs 33.32 MB + resources 0.06 MB |
+| cjapp x86_64（仅开发用） | 34.44 MB | 同上，供模拟器 |
+| cjapp all（双架构） | 68.09 MB | 仅供开发，不发布 |
+| ArkTS `entry` 基线 | 56.90 MB | libs 52.74 MB + ets 3.52 MB |
+
+arm64 包比 ArkTS 版小 23.15 MB（-40.7%）。cjapp 侧 libs 构成：`libredis_sdk` 10.43、`libcangjie-std-ast` 9.35、`libohos_app_cangjie_entry` 5.98、`libhyperion` 4.05、`libreddy_engine` 2.53 MB。
+
+冷启动（口径：`CANGJIE-RUNTIME: Cangjie runtime started` → `ReddyCJ: first frame`，debug 包、x86_64 模拟器 Mate 80 Pro Max）：
+
+| 轮次 | 耗时 |
+| --- | --- |
+| 1 | 630 ms |
+| 2 | 567 ms |
+| 3 | 556 ms |
+
+复现：
+```powershell
+hdc shell aa force-stop com.nyaquqi.reddy; hdc shell aa start -a EntryAbility -b com.nyaquqi.reddy
+hdc shell "hilog -x | grep -E 'Cangjie runtime started|ReddyCJ: first frame' | tail -2"
+```
+该口径不含进程 fork/appspawn 段（约 0.1–0.2 s）。arm64 真机冷启动与 ArkTS 版同口径对比待补：ArkTS `entry` 只有 arm64 库，x86_64 模拟器上跑不起来（见上一节）。
+
+#### 产物校验（2026-12-22，M7-8.3）
+
+```powershell
+# 1) 解包看有没有 ArkTS 字节码/页面
+Copy-Item build\out\arm64-v8a\entry-default-signed.hap $env:TEMP\x.zip
+Expand-Archive $env:TEMP\x.zip $env:TEMP\xhap -Force
+Get-ChildItem $env:TEMP\xhap -Recurse -Filter *.abc      # 应为空
+Get-ChildItem $env:TEMP\xhap -Recurse -Directory -Filter ets   # 应为空
+Get-Content $env:TEMP\xhap\resources\base\profile\main_pages.json  # 为 {}
+
+# 2) 启动日志按 pid 过滤，应只有 Cangjie runtime
+hdc shell "hilog -x | grep -E 'ArkTS|abc|jsEngine|EcmaVM' | grep <pid>"   # 应为空
+```
+
+结论：包内无 `.abc`、无 `ets/`，`module.json` 的 `srcEntry` 是 `ohos_app_cangjie_entry.MainAbility`，启动日志只有 `CANGJIE-RUNTIME: Cangjie runtime started`。
+唯一残留是 `libohos_app_cangjie_entry.so` 的 `DT_NEEDED` 里有 `libohos.ark_interop(.helper).so`——`ohos.arkui.component.common`、`custom_component`、`state_management`、甚至 `ui_ability` 的声明都引用它，属于当前 SDK 的 ArkUI FFI 面，业务代码没有使用 `JSContext`，运行期也不启动 JS 引擎。
+
+
+#### 主题 token 与对照基线（2026-12-22，M3-3.5）
+
+- `reddy_ui_core/theme_tokens.cj` 的深/浅两套 token 与 ArkTS `resources/{base,dark}/element/color.json` 逐项一致（bgPage/bgRail/bgSurface/border/text×3/accent/accentWash/success/warn/danger）；`resolveTokens(mode, systemDark)` 复用引擎 `resolveDark`，界面侧只有 `applyThemeMode` 一个入口。
+- 旧 `entry/src/main/cangjie/theme.cj`（只写死深色）已删除：它让状态色、终端行色在浅色主题下不跟随。
+- 坑：外层 `Column` 的 `backgroundColor(UI_TOKENS.bgPage)` 只在首帧求值，切深色后底部会留一条浅色带；色块必须挂在随 `themeVersion` 重建的节点上。
+- **对照基线受限**：ArkTS `entry` 的 `libohos_app_cangjie_entry.so` 只打 arm64-v8a，x86_64 模拟器上启动即报 `does not provide an export name 'cjSettingsEmpty'`（加载到退出后残留的 cjapp .so）。因此「同尺寸截图对照」必须在 arm64 真机上做，模拟器只能对照 cjapp 自身深浅两套。
+
+
+#### 键盘 / 安全区 / 手势区（2026-12-22，M3-3.4）
+
+实现：`entry/src/main/cangjie/window_avoid.cj` + `entry_view.cj` 外壳。
+
+- 窗口切 `setWindowLayoutFullScreen(true)`，页面根节点 `expandSafeArea(System|Cutout, Top|Bottom)` 铺满整屏；
+- 启动时读 `window.getWindowAvoidArea(TypeSystem/TypeNavigationIndicator)`，px→vp 后存模块级数值：
+  顶栏前补一条状态栏高度的底色条，底部导航胶囊下留出手势条高度（`8 + insetBottom`），多栏布局在列表末尾补同高度留白，保证列表可滚到底；
+- 订阅 `window.on(KeyboardHeightChange)`：键盘弹起时把底部留白清零。键盘避让本身走系统默认 RESIZE，实测（模拟器 Mate 80 Pro Max）密码框聚焦后输入框完整位于键盘上方、表单可继续滚动。
+
+两个实测坑（写在这里避免二次踩）：
+
+1. `window.setWindowSystemBarProperties(...)` 在模拟器上直接 SIGSEGV（`FFiOHOSWindowSetWindowSystemBarProperties` 里 `std::string::assign(nullptr)`），**不要调用**；`setWindowBackgroundColor` 对系统导航条无效。因此系统导航条底色跟随系统深浅色：应用深色 + 系统浅色时，手势条区域会留一条浅色带（ArkTS 版靠系统栏透明解决，仓颉 SDK 目前无可用通道）。
+2. 窗口回调与 `aboutToAppear` 里写 `@State` 不会驱动 `ForEach` 条目重建，读 `@StorageProp` 也拿不到窗口层写入的值；避让高度改为「模块级数值 + 构建时读」（`currentInsetTop()`），因为避让高度在窗口生命周期内稳定。需要随键盘变化的结构（例如隐藏 dock）应改用属性而非 `if` 分支。
+
+#### 双侧同尺寸截图基线（2026-12-22）
+
+参考截图入库：`docs/reference/arkts/` 与 `docs/reference/cjapp/`，各 8 张（4 个一级页 × 深浅两套，1320×2848）。
+
+抓图条件：ArkTS 版 `entry/build-profile.json5` 的 `cangjieOptions.abiFilters` 临时加 `x86_64` 后可在模拟器运行（之前只有 arm64，起不来），装了 cjapp 的机器需先 `devecocli run --uninstall` 再装参考版，两张图同一台设备、同一分辨率，可直接叠图比对。
+
+首次比对（连接页，light）得到 4 处差异：
+
+| 区域 | 差异 | 严重度 |
+| --- | --- | --- |
+| 顶栏 | 品牌图形：ArkTS 是兔子图标，cjapp 是圆角方块里的字母 R | medium |
+| 顶栏 | 状态胶囊：ArkTS 灰底、定宽；cjapp 白底、明显更宽 | medium |
+| 顶栏 | 主题按钮：ArkTS 空心圆环；cjapp 实心半圆 | medium |
+| 底部导航 | ArkTS 4 项（连接/终端/订阅/设置）线性图标；cjapp 5 项（多「键」）且图标完全不同 | high |
+
+另：ArkTS 设置页是「左侧竖排分区栏（外观/常规/诊断/日志/反馈/关于）+ 卡片分组 + 竖排 REDDY 水印」，cjapp 是单列滚动，结构差异大。以上差异项统一移交「UI 一致性」提案处理，本提案只保留功能验收。

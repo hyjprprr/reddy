@@ -74,36 +74,22 @@ func navHint(nav: String): String {
 
 func consoleLineColor(line: String): Int64 {
     if (line.startsWith(">")) {
-        return THEME_ACCENT
+        return UI_TOKENS.accent
     }
     if (line.startsWith("ERR")) {
-        return THEME_DANGER
+        return UI_TOKENS.danger
     }
-    return THEME_TEXT_PRIMARY
-}
-
-func navCellBg(nav: String, key: String): Int64 {
-    if (nav == key) {
-        return THEME_ACCENT_WASH
-    }
-    return THEME_BG_RAIL
-}
-
-func navCellFg(nav: String, key: String): Int64 {
-    if (nav == key) {
-        return THEME_ACCENT
-    }
-    return THEME_TEXT_TERTIARY
+    return UI_TOKENS.textPrimary
 }
 
 func statusColor(state: String): Int64 {
     if (state.startsWith("已连接")) {
-        return THEME_SUCCESS
+        return UI_TOKENS.success
     }
     if (state.startsWith("连接失败") || state == "端口无效") {
-        return THEME_WARN
+        return UI_TOKENS.warn
     }
-    return THEME_TEXT_TERTIARY
+    return UI_TOKENS.textTertiary
 }
 
 @Entry
@@ -340,6 +326,9 @@ class EntryView {
     @StorageProp["colorMode"]
     @Watch[onSystemColorChange]
     let systemColorMode: ColorMode = ColorMode.Light
+
+    /** 底部手势条高度（vp）：底部胶囊与列表用它让出手势区。 */
+    private let insetBottom: Int64 = currentInsetBottom()
 
     /** 窄屏隐藏侧栏、改用底部导航胶囊。 */
     @State
@@ -1878,7 +1867,7 @@ class EntryView {
         }
         .width(100.percent)
         .height(64)
-        .margin(top: 6, right: 12, bottom: 8, left: 12)
+        .margin(top: 6, right: 12, bottom: 8 + this.insetBottom, left: 12)
         .padding(top: 6, right: 4, bottom: 6, left: 4)
         .borderRadius(32)
         .backgroundColor(UI_TOKENS.bgSurface)
@@ -1892,6 +1881,12 @@ class EntryView {
             ForEach(this.themeKeyItems(),
                 itemGenerator: { v: Int64, idx: Int64 =>
                     Column() {
+            // 全屏布局：状态栏区域由这里补底色，顶栏从状态栏下方开始。
+            // 高度在构建时读取窗口避让值（窗口回调写不进可观察状态）。
+            Row()
+                .width(100.percent)
+                .height(currentInsetTop())
+                .backgroundColor(UI_TOKENS.bgSurface)
             this.topBar()
 
             Row() {
@@ -2059,20 +2054,34 @@ class EntryView {
             .width(100.percent)
             .layoutWeight(1)
 
+            // 多栏布局没有底部胶囊，单独补手势条留白，保证列表能滚到底
+            // （同样用属性而非 if 分支，保证 ForEach 复用条目时也能生效）
+            Row()
+                .width(100.percent)
+                .height(if (this.phoneDock) { 0 } else { this.insetBottom })
+                .backgroundColor(UI_TOKENS.bgPage)
+
+            // 键盘弹起时收起底部胶囊：窗口已随键盘收缩，胶囊留着只会压在键盘上
             if (this.phoneDock) {
                 this.dockBar()
             }
                     }
                     .width(100.percent)
                     .height(100.percent)
+                    // 底色与安全区扩展挂在随主题重建的节点上：外层 Column 只在首帧
+                    // 求值一次 UI_TOKENS，深色主题下会残留浅色底（底部露白条）。
+                    .backgroundColor(UI_TOKENS.bgPage)
+                    .expandSafeArea(types: [SafeAreaType.System, SafeAreaType.Cutout],
+                        edges: [SafeAreaEdge.Top, SafeAreaEdge.Bottom])
                 },
                 keyGenerator: { v: Int64, idx: Int64 => v.toString() })
         }
         .width(100.percent)
         .height(100.percent)
-        .backgroundColor(UI_TOKENS.bgPage)
         .onAreaChange({ oldArea, area => this.applyWidth(area.width.value) })
         .onAppear({ =>
+            // 冷启动基线打点：与 "Cangjie runtime started" 的时间差即首帧耗时（8.4）。
+            Hilog.info(1, "ReddyCJ", "first frame")
             this.folders = loadFolders()
             this.collapsedGroups = loadCollapsed()
             this.profiles = loadProfiles()

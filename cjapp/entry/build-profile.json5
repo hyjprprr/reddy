@@ -5,6 +5,7 @@
       "path": "./cjpm.toml",
       "abiFilters": [
         "arm64-v8a",
+        "x86_64",
         "x86_64"
       ],
       "checkDeviceTypes": false

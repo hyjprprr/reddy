@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry
+﻿package ohos_app_cangjie_entry
 
 import kit.AbilityKit.Want
 import kit.AbilityKit.UIAbility
@@ -25,6 +25,7 @@ class MainAbility <: UIAbility {
 
     public override func onWindowStageCreate(windowStage: WindowStage): Unit {
         Hilog.info(1, "ReddyCJ", "MainAbility onWindowStageCreate")
+        setupWindowAvoid()
         try {
             windowStage.loadContent("EntryView")
         } catch (err: Exception) {

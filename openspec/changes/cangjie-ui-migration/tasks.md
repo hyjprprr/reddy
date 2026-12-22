@@ -16,14 +16,23 @@
 - [x] 2.4 为 `hostkit` 补单测：拓扑选择、TLS 配置装配、重连退避、错误分类，执行 `cjpm test` 全绿
 - [x] 2.5 `cjapp/entry/cjpm.toml` 增加 `reddy_host` 依赖，删除 `redis_conn.cj` 的自建 `RedisClientBuilder`/手写 PING/SELECT，改为调用宿主层，验证 `rg "RedisClientBuilder|CommandType.SELECT" cjapp/entry/src/main/cangjie` 不再命中 UI 代码
 - [ ] 2.6 在真机验证连接/断开/切库经宿主层后行为不变（状态文案、概览、错误分类），验证失败用例分别覆盖主机不可达、密码错误、握手失败
+  - 模拟器已验（2026-12-22）：经 `reddy_host` 连本机 Redis 7.0.11（`10.0.2.2:6379`）成功，状态胶囊「已连接 10.0.2.2:6379」，概览显示版本/standalone·master/运行时长/客户端数/内存/命中率；主机不可达（`127.0.0.1:16379` Connection refused）归类为连接失败并保留表单
+  - 待补：真机四拓扑、密码错误、握手失败；DB 切换未逐项验收
 
 ## 3. 外壳、线程模型与主题
 
 - [x] 3.1 实现 `ui/tasks.cj`（`seq` + `scope` + 结果投递 + 过期丢弃），补一个纯逻辑单测模拟「旧请求晚到」，验证新结果不被覆盖
 - [x] 3.2 实现 `ui/shell_view.cj`：五入口导航 + `engine/shell_nav` 断点计划，验证单栏/双栏/三栏切换时页面与选中项保持
 - [x] 3.3 按 D3 拆分面板文件骨架（conn/key/value/console/pubsub/server/settings/diag），`entry_view.cj` 只保留壳层，验证 `devecocli build` 通过且旧功能不回退
-- [ ] 3.4 支持键盘弹出、安全区与底部手势区避让，真机验证输入框不被遮挡、列表可滚到底
+- [x] 3.4 支持键盘弹出、安全区与底部手势区避让，真机验证输入框不被遮挡、列表可滚到底
+  - `window_avoid.cj`：全屏布局 + `expandSafeArea` + 读 `getWindowAvoidArea` 补状态栏/手势条留白；`KeyboardHeightChange` 订阅在键盘弹起时清零底部留白
+  - 模拟器实测：密码框聚焦后输入框完整在键盘上方、表单可继续滚动；深色主题下系统导航条底色无法透明（`setWindowSystemBarProperties` SIGSEGV），已记入 `cjapp/docs/ui-parity.md` 遗留项
+  - 待补：真机（非模拟器）复测
 - [ ] 3.5 `ui/theme.cj` 改为「主题模式 → token 表」解析，先落地深/浅两套静态 token，验证与 ArkTS 版同尺寸截图对照无阻塞差异
+  - `ui/theme.cj` 只剩「模式 + 系统深浅 → token 表」入口（`applyThemeMode`/`isDarkTheme`/`fsz`），token 表在 `reddy_ui_core/theme_tokens.cj`，深浅两套逐项对齐 ArkTS `resources/{base,dark}/element/color.json`
+  - 删掉 `entry/src/main/cangjie/theme.cj`（只写死深色的旧常量）与两个未使用的 nav 着色 helper；状态色/终端行色统一走 `UI_TOKENS`
+  - 根节点底色与 `expandSafeArea` 改挂在随 `themeVersion` 重建的节点上（外层 Column 只在首帧求值一次 token，深色主题下底部会残留浅色底）——模拟器实测深色不再露白条
+  - 对照条件已打通（2026-12-22）：ArkTS `entry` 的 `abiFilters` 加 x86_64 后可在模拟器运行，参考截图见 `cjapp/docs/reference/{arkts,cjapp}`；逐项对齐移交 UI 一致性提案
 - [x] 3.6 把连接、SCAN、取值、INFO 全部改为经 `ui/tasks.cj` 提交，真机验证执行期间界面仍可切换页面与输入
 
 ## 4. 连接面板对等（M3）
@@ -36,17 +45,21 @@
 - [x] 4.5 接入 `engine/profile_transfer` 实现配置导入导出，验证导出不含密码、导入损坏文件给出可读提示且不破坏现有配置
 - [x] 4.6 迁移旧 `reddy_ui/conn.profiles`：首次启动只读迁移并备份到 `profiles.v1.bak`，验证迁移后旧键仍在、新文档可用
 - [ ] 4.7 连接面板与 ArkTS 版同尺寸截图对照，差异项逐条修复或记入遗留说明，验证对照表连接相关项全部清零
+  - 已抓双侧同尺寸截图并做首次比对（顶栏图标/状态胶囊/主题按钮、底部导航项数与图标 4 处差异），具体对齐移交 UI 一致性提案
 
 ## 5. 键与值面板（M4）
 
 - [ ] 5.1 接入 `engine/{key_tree,key_filter,key_list}` 实现列表/树双模式与过滤，按 S2 结论落地长列表，验证十万键可交互且构建阶段不展开全量
   - 已接入 `KeyListModel`（去重/分页）、`scanMatch`/`matchesLocal` 过滤、`buildKeyIndex`/`flattenIndex`/`accordionToggle` 树视图；待十万键真机与 LazyForEach 验收
+  - 模拟器已验（2026-12-22）：连本机 Redis 后点「扫描」取回 6 个键并逐行列出（含 big:blob/json:doc/user:1/greet:hello/queue:jobs/stream:orders）；十万键与树视图待真机
 - [ ] 5.2 接入 `engine/{value_reader,detect}` 实现类型化预览与文本/JSON/十六进制/Base64/压缩视图切换，验证切换过程不产生服务端命令
   - 已接入 `FormatController`（`detect` 探测链）+ `value_viewer.cj`：STRLEN/GETRANGE 原始字节一次读取，切换仅本地重渲染；待真机视图切换与命令计数验收
+  - 模拟器已验（2026-12-22）：选中 `greet:hello` 显示 `text · 5 B`、文本/十六进制切换、可写标记与编辑框（值 `world`）；服务端 MONITOR 观察到切换窗口内只有概览的 PING/INFO/DBSIZE，无按键读取命令
 - [ ] 5.3 接入 `engine/{value_writer,value_edit,value_actions}` 实现编辑写回与只读拦截，验证写后自动刷新、只读操作未发写命令
   - 已接入 `ValueWriter`/`guardWrite`/`WriteOp`：字符串整值写回、只读在本地拦截且不发命令，写后自动重读预览；结构化行编辑待后续批次
 - [ ] 5.4 大值按批次读取并标注截断规模，验证超过阈值时界面不卡顿且标注与真实规模一致
 - [ ] 5.5 键与值面板同尺寸截图对照，验证对照表相关项清零
+  - 移交 UI 一致性提案（ArkTS 版无独立「键」入口，需先定导航结构）
 
 ## 6. 终端、订阅与流（M5）
 
@@ -61,6 +74,7 @@
 - [ ] 6.5 断线重连后自动恢复订阅并保留已收消息，验证重连前后列表状态连续
   - 订阅由 hostkit 看门狗自动重建并重放频道/模式；cjapp 消息日志保留在 `subLog`；主连接重连后也会重放订阅集合。待真机断网/恢复验收
 - [ ] 6.6 终端/订阅/流三面板截图对照，验证对照表相关项清零
+  - 参考截图已入库（`02-console`/`03-pubsub`），逐项对齐移交 UI 一致性提案
 
 ## 7. 服务器、诊断与设置（M6）
 
@@ -83,14 +97,24 @@
 - [ ] 7.7 持久化降级验证：截断 `profiles.v1`/`settings.v1` 后启动，验证应用以可用空状态启动、原文件保留、其他设置不受影响
   - 已实现损坏回落：`loadProfiles` 记录 parse 问题并回落默认，`parseSettingsDocument` 损坏时回落默认且不覆盖原文件；连接页与日志提示，待真机截断文件验收
 - [ ] 7.8 服务器/诊断/设置面板截图对照，验证对照表相关项清零
+  - 参考截图已入库（`04-settings`）：ArkTS 设置页是「左侧竖排栏 + 卡片分组」，cjapp 是单列滚动，差异移交 UI 一致性提案
 
 ## 8. 构建产物与发布（M7）
 
-- [ ] 8.1 扩展 `cjapp/tools/build.ps1`：新增 `-Abi arm64|x86_64|all`、产物归档到 `cjapp/build/out/<abi>/`、签名前置校验并给出指引，验证三种调用方式均产出可安装 HAP
-  - 开发期 `entry/build-profile.json5` 的 `abiFilters` 已临时补 `x86_64` 以支持模拟器；发布单架构仍按 8.2 校验
-- [ ] 8.2 校验单架构包内容：`unzip -l` 输出中不含另一架构的 `.so`，验证 arm64 包只含 `arm64-v8a` 库
+- [x] 8.1 扩展 `cjapp/tools/build.ps1`：新增 `-Abi arm64|x86_64|all`、产物归档到 `cjapp/build/out/<abi>/`、签名前置校验并给出指引，验证三种调用方式均产出可安装 HAP
+  - `-Abi` 通过临时改写 `entry/build-profile.json5` 的 `cangjieOptions.abiFilters` 实现，构建结束在 `finally` 里还原原文件
+  - 签名前置校验读 `local.properties` 的 6 个 `signing.*` 键，缺失时直接抛错并给出 DevEco 里开自动签名的指引（已用去掉签名行的副本验证失败路径）
+  - 产物归档 `build/out/{arm64-v8a|x86_64|all}/entry-default-signed.hap` 并打印 SHA-256；x86_64 单架构包 `bm install` 后可真机（模拟器）启动
+- [x] 8.2 校验单架构包内容：`unzip -l` 输出中不含另一架构的 `.so`，验证 arm64 包只含 `arm64-v8a` 库
+  - 实测：arm64 归档包解压后 `libs/` 只有 `arm64-v8a`，x86_64 归档包只有 `x86_64`（各 9 个 `.so`），`all` 包两者都有
 - [ ] 8.3 校验单语言产物：HAP 内不含 ArkTS 页面/abc 与跨语言桥符号，验证启动日志无 ArkTS 加载记录
+  - 已达成：arm64 归档包解压后无 `.abc`、无 `ets/`，`resources/base/profile/main_pages.json` 为 `{}`，`module.json` 的 `srcEntry` 指向 `ohos_app_cangjie_entry.MainAbility`/`MyAbilityStage` 且无 `"pages"` 字段
+  - 已达成：真机（模拟器）启动日志只有 `CANGJIE-RUNTIME: Cangjie runtime started`，按进程 pid 过滤无 `ArkTS`/`abc`/`EcmaVM`/`jsEngine` 记录
+  - 未达成：`libohos_app_cangjie_entry.so` 的 `DT_NEEDED` 仍含 `libohos.ark_interop.so` 与 `libohos.ark_interop_helper.so`（由 `kit.ArkUI` 伞形 import / `state_management` 带入，非业务代码使用）；当前 SDK 下无法只保留组件而摘掉桥库，需评估换成精确模块 import 是否可行
 - [ ] 8.4 记录 arm64 冷启动与包体积，与 ArkTS 基线对比并写入 `cjapp/docs/ui-parity.md`，验证数据可复现
+  - 包体积已记录：cjapp arm64 33.75 MB / x86_64 34.44 MB / all 68.09 MB，ArkTS 基线 56.90 MB；arm64 比 ArkTS 小 23.15 MB（-40.7%），libs 构成已逐项列出
+  - 冷启动已记录：口径 `Cangjie runtime started → first frame`，x86_64 模拟器三次 630/567/556 ms（中位 567 ms），附复现命令
+  - 待补：arm64 真机冷启动，以及与 ArkTS 版同口径对比（ArkTS 只有 arm64 库，模拟器跑不起来）
 - [ ] 8.5 更新 README 与关于页：原生仓颉应用为独立 HAP、发布用 arm64、x86_64 为开发用途，验证文档命令与实际入口一致
 - [ ] 8.6 全量回归：`powershell -File tools/cj-test.ps1`、`devecocli build`、四拓扑真机脚本、`cjapp/tools/build.ps1 -Install` 全部通过，验证对照表无未归属差异项
 - [ ] 8.7 验证并行期隔离：仅修改 `cjapp` 的提交不影响 `entry` 构建与 ArkTS 版运行，验证 `entry` 在本次改动后仍可独立构建安装

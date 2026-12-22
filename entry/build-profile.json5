@@ -4,8 +4,11 @@
     "cangjieOptions": {
       "path": "./cjpm.toml",
       "abiFilters": [
-        "arm64-v8a"
+        "arm64-v8a",
+        "x86_64"
       ],
+      // 开发期额外带 x86_64：模拟器上跑 ArkTS 参考版做同尺寸截图对照（2026-12-22 实测可用），
+      // 发布仍只取 arm64-v8a。
       // 不收集 SDK 运行时库：真机系统已提供 libcangjie-runtime.so 与
       // libohos.ark_interop.so；SDK 里的是 14 KB 的 mock 存根，打进包会因缺符号
       // 让整个仓颉模块加载失败。模拟器镜像通常没有这些系统库，仓颉功能需真机验证。
