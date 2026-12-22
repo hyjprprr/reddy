@@ -64,14 +64,18 @@
 
 ## 7. 服务器、诊断与设置（M6）
 
-- [ ] 7.1 接入 `engine/{server_info,server_trend}` 实现概览与指标趋势，刷新间隔非法时回落默认值并提示，验证两种刷新间隔下界面更新正确
+- [x] 7.1 接入 `engine/{server_info,server_trend}` 实现概览与指标趋势，刷新间隔非法时回落默认值并提示，验证两种刷新间隔下界面更新正确
   - 已接入 `parseInfo`/`ServerTrend`：连接页概览、手动刷新、30 次内存采样 sparkline；设置面板的刷新间隔已驱动定时采样
+  - 集群模式补 `CLUSTER NODES` → `parseClusterNodes`，概览显示节点数与主节点数（模拟器启动验证）
 - [ ] 7.2 接入 `engine/{data_self_check,issue_model}` 实现诊断页与自检报告，验证自检结果可复制且失败项有原因
   - 已接入 `runFormatSelfCheck` + `DataSelfCheck`（设置页运行，逐项通过/失败与失败分类）；报告复制与 `issue_model` 反馈页待 7.6
 - [ ] 7.3 接入 `engine/settings_model` 实现设置页（外观、字体缩放、显示偏好、阈值、危险操作确认），验证修改即时生效并跨重启保持
-  - 已接入 `redis_easy_settings/settings.v1` 与设置面板：选项校验/三层解析/重置外观/刷新间隔定时生效/损坏回落；主题与字号的视觉接线、阈值接 `FormatLimits` 待 7.4
-- [ ] 7.4 主题支持「跟随系统」并监听系统深浅色变化，验证切换系统主题后应用无需重启即变化
-  - 已试做「UI_TOKENS 可切换 + themeVersion 强制重绘」，但构建在 `CompileCangjie` 阶段卡住 8 分钟无输出，改动未验证，详见 `cjapp/docs/build-issues.md`；明日先复现/回退再继续
+  - 已接入 `redis_easy_settings/settings.v1` 与设置面板：选项校验/三层解析/重置外观/刷新间隔定时生效/损坏回落
+  - 主题/字号已真正驱动 UI（`applyThemeMode` + `fsz()` 全局字号倍率）；阈值已接 `ValueViewer.setLimits` → `FormatLimits`
+  - 危险操作确认已接 `needsConfirm`：危险命令需再次执行同一条命令才下发；时间/二进制偏好仍未影响值渲染
+- [x] 7.4 主题支持「跟随系统」并监听系统深浅色变化，验证切换系统主题后应用无需重启即变化
+  - 已用 `Environment.envProp("colorMode")` + `@StorageProp`/`@Watch` 驱动深浅切换；`themeVersion` 作为 key 重建整棵 UI 树，确保全局 `UI_TOKENS` 重新求值
+  - 模拟器上顶栏主题按钮可在浅/深间即时切换，设置页「跟随系统/浅色/深色」同步生效并持久化；构建卡死问题根因见 `cjapp/docs/build-issues.md`
 - [ ] 7.5 实现日志页与保留上限淘汰，验证超限后条数与设置一致、最旧记录被淘汰
   - 已接入 `LogBuffer`（上限 400、FIFO 淘汰）并在设置页展示/清空；连接、发布、设置、自检事件已记录；日志条数尚未做成可配置项
 - [ ] 7.6 实现反馈与关于页（含架构与依赖说明），验证反馈失败保留输入并显示可读原因、关于页无「逐步迁移」等过时表述
@@ -83,6 +87,7 @@
 ## 8. 构建产物与发布（M7）
 
 - [ ] 8.1 扩展 `cjapp/tools/build.ps1`：新增 `-Abi arm64|x86_64|all`、产物归档到 `cjapp/build/out/<abi>/`、签名前置校验并给出指引，验证三种调用方式均产出可安装 HAP
+  - 开发期 `entry/build-profile.json5` 的 `abiFilters` 已临时补 `x86_64` 以支持模拟器；发布单架构仍按 8.2 校验
 - [ ] 8.2 校验单架构包内容：`unzip -l` 输出中不含另一架构的 `.so`，验证 arm64 包只含 `arm64-v8a` 库
 - [ ] 8.3 校验单语言产物：HAP 内不含 ArkTS 页面/abc 与跨语言桥符号，验证启动日志无 ArkTS 加载记录
 - [ ] 8.4 记录 arm64 冷启动与包体积，与 ArkTS 基线对比并写入 `cjapp/docs/ui-parity.md`，验证数据可复现

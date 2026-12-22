@@ -69,9 +69,9 @@
 
 | 能力项 | ArkTS | cjapp M2 | 里程碑 |
 | --- | --- | --- | --- |
-| 五入口导航（连接/键/终端/订阅/设置） | ✔ | ◐（左侧 rail 固定） | M3 |
+| 五入口导航（连接/键/终端/订阅/设置） | ✔ | ✔（窄屏底部 dock / 宽屏左侧 rail） | M3 |
 | 单栏/双栏/三栏断点布局 | ✔（Breakpoints/ShellNav） | ✘（固定 rail+内容） | M3 |
-| 顶部胶囊（库/状态/主题）与底部 dock | ✔（ShellParts） | ✘ | M3/M6 |
+| 顶部胶囊（库/状态/主题）与底部 dock | ✔（ShellParts） | ◐（状态胶囊 + 主题按钮 + 底部 dock；库选择与库胶囊待补） | M3/M6 |
 | 键盘弹出、安全区、手势区避让 | ✔ | ✘ | M3 |
 
 ### 4.2 连接
@@ -134,7 +134,7 @@
 | --- | --- | --- | --- |
 | 概览指标卡 | ✔（ServerPane） | ✔（连接页 INFO 概览 + 手动刷新） | M6 |
 | 指标趋势 | ✔（ServerTrend） | ✔（30 次内存采样 sparkline） | M6 |
-| keyspace / cluster 节点 | ✔ | ◐（非空 DB 计数；cluster 节点未接入） | M6 |
+| keyspace / cluster 节点 | ✔ | ✔（非空 DB 计数 + `CLUSTER NODES` 节点/主节点数） | M6 |
 
 ### 4.8 诊断
 
@@ -147,11 +147,11 @@
 
 | 能力项 | ArkTS | cjapp 现状 | 里程碑 |
 | --- | --- | --- | --- |
-| 主题模式（深/浅/跟随系统） | ✔（ThemeStore/ThemeMode） | ◐（选择已持久化；UI token 仍固定深色，待 7.4） | M6 |
-| 字体缩放 | ✔（FontScale） | ◐（偏好已持久化，UI 字号尚未接线） | M6 |
-| 显示偏好（时间/二进制/字节阈值） | ✔ | ◐（时间/二进制已持久化；阈值未接 FormatLimits） | M6 |
+| 主题模式（深/浅/跟随系统） | ✔（ThemeStore/ThemeMode） | ✔（token 即时切换 + 跟随系统 @StorageProp，模拟器验收） | M6 |
+| 字体缩放 | ✔（FontScale） | ✔（`fsz()` 全局倍率，改设置即时重排） | M6 |
+| 显示偏好（时间/二进制/字节阈值） | ✔ | ◐（时间/二进制已持久化；阈值已接 FormatLimits，值渲染偏好待接） | M6 |
 | 刷新间隔（非法回落） | ✔（RefreshInterval） | ✔（`parseRefreshSeconds` 校验 + 定时 INFO 刷新） | M6 |
-| 只读/危险操作确认 | ✔（CommandGuard/SettingsModel） | ◐（只读开关生效；危险确认已持久化未接命令守卫） | M6 |
+| 只读/危险操作确认 | ✔（CommandGuard/SettingsModel） | ✔（只读拦截 + `needsConfirm` 二次执行确认） | M6 |
 | 握姿/运动开关 | ✔（GripStore/motion） | ✘ | M6（可选） |
 | 日志页与上限淘汰 | ✔（LogView/LogCenter） | ✔（LogBuffer 400 条 FIFO，设置页展示/清空） | M6 |
 | 反馈与关于 | ✔（IssueService） | ✔（issues 列表/过滤/失败原因 + 版本与架构说明） | M6 |
@@ -209,3 +209,15 @@
 - 自动重连状态机（断线后自动退避重试）已接入单次 1.5s 退避，尚无多轮指数退避。
 - 截图对照需同尺寸 ArkTS 基线，另安排。
 - HUKS 密码重连需真机首次输入密码后重启验证；当前构建与启动已通过。
+## 8. 模拟器样式对齐（2026-12-22）
+
+本轮不依赖真机，在 Mate 80 Pro Max 模拟器（x86_64，127.0.0.1:5555）完成：
+
+- 修复 9 个 UI 源文件的中文乱码/BOM（根因与自检命令见 `build-issues.md`），构建从「卡 15 分钟失败」恢复为 ~10 秒。
+- 外壳重做：48/52vp 顶栏（品牌标 + 标题 + 状态胶囊 + 主题按钮）、窄屏底部导航胶囊、宽屏保留左侧 rail；页面底色/卡片/分隔线全部走 `ThemeTokens`。
+- 连接页改为「列表优先」：空态 + “新建连接” 按钮；`+ 连接` 进入表单，连接成功后回到列表；表单宽度自适应，不再横向溢出。
+- 主题/字号：`applyThemeMode(mode, systemDark)` + `fsz()` 全局面板字号；`themeVersion` 变化时按 key 重建 UI 树，解决全局 token 非响应式导致只换 glyph 不换色的问题。
+- 设置项接线：字节阈值 → `ValueViewer.setLimits` → `FormatLimits`；危险命令 → `needsConfirm` 二次执行确认；集群概览补节点统计。
+- 构建配置：`abiFilters` 临时加入 `x86_64` 供模拟器；发布单架构仍留给 8.1/8.2。
+
+仍未对齐（需后续）：边缘到边缘沉浸式状态栏/手势区避让、库选择胶囊、键列表类型着色与复制、结构化单元格编辑、自检报告复制（Cangjie SDK 暂无 pasteboard）。

@@ -14,7 +14,11 @@ import ohos_app_cangjie_entry.ui.PlaceholderPane
 import ohos_app_cangjie_entry.ui.PubSubPane
 import ohos_app_cangjie_entry.ui.SettingsPane
 import ohos_app_cangjie_entry.ui.UiTaskRunner
+import ohos_app_cangjie_entry.ui.UI_TOKENS
+import ohos_app_cangjie_entry.ui.applyFontScale
 import ohos_app_cangjie_entry.ui.applyThemeMode
+import ohos_app_cangjie_entry.ui.connStatusColor
+import ohos_app_cangjie_entry.ui.fsz
 import reddy_engine.*
 import reddy_engine.format.{formatBytes, F_TEXT, FormatState}
 import reddy_host.StreamKeyStat
@@ -24,8 +28,11 @@ import std.collection.ArrayList
 import std.time.DateTime
 
 /**
- * 搴旂敤澶栧３锛圡2锛夛細瀵艰埅 + 杩炴帴椤靛凡缁忔槸鍙敤鐨勪細璇濋潰鏉裤€? *
- * 杩炴帴椤碉細寤鸿繛/鏂紑銆丏B 鍒囨崲銆佸疄渚嬫瑙堛€佹渶杩戣繛鎺ワ紙preferences 鎸佷箙鍖栵級銆? * 鍏朵綑闈㈡澘浠嶆槸鍗犱綅锛屾寜閲岀▼纰戦€愪釜鏇挎崲銆? */
+ * 应用外壳：导航 + 连接页已经是可用的会话面板。
+ *
+ * 连接页：建连/断开、DB 切换、实例概览、最近连接（preferences 持久化）。
+ * 其余面板按里程碑逐个替换。
+ */
 
 let NAV_CONN: String = "conn"
 let NAV_KEYS: String = "keys"
@@ -35,34 +42,34 @@ let NAV_SETTINGS: String = "settings"
 
 func navTitle(nav: String): String {
     if (nav == NAV_CONN) {
-        return "杩炴帴"
+        return "连接"
     }
     if (nav == NAV_KEYS) {
-        return "閿?
+        return "键"
     }
     if (nav == NAV_CONSOLE) {
-        return "缁堢"
+        return "终端"
     }
     if (nav == NAV_PUBSUB) {
-        return "璁㈤槄 / 鍙戝竷"
+        return "订阅 / 发布"
     }
-    return "璁剧疆"
+    return "设置"
 }
 
 func navHint(nav: String): String {
     if (nav == NAV_KEYS) {
-        return "杩炴帴鍚庣敤 SCAN 娴忚閿┖闂淬€?
+        return "连接后用 SCAN 浏览键空间。"
     }
     if (nav == NAV_CONSOLE) {
-        return "鍛戒护琛屻€佸巻鍙蹭笌蹇嵎閿皢鍦ㄨ繖閲岄噸寤恒€?
+        return "命令行、历史与快捷键。"
     }
     if (nav == NAV_PUBSUB) {
-        return "棰戦亾璁㈤槄涓?Stream 娑堣垂缁勫皢鍦ㄨ繖閲岄噸寤恒€?
+        return "频道订阅与 Stream 消费组。"
     }
     if (nav == NAV_SETTINGS) {
-        return "涓婚銆佹樉绀哄亸濂戒笌鎻″Э寮€鍏冲皢鍦ㄨ繖閲岄噸寤恒€?
+        return "主题、显示偏好与握姿开关。"
     }
-    return "杩炴帴鍒楄〃銆佸簱鍒囨崲涓庡疄渚嬫瑙堝皢鍦ㄨ繖閲岄噸寤恒€?
+    return "连接列表、库切换与实例概览。"
 }
 
 func consoleLineColor(line: String): Int64 {
@@ -90,10 +97,10 @@ func navCellFg(nav: String, key: String): Int64 {
 }
 
 func statusColor(state: String): Int64 {
-    if (state.startsWith("宸茶繛鎺?)) {
+    if (state.startsWith("已连接")) {
         return THEME_SUCCESS
     }
-    if (state.startsWith("杩炴帴澶辫触") || state == "绔彛鏃犳晥") {
+    if (state.startsWith("连接失败") || state == "端口无效") {
         return THEME_WARN
     }
     return THEME_TEXT_TERTIARY
@@ -133,7 +140,7 @@ class EntryView {
     var dbText: String = "0"
 
     @State
-    var stateText: String = "鏈繛鎺?
+    var stateText: String = "未连接"
 
     @State
     var detailText: String = ""
@@ -329,6 +336,19 @@ class EntryView {
     @State
     var themeVersion: Int64 = 0
 
+    /** 系统深浅色（@StorageProp 订阅 Environment 绑定），用于「跟随系统」。 */
+    @StorageProp["colorMode"]
+    @Watch[onSystemColorChange]
+    let systemColorMode: ColorMode = ColorMode.Light
+
+    /** 窄屏隐藏侧栏、改用底部导航胶囊。 */
+    @State
+    var phoneDock: Bool = true
+
+    /** 连接页当前是否处于「新建/编辑连接」表单态。 */
+    @State
+    var composingForm: Bool = false
+
     @State
     var diagLines: ArrayList<String> = ArrayList<String>()
 
@@ -376,6 +396,7 @@ class EntryView {
     private var publishLog: ArrayList<PublishReceipt> = ArrayList<PublishReceipt>()
     private let serverTrendModel: ServerTrend = ServerTrend()
     private var pendingSnapshot: ?ServerSnapshot = None
+    private var pendingClusterNodes: Array<ClusterNodeView> = Array<ClusterNodeView>()
     private var settingsDoc: SettingsDocument = SettingsDocument()
     private var refreshSeconds: Int64 = 0
     private var lastRefreshMs: Int64 = 0
@@ -387,7 +408,8 @@ class EntryView {
     private let keyModel: KeyListModel = KeyListModel()
     private var expandedPaths: Array<String> = Array<String>()
 
-    // 鍚庡彴 SCAN 缁撴灉鏆傚瓨锛堝伐浣滅嚎绋嬪啓銆乿sync 鎺掔┖鍚庡湪 UI 绾跨▼璇诲彇锛夈€?    private var pendingKind: String = ""
+    // 后台 SCAN 结果暂存（工作线程写、vsync 排空后在 UI 线程读取）。
+    private var pendingKind: String = ""
     private var pendingExact: String = ""
     private var pendingCursor: String = ""
     private var pendingKeys: ArrayList<String> = ArrayList<String>()
@@ -398,6 +420,8 @@ class EntryView {
     private var pendingRawType: String = ""
     private var pendingConsole: ?ConsoleExecution = None
     private var pendingConsoleLine: String = ""
+    /** 危险命令二次确认：记住上一次待确认的原文，再执行一次才真正下发。 */
+    private var pendingDangerCommand: String = ""
     private var reconnectInFlight: Bool = false
 
     private func applyProfile(profile: ConnProfile): Unit {
@@ -414,14 +438,15 @@ class EntryView {
     private func doConnect(): Unit {
         let port = parsePortText(this.port)
         if (port == 0) {
-            this.stateText = "绔彛鏃犳晥"
+            this.stateText = "端口无效"
             this.detailText = ""
             return
         }
         let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
-        this.stateText = "杩炴帴涓€?
+        this.stateText = "连接中…"
         this.detailText = ""
-        // 杩炴帴 + INFO + DBSIZE 鏀惧埌鍚庡彴绾跨▼锛孶I 绾跨▼鍙礋璐ｆ彁浜や笌灞曠ず銆?        this.submitTask("conn:open", { =>
+        // 连接 + INFO + DBSIZE 放到后台线程，UI 线程只负责提交与展示。
+        this.submitTask("conn:open", { =>
             let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
             if (failure.size > 0) {
                 return "ERR|" + failure
@@ -435,7 +460,7 @@ class EntryView {
         })
     }
 
-    /** 鍚庡彴浠诲姟缁撴灉鍥炰富绾跨▼鍚庣殑搴旂敤锛堢敱 vsync 婊寸瓟椹卞姩锛夈€?*/
+    /** 后台任务结果回主线程后的应用（由 vsync 滴答驱动）。 */
     private func drainTasks(): Unit {
         this.tasks.drain({ token, value =>
             if (token.scope == "conn:open") {
@@ -450,7 +475,7 @@ class EntryView {
                 this.applyPreview()
             } else if (token.scope == "keys:preview:save") {
                 if (value == "OK") {
-                    this.previewNote = "宸插啓鍏?" + this.selectedKey
+                    this.previewNote = "已写入 " + this.selectedKey
                     this.selectKey(this.selectedKey)
                 } else {
                     this.previewNote = value
@@ -476,7 +501,7 @@ class EntryView {
                 if (value.startsWith("OK|")) {
                     this.applyConnResult(value)
                 } else {
-                    this.stateText = "閲嶈繛澶辫触"
+                    this.stateText = "重连失败"
                 }
             }
         })
@@ -485,7 +510,7 @@ class EntryView {
         if (this.conn.lostConnection) {
             this.conn.lostConnection = false
             this.conn.connected = false
-            this.stateText = "杩炴帴宸叉柇寮€锛屾鍦ㄩ噸杩炩€?
+            this.stateText = "连接已断开，正在重连…"
             this.detailText = ""
             this.autoReconnect()
         }
@@ -494,14 +519,14 @@ class EntryView {
         }
     }
 
-    /** 鏂嚎鍚庤嚜鍔ㄩ噸杩炰竴娆★紙閫€閬?1.5s锛夛紱鐢ㄥ綋鍓嶈〃鍗?+ 鎷撴墤 + TLS 閲嶅缓浼氳瘽銆?*/
+    /** 断线后自动重连一次（退避 1.5s）；用当前表单 + 拓扑 + TLS 重建会话。 */
     private func autoReconnect(): Unit {
         if (this.reconnectInFlight) {
             return
         }
         let port = parsePortText(this.port)
         if (port == 0) {
-            this.stateText = "杩炴帴宸叉柇寮€"
+            this.stateText = "连接已断开"
             return
         }
         this.reconnectInFlight = true
@@ -523,18 +548,19 @@ class EntryView {
 
     private func applyConnResult(value: String) {
         if (value.startsWith("ERR|")) {
-            this.stateText = "杩炴帴澶辫触锛?{value[4..]}"
+            this.stateText = "连接失败：${value[4..]}"
             this.detailText = ""
             this.logEvent("E", "conn", this.stateText)
             return
         }
         let parts = value.split("|")
         if (parts.size < 4) {
-            this.stateText = "杩炴帴澶辫触锛氱粨鏋滃紓甯?
+            this.stateText = "连接失败：结果异常"
             return
         }
-        this.stateText = "宸茶繛鎺?${parts[1]}"
-        this.detailText = "${parts[2]} 路 keys=${parts[3]}"
+        this.stateText = "已连接 ${parts[1]}"
+        this.detailText = "${parts[2]} · keys=${parts[3]}"
+        this.composingForm = false
         let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
             this.password)
         this.profiles = upsertProfile(this.profiles, profile)
@@ -546,50 +572,51 @@ class EntryView {
 
     private func doDisconnect(): Unit {
         if (!this.conn.connected) {
-            this.stateText = "鏈繛鎺?
+            this.stateText = "未连接"
             this.detailText = ""
             return
         }
         this.conn.close()
         this.pubsub.close()
-        this.stateText = "鏈繛鎺?
+        this.stateText = "未连接"
         this.detailText = ""
         this.serverLines = ArrayList<String>()
         this.serverTrend = ""
         this.serverTrendModel.clear()
-        this.logEvent("I", "conn", "宸叉柇寮€杩炴帴")
+        this.logEvent("I", "conn", "已断开连接")
     }
 
     private func doSelectDb(db: Int64): Unit {
         if (db < 0) {
-            this.stateText = "DB 搴忓彿鏃犳晥"
+            this.stateText = "DB 序号无效"
             return
         }
         this.dbText = db.toString()
         if (!this.conn.connected) {
-            this.stateText = "鏈繛鎺?
+            this.stateText = "未连接"
             return
         }
         let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), db, this.password)
         let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
         if (failure.size > 0) {
-            this.stateText = "杩炴帴澶辫触锛?{failure}"
+            this.stateText = "连接失败：${failure}"
             return
         }
         saveCredential(credentialRef(profile), profile.password)
         this.conn.setReadOnly(this.readOnly)
-        this.stateText = "宸茶繛鎺?${profile.label()}"
-        this.detailText = "${this.conn.serverSummary()} 路 keys=${this.conn.dbsize()}"
+        this.stateText = "已连接 ${profile.label()}"
+        this.detailText = "${this.conn.serverSummary()} · keys=${this.conn.dbsize()}"
     }
 
     private func loadAndConnect(profile: ConnProfile): Unit {
         this.applyProfile(profile)
+        this.composingForm = true
         this.doConnect()
     }
 
     private func scanFirst(): Unit {
         if (!this.conn.connected) {
-            this.stateText = "鏈繛鎺?
+            this.stateText = "未连接"
             return
         }
         let pattern = scanMatch(this.scanPattern.trimAscii())
@@ -604,7 +631,7 @@ class EntryView {
 
     private func scanMore(): Unit {
         if (!this.conn.connected) {
-            this.stateText = "鏈繛鎺?
+            this.stateText = "未连接"
             return
         }
         if (this.scanCursor == "0") {
@@ -638,7 +665,7 @@ class EntryView {
         this.rebuildKeyViews()
     }
 
-    /** 閲嶆柊璁＄畻鍒楄〃 / 鏍戜袱绉嶈鍥撅細鍏堟寜褰撳墠杈撳叆鏈湴杩囨护锛屽啀鎸夊睍寮€闆嗗悎鎽婂钩鐩綍鏍戙€?*/
+    /** 重新计算列表 / 树两种视图：先按当前输入本地过滤，再按展开集合摊平目录树。 */
     private func rebuildKeyViews(): Unit {
         let rows = this.currentKeyRows()
         let flat = ArrayList<String>()
@@ -721,6 +748,15 @@ class EntryView {
                 return "ERR|" + info
             }
             this.pendingSnapshot = Some(parseInfo(info))
+            this.pendingClusterNodes = Array<ClusterNodeView>()
+            if (this.connMode == "cluster") {
+                let nodeArgs = ArrayList<String>()
+                nodeArgs.add("NODES")
+                let nodesText = this.conn.run("CLUSTER", nodeArgs)
+                if (!nodesText.startsWith("ERR")) {
+                    this.pendingClusterNodes = parseClusterNodes(nodesText)
+                }
+            }
             return "OK"
         })
     }
@@ -733,11 +769,20 @@ class EntryView {
             case Some(snapshot) =>
                 let lines = ArrayList<String>()
                 let version = if (snapshot.version.size > 0) { snapshot.version } else { "unknown" }
-                lines.add("Redis ${version} 路 ${snapshot.mode} 路 ${snapshot.role}")
-                lines.add("杩愯 ${snapshot.uptimeSeconds}s 路 瀹㈡埛绔?${snapshot.connectedClients} 路 鍓湰 ${snapshot.replicas}")
-                lines.add("鍐呭瓨 ${formatBytes(snapshot.usedMemory)} / ${formatBytes(snapshot.maxMemory)} 路 纰庣墖鐜?${fmtRatio(snapshot.memFragmentation)}")
-                lines.add("鍛戒腑鐜?${fmtPercent(snapshot.hitRate)} 路 hits ${snapshot.hits} / misses ${snapshot.misses}")
-                lines.add("闈炵┖ DB ${visibleKeyspaces(snapshot.keyspaces.toArray()).size} 涓?)
+                lines.add("Redis ${version} · ${snapshot.mode} · ${snapshot.role}")
+                lines.add("运行 ${snapshot.uptimeSeconds}s · 客户端 ${snapshot.connectedClients} · 副本 ${snapshot.replicas}")
+                lines.add("内存 ${formatBytes(snapshot.usedMemory)} / ${formatBytes(snapshot.maxMemory)} · 碎片率 ${fmtRatio(snapshot.memFragmentation)}")
+                lines.add("命中率 ${fmtPercent(snapshot.hitRate)} · hits ${snapshot.hits} / misses ${snapshot.misses}")
+                lines.add("非空 DB ${visibleKeyspaces(snapshot.keyspaces.toArray()).size} 个")
+                if (this.pendingClusterNodes.size > 0) {
+                    var masters: Int64 = 0
+                    for (node in this.pendingClusterNodes) {
+                        if (node.role == "master") {
+                            masters = masters + 1
+                        }
+                    }
+                    lines.add("集群节点 ${this.pendingClusterNodes.size} 个（主 $masters）")
+                }
                 this.serverLines = lines
                 let ops = numericInt(snapshot.value("Stats", "instantaneous_ops_per_sec"))
                 this.serverTrendModel.push(TrendSample(snapshot.usedMemory, ops, DateTime.now().toUnixTimeStamp().toSeconds()))
@@ -747,9 +792,9 @@ class EntryView {
     }
 
     private func buildTrendText(): String {
-        let levels = "鈻佲杺鈻冣杽鈻呪枂鈻団枅"
+        let levels = "▁▂▃▄▅▆▇█"
         let runes = levels.toRuneArray()
-        var out = "鍐呭瓨瓒嬪娍 "
+        var out = "内存趋势 "
         var i: Int64 = 0
         while (i < this.serverTrendModel.size()) {
             let ratio = this.serverTrendModel.ratioAt(i, "memory")
@@ -763,19 +808,19 @@ class EntryView {
             out = out + runes[index].toString()
             i += 1
         }
-        return out + "  锛?{this.serverTrendModel.size()} 娆￠噰鏍凤級"
+        return out + "  （${this.serverTrendModel.size()} 次采样）"
     }
 
     private func fmtPercent(value: Float64): String {
         if (value < 0.0) {
-            return "鈥?
+            return "—"
         }
         return (Int64(value * 100.0 + 0.5)).toString() + "%"
     }
 
     private func fmtRatio(value: Float64): String {
         if (value < 0.0) {
-            return "鈥?
+            return "—"
         }
         let scaled = Int64(value * 100.0 + 0.5)
         return (scaled / 100).toString() + "." + pad2(scaled % 100)
@@ -786,18 +831,59 @@ class EntryView {
         let parsed = parseSettingsDocument(raw)
         this.settingsDoc = parsed.doc
         this.syncSettingsState()
-        this.settingsStatus = if (parsed.damaged) { "璁剧疆鏂囦欢鎹熷潖锛屽凡鍥炶惤榛樿鍊? } else { "" }
+        this.settingsStatus = if (parsed.damaged) { "设置文件损坏，已回落默认。" } else { "" }
     }
 
     private func settingsValue(key: String): String {
         return resolveSettingValue(this.settingsDoc, key, "", ArrayList<SettingValue>())
     }
 
+    public func aboutToAppear(): Unit {
+        // 跟随系统主题：把系统深浅色绑定进 AppStorage，再由 @StorageProp 驱动重绘。
+        Environment.envProp<ColorMode>("colorMode", ColorMode.Light)
+        applyFontScale(this.settingsValue(KEY_MONO_FONT))
+        this.refreshTheme()
+    }
+
+    private func systemDark(): Bool {
+        return this.systemColorMode == ColorMode.Dark
+    }
+
+    private func onSystemColorChange(): Unit {
+        this.refreshTheme()
+    }
+
+    private func refreshTheme(): Unit {
+        applyThemeMode(this.themeMode, this.systemDark())
+        this.themeVersion = this.themeVersion + 1
+    }
+
+    private func themeGlyph(): String {
+        if (this.themeMode == "light") {
+            return "○"
+        }
+        if (this.themeMode == "dark") {
+            return "●"
+        }
+        return "◐"
+    }
+
+    private func cycleTheme(): Unit {
+        let current = if (this.themeMode == "system") {
+            if (this.systemDark()) { "dark" } else { "light" }
+        } else {
+            this.themeMode
+        }
+        this.applySettingValue(KEY_THEME, if (current == "dark") { "light" } else { "dark" })
+    }
+
     private func syncSettingsState(): Unit {
         this.themeMode = normalizeThemeMode(this.settingsValue(KEY_THEME))
-        applyThemeMode(this.themeMode)
-        this.themeVersion = this.themeVersion + 1
         this.monoFont = this.settingsValue(KEY_MONO_FONT)
+        applyFontScale(this.monoFont)
+        this.viewer.setLimits(parseCount(this.settingsValue(KEY_PROBE_BYTES)),
+            parseCount(this.settingsValue(KEY_VIEW_BYTES)), parseCount(this.settingsValue(KEY_HARD_BYTES)))
+        this.refreshTheme()
         this.timeDisplay = this.settingsValue(KEY_TIME_DISPLAY)
         this.binaryDisplay = this.settingsValue(KEY_BINARY_DISPLAY)
         this.dangerConfirm = this.settingsValue(KEY_DANGER_CONFIRM)
@@ -819,9 +905,9 @@ class EntryView {
         this.saveSettings()
         this.syncSettingsState()
         this.settingsStatus = if (key == KEY_REFRESH_INTERVAL) {
-            "鍒锋柊闂撮殧锛? + refreshLabel(this.refreshSeconds)
+            "刷新间隔：" + refreshLabel(this.refreshSeconds)
         } else {
-            "宸叉洿鏂?" + key
+            "已更新 " + key
         }
         if (this.refreshSeconds > 0) {
             this.lastRefreshMs = 0
@@ -838,7 +924,7 @@ class EntryView {
         resetSettingGroup(this.settingsDoc, appearanceKeys())
         this.saveSettings()
         this.syncSettingsState()
-        this.settingsStatus = "宸查噸缃瑙傝缃?
+        this.settingsStatus = "已重置外观设置"
     }
 
     private func runSelfCheck(): Unit {
@@ -852,11 +938,11 @@ class EntryView {
         this.diagLines = this.pendingDiagLines
         var failed: Int64 = 0
         for (line in this.diagLines) {
-            if (line.startsWith("鉁?)) {
+            if (line.startsWith("✗")) {
                 failed = failed + 1
             }
         }
-        this.diagStatus = "鑷瀹屾垚 路 ${this.diagLines.size} 椤癸紝澶辫触 ${failed} 椤?
+        this.diagStatus = "自检完成 · ${this.diagLines.size} 项，失败 ${failed} 项"
         this.logEvent("I", "app", this.diagStatus)
     }
 
@@ -902,11 +988,11 @@ class EntryView {
         if (this.pendingFeedbackError.size > 0) {
             this.feedbackStatus = this.pendingFeedbackError
             this.feedbackLines = ArrayList<String>()
-            this.logEvent("E", "app", "鍙嶉鍔犺浇澶辫触锛? + this.pendingFeedbackError)
+            this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError)
             return
         }
         this.feedbackAll = this.pendingFeedbackLines
-        this.feedbackStatus = "鍏?${this.feedbackAll.size} 鏉?issue"
+        this.feedbackStatus = "共 ${this.feedbackAll.size} 条 issue"
         this.rebuildFeedback()
     }
 
@@ -938,12 +1024,12 @@ class EntryView {
         this.loadServerInfo()
     }
 
-    /** 寤虹珛璁㈤槄杩炴帴骞舵仮澶嶆棦鏈夎闃咃紱鍦ㄨ繛鎺ユ垚鍔熷悗鐨勫悗鍙颁换鍔￠噷璋冪敤銆?*/
+    /** 建立订阅连接并恢复既有订阅；在连接成功后的后台任务里调用。 */
     private func openSubscriptions(profile: ConnProfile): Unit {
         let problem = this.pubsub.ensure(profile.host, profile.port, profile.password, this.connMode,
             this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
         if (problem.size > 0) {
-            this.pendingSubStatus = "璁㈤槄杩炴帴澶辫触锛? + problem
+            this.pendingSubStatus = "订阅连接失败：" + problem
             return
         }
         for (item in this.subscriptions.all()) {
@@ -979,9 +1065,9 @@ class EntryView {
         let filtered = filterMessages(this.subLog.toArray(), "", this.subFilter)
         let lines = ArrayList<String>()
         for (msg in filtered) {
-            let prefix = if (msg.isPatternHit()) { "[妯″紡] " } else { "" }
-            let payload = if (msg.payload.size > 200) { msg.payload[..200] + "鈥? } else { msg.payload }
-            lines.add(msg.time + "  " + prefix + msg.channel + "  路  " + payload)
+            let prefix = if (msg.isPatternHit()) { "[模式] " } else { "" }
+            let payload = if (msg.payload.size > 200) { msg.payload[..200] + "…" } else { msg.payload }
+            lines.add(msg.time + "  " + prefix + msg.channel + "  ·  " + payload)
         }
         this.subMessages = lines
     }
@@ -992,7 +1078,7 @@ class EntryView {
         let kinds = ArrayList<String>()
         let names = ArrayList<String>()
         for (item in this.subscriptions.all()) {
-            labels.add(if (item.kind == SUB_PATTERN) { "[妯″紡] " + item.name } else { item.name })
+            labels.add(if (item.kind == SUB_PATTERN) { "[模式] " + item.name } else { item.name })
             keys.add(item.key())
             kinds.add(item.kind)
             names.add(item.name)
@@ -1011,7 +1097,7 @@ class EntryView {
         let kind = if (this.subPatternMode) { SUB_PATTERN } else { SUB_EXACT }
         if (this.subscriptions.add(kind, name)) {
             let problem = this.pubsub.subscribe(kind, name)
-            this.subStatus = if (problem.size > 0) { problem } else { "宸茶闃?" + name }
+            this.subStatus = if (problem.size > 0) { problem } else { "已订阅 " + name }
             this.refreshSubLabels()
             this.ensureTick()
         }
@@ -1027,7 +1113,7 @@ class EntryView {
         this.subscriptions.remove(kind, name)
         this.pubsub.unsubscribe(kind, name)
         this.refreshSubLabels()
-        this.subStatus = "宸插彇娑堣闃?" + name
+        this.subStatus = "已取消订阅 " + name
     }
 
     private func toggleSubPause(): Unit {
@@ -1047,7 +1133,7 @@ class EntryView {
 
     private func loadStreamKeys(): Unit {
         if (!this.conn.connected) {
-            this.streamStatus = "鏈繛鎺?
+            this.streamStatus = "未连接"
             return
         }
         this.submitTask("stream:keys", { =>
@@ -1060,12 +1146,12 @@ class EntryView {
         let labels = ArrayList<String>()
         let names = ArrayList<String>()
         for (stat in this.pendingStreamStats) {
-            labels.add(stat.name + "  路 len " + stat.len.toString() + "  路 groups " + stat.groups.toString())
+            labels.add(stat.name + "  · len " + stat.len.toString() + "  · groups " + stat.groups.toString())
             names.add(stat.name)
         }
         this.streamKeyLabels = labels
         this.streamNames = names
-        this.streamStatus = "鍏?${this.pendingStreamStats.size} 涓?stream"
+        this.streamStatus = "共 ${this.pendingStreamStats.size} 个 stream"
     }
 
     private func selectStreamAt(index: Int64): Unit {
@@ -1185,7 +1271,7 @@ class EntryView {
             this.streamStatus = reply
             return
         }
-        this.streamStatus = "宸茶拷鍔?" + reply
+        this.streamStatus = "已追加 " + reply
         this.streamFields = ""
         if (this.streamSelected.size > 0) {
             this.loadStreamPage(false)
@@ -1230,10 +1316,10 @@ class EntryView {
         }
         let lines = ArrayList<String>()
         for (item in this.publishLog) {
-            lines.add(item.summary() + " 路 " + item.detail())
+            lines.add(item.summary() + " · " + item.detail())
         }
         this.pubReceipts = lines
-        this.subStatus = "宸插彂甯冨埌 " + this.pendingPublishChannel + "锛?{receivers} 涓闃呯锛?
+        this.subStatus = "已发布到 " + this.pendingPublishChannel + "，${receivers} 个订阅端"
         this.pubPayload = ""
         this.logEvent("I", "data", this.subStatus)
     }
@@ -1245,9 +1331,22 @@ class EntryView {
         }
         this.cmdText = ""
         this.suggestions = ArrayList<String>()
+        let split = splitCommand(line)
+        if (split.error.size == 0 && this.dangerConfirm != "off" &&
+            needsConfirm(split.args, this.dangerConfirm, false)) {
+            if (this.pendingDangerCommand != line) {
+                this.pendingDangerCommand = line
+                this.appendConsole(ConsoleLine("> " + line, "cmd", 0))
+                this.appendConsole(ConsoleLine("危险操作：再次执行同一条命令以确认", "warn", 0))
+                return
+            }
+            this.pendingDangerCommand = ""
+        } else {
+            this.pendingDangerCommand = ""
+        }
         if (!this.conn.connected) {
             this.appendConsole(ConsoleLine("> " + line, "cmd", 0))
-            this.appendConsole(ConsoleLine("鏈繛鎺?, "err", 0))
+            this.appendConsole(ConsoleLine("未连接", "err", 0))
             return
         }
         this.submitTask("console:run", { =>
@@ -1273,7 +1372,7 @@ class EntryView {
                 for (item in execution.lines) {
                     this.appendConsole(item)
                 }
-                this.appendConsole(ConsoleLine("鑰楁椂 ${execution.elapsedMs} ms", "note", 0))
+                this.appendConsole(ConsoleLine("耗时 ${execution.elapsedMs} ms", "note", 0))
                 if (execution.ok) {
                     this.recordCommand(this.pendingConsoleLine)
                 }
@@ -1348,7 +1447,7 @@ class EntryView {
 
     private func toggleReadOnly(): Unit {
         this.readOnly = !this.readOnly
-        this.stateText = if (this.readOnly) { "鍙妯″紡" } else { "鍙啓妯″紡" }
+        this.stateText = if (this.readOnly) { "只读模式" } else { "可写模式" }
         if (this.conn.connected) {
             this.conn.setReadOnly(this.readOnly)
         }
@@ -1370,7 +1469,7 @@ class EntryView {
         })
     }
 
-    /** 瑙嗗浘鍒囨崲鍙噸娓叉煋宸插姞杞藉瓧鑺傦紝涓嶅彂浠讳綍鏈嶅姟绔懡浠ゃ€?*/
+    /** 视图切换只重渲染已加载字节，不发任何服务端命令。 */
     private func switchPreviewFormat(formatId: String): Unit {
         if (this.selectedKey.size == 0) {
             return
@@ -1396,7 +1495,7 @@ class EntryView {
         this.refreshProfileLabels()
     }
 
-    /** 鎶婅繛鎺ユ。妗堟槧灏勬垚灞曠ず鏍囩锛屼緵 ConnPane 瀛愮粍浠舵寜涓嬫爣鍥炶皟銆?*/
+    /** 把连接档案映射成展示标签，供 ConnPane 子组件按下标回调。 */
     private func refreshProfileLabels(): Unit {
         let labels = ArrayList<String>()
         for (profile in this.profiles) {
@@ -1417,7 +1516,7 @@ class EntryView {
     }
 
     private func createFolder(): Unit {
-        this.folders.add("鏂囦欢澶? + (this.folders.size + 1).toString())
+        this.folders.add("文件夹 " + (this.folders.size + 1).toString())
         saveFolders(this.folders)
         this.refreshConnRows()
     }
@@ -1567,7 +1666,7 @@ class EntryView {
         if (result.startsWith("ERR")) {
             this.stateText = result
         } else {
-            this.stateText = "宸插鍑猴細" + result
+            this.stateText = "已导出：" + result
         }
     }
 
@@ -1581,10 +1680,10 @@ class EntryView {
         this.collapsedGroups = loadCollapsed()
         this.profiles = loadProfiles()
         this.refreshProfileLabels()
-        this.stateText = "宸插鍏?
+        this.stateText = "已导入"
     }
 
-    /** 褰撳墠瀵艰埅瀵瑰簲鐨勫紩鎿庡睆骞曟爣璇嗭紝鐢ㄤ簬鏂偣甯冨眬鍐崇瓥銆?*/
+    /** 当前导航对应的引擎屏幕标识，用于断点布局决策。 */
     private func shellScreen(): String {
         if (this.nav == NAV_KEYS) {
             return SCREEN_KEYS
@@ -1598,12 +1697,13 @@ class EntryView {
         return SCREEN_CONNS
     }
 
-    /** 鏄惁杩涘叆瀹藉睆锛堝弻/涓夋爮锛夛紝鐢卞紩鎿?planFor 缁熶竴鍒ゅ畾锛岄€変腑鐘舵€佷笉鍥犲搴﹀彉鍖栬€岄噸缃€?*/
+    /** 是否进入宽屏（双/三栏），由引擎 planFor 统一判定，选中状态不因宽度变化而重置。 */
     private func applyWidth(width: Float64): Unit {
         this.widthVp = width
         let plan = planFor(width, this.shellScreen())
         this.wideFlag = plan.columns > 1
         this.threeCol = plan.columns >= 3
+        this.phoneDock = width < 600.0
     }
 
     private func selectNav(key: String): Unit {
@@ -1613,8 +1713,7 @@ class EntryView {
         this.threeCol = plan.columns >= 3
     }
 
-    /** 鍚姩 UI 绾跨▼ vsync 婊寸瓟锛圓nimator onFrame锛夛紝鐢ㄤ簬鍚庡彴浠诲姟缁撴灉鍥炰富绾跨▼鎺掔┖銆?*/
-    /** 鎸夐渶鍚姩 vsync 婊寸瓟锛堜粎鍦ㄦ湁浜嬪湪閫旀椂杩愯锛岀┖闂插嵆鍋滐紝闄嶄綆鍔熻€楋級銆?*/
+    /** 按需启动 vsync 滴答（Animator onFrame，仅在有事在途时运行，空闲即停，降低功耗）。 */
     private func ensureTick(): Unit {
         match (this.animator) {
             case Some(_) => return
@@ -1642,10 +1741,17 @@ class EntryView {
         }
     }
 
-    /** 鎻愪氦鍚庡彴浠诲姟骞剁‘淇濇淮绛斿湪杩愯銆?*/
+    /** 提交后台任务并确保滴答在运行。 */
     private func submitTask(scope: String, work: () -> String): Unit {
         this.tasks.submit(scope, work)
         this.ensureTick()
+    }
+
+    /** 主题/字号版本 key：变化时整棵 UI 树按最新 token 重建。 */
+    private func themeKeyItems(): ArrayList<Int64> {
+        let items = ArrayList<Int64>()
+        items.add(this.themeVersion)
+        return items
     }
 
     private func expandedList(): ArrayList<String> {
@@ -1695,29 +1801,108 @@ class EntryView {
             onToggleReadOnly: { => this.toggleReadOnly() })
     }
 
-    func build() {
+    @Builder
+    func topBar() {
         Row() {
-            // ---- 宸︿晶瀵艰埅鏍?----
-            NavRail(themeVersion: this.themeVersion, nav: this.nav, onSelect: { key => this.selectNav(key) }, wide: this.wideFlag)
+            Text("R")
+                .fontSize(fsz(16))
+                .fontColor(UI_TOKENS.accent)
+                .width(28)
+                .height(28)
+                .textAlign(TextAlign.Center)
+                .borderRadius(8)
+                .backgroundColor(UI_TOKENS.accentWash)
+            Text(navTitle(this.nav))
+                .fontSize(fsz(15))
+                .fontColor(UI_TOKENS.textPrimary)
+                .margin(left: 8)
+                .layoutWeight(1)
+            Row() {
+                Text("●")
+                    .fontSize(fsz(8))
+                    .fontColor(connStatusColor(this.stateText))
+                Text(this.stateText)
+                    .fontSize(fsz(11))
+                    .fontColor(connStatusColor(this.stateText))
+                    .maxLines(1)
+                    .textOverflow(TextOverflow.Ellipsis)
+                    .margin(left: 4)
+            }
+            .padding(top: 5, right: 10, bottom: 5, left: 10)
+            .borderRadius(13)
+            .backgroundColor(UI_TOKENS.bgPage)
+            .margin(right: 8)
+            .width(150)
+            Text(this.themeGlyph())
+                .fontSize(fsz(14))
+                .fontColor(UI_TOKENS.textSecondary)
+                .width(32)
+                .height(26)
+                .textAlign(TextAlign.Center)
+                .borderRadius(13)
+                .backgroundColor(UI_TOKENS.bgPage)
+                .onClick({ _ => this.cycleTheme() })
+        }
+        .width(100.percent)
+        .height(52)
+        .padding(top: 0, right: 12, bottom: 0, left: 16)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .alignItems(VerticalAlign.Center)
+    }
 
-            // ---- 鍙充晶涓诲尯 ----
-            Column() {
-                Row() {
-                    Text(navTitle(this.nav))
-                        .fontSize(17)
-                        .fontColor(THEME_TEXT_PRIMARY)
-                        .layoutWeight(1)
-                    Text("浠撻 UI 路 M2")
-                        .fontSize(11)
-                        .fontColor(THEME_TEXT_TERTIARY)
+    @Builder
+    func dockItem(key: String, icon: String, label: String) {
+        Column() {
+            Text(icon)
+                .fontSize(fsz(16))
+                .fontColor(if (this.nav == key) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            Text(label)
+                .fontSize(fsz(10))
+                .fontColor(if (this.nav == key) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                .margin(top: 2)
+        }
+        .layoutWeight(1)
+        .height(52)
+        .justifyContent(FlexAlign.Center)
+        .onClick({ _ => this.selectNav(key) })
+    }
+
+    @Builder
+    func dockBar() {
+        Row() {
+            this.dockItem(NAV_CONN, "⇄", "连接")
+            this.dockItem(NAV_KEYS, "⌗", "键")
+            this.dockItem(NAV_CONSOLE, ">_", "终端")
+            this.dockItem(NAV_PUBSUB, "((•))", "订阅")
+            this.dockItem(NAV_SETTINGS, "⚙", "设置")
+        }
+        .width(100.percent)
+        .height(64)
+        .margin(top: 6, right: 12, bottom: 8, left: 12)
+        .padding(top: 6, right: 4, bottom: 6, left: 4)
+        .borderRadius(32)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .clip(true)
+    }
+
+    func build() {
+        Column() {
+            // 主题/字号切换时 themeVersion 变化，用 key 重建整棵 UI 树，
+            // 让所有面板按最新 UI_TOKENS 重新求值（全局 token 不是响应式状态）。
+            ForEach(this.themeKeyItems(),
+                itemGenerator: { v: Int64, idx: Int64 =>
+                    Column() {
+            this.topBar()
+
+            Row() {
+                // ---- 左侧导航轨（宽屏） ----
+                if (!this.phoneDock) {
+                    NavRail(themeVersion: this.themeVersion, nav: this.nav, onSelect: { key => this.selectNav(key) }, wide: this.wideFlag)
                 }
-                .width(100.percent)
-                .height(56)
-                .padding(top: 0, right: 20, bottom: 0, left: 20)
-                .backgroundColor(THEME_BG_SURFACE)
-                .alignItems(VerticalAlign.Center)
 
-                if (this.nav == NAV_CONN) {
+                // ---- 右侧主区 ----
+                Column() {
+                    if (this.nav == NAV_CONN) {
                     ConnPane(
                         themeVersion: this.themeVersion,
                         stateText: this.stateText,
@@ -1761,7 +1946,10 @@ class EntryView {
                         onTlsCa: { value => this.tlsCa = value },
                         serverLines: this.serverLines,
                         serverTrend: this.serverTrend,
-                        onRefreshServer: { => this.loadServerInfo() })
+                        onRefreshServer: { => this.loadServerInfo() },
+                        composing: this.composingForm,
+                        onCompose: { => this.composingForm = true },
+                        onCancelCompose: { => this.composingForm = false })
                 } else if (this.nav == NAV_CONSOLE) {
                     ConsolePane(
                         themeVersion: this.themeVersion,
@@ -1863,14 +2051,26 @@ class EntryView {
                 } else {
                     PlaceholderPane(title: navTitle(this.nav), hint: navHint(this.nav))
                 }
+                }
+                .layoutWeight(1)
+                .height(100.percent)
+                .backgroundColor(UI_TOKENS.bgPage)
             }
+            .width(100.percent)
             .layoutWeight(1)
-            .height(100.percent)
-            .backgroundColor(THEME_BG_PAGE)
+
+            if (this.phoneDock) {
+                this.dockBar()
+            }
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                },
+                keyGenerator: { v: Int64, idx: Int64 => v.toString() })
         }
         .width(100.percent)
         .height(100.percent)
-        .backgroundColor(THEME_BG_PAGE)
+        .backgroundColor(UI_TOKENS.bgPage)
         .onAreaChange({ oldArea, area => this.applyWidth(area.width.value) })
         .onAppear({ =>
             this.folders = loadFolders()
@@ -1882,7 +2082,7 @@ class EntryView {
             this.loadSettings()
             this.refreshLogView()
             if (lastProfileProblem.size > 0) {
-                this.stateText = "杩炴帴閰嶇疆鎹熷潖锛屽凡浣跨敤榛樿閰嶇疆"
+                this.stateText = "连接配置损坏，已使用默认配置"
                 this.logEvent("E", "conn", lastProfileProblem)
             }
             if (this.settingsStatus.size > 0) {

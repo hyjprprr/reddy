@@ -5,7 +5,9 @@ import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 
 /**
- * 璁剧疆闈㈡澘锛氫富棰?瀛椾綋缂╂斁/鏃堕棿涓庝簩杩涘埗鏄剧ず/鍗遍櫓纭/鍒锋柊闂撮殧/鍙銆? * 閫夐」涓庢牎楠岀敱 `engine/settings_model` 鍐冲畾锛岄潰鏉垮彧璐熻矗灞曠ず涓庡洖璋冦€? */
+ * 设置面板：主题/字体缩放/时间与二进制显示/危险确认/刷新间隔/只读。
+ * 选项与校验由 `engine/settings_model` 决定，面板只负责展示与回调。
+ */
 @Component
 public class SettingsPane {
     @Prop
@@ -60,14 +62,14 @@ public class SettingsPane {
     @Builder
     func optionRow(title: String, key: String, current: String, options: ArrayList<String>, labels: ArrayList<String>) {
         Text(title)
-            .fontSize(12)
+            .fontSize(fsz(12))
             .fontColor(UI_TOKENS.textSecondary)
             .margin(top: 12)
         Row() {
             ForEach(labels,
                 itemGenerator: { label: String, index: Int64 =>
                     Button(label)
-                        .fontSize(11)
+                        .fontSize(fsz(11))
                         .height(30)
                         .margin(right: 8)
                         .backgroundColor(if (index < options.size && options[index] == current) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
@@ -88,41 +90,41 @@ public class SettingsPane {
     func build() {
         Scroll() {
             Column() {
-                Text("澶栬")
-                    .fontSize(13)
+                Text("外观")
+                    .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
-                this.optionRow("涓婚", "theme.mode", this.themeMode,
+                this.optionRow("主题", "theme.mode", this.themeMode,
                     arrayToList(["system", "light", "dark"]),
-                    arrayToList(["璺熼殢绯荤粺", "娴呰壊", "娣辫壊"]))
-                this.optionRow("瀛椾綋缂╂斁", "display.monoFont", this.monoFont,
+                    arrayToList(["跟随系统", "浅色", "深色"]))
+                this.optionRow("字体缩放", "display.monoFont", this.monoFont,
                     arrayToList(["small", "medium", "large"]),
-                    arrayToList(["灏?, "涓?, "澶?]))
+                    arrayToList(["小", "中", "大"]))
 
-                Text("鏄剧ず鍋忓ソ")
-                    .fontSize(13)
+                Text("显示偏好")
+                    .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
                     .margin(top: 18)
-                this.optionRow("鏃堕棿鏄剧ず", "display.time", this.timeDisplay,
+                this.optionRow("时间显示", "display.time", this.timeDisplay,
                     arrayToList(["relative", "local", "utc"]),
-                    arrayToList(["鐩稿", "鏈湴", "UTC"]))
-                this.optionRow("浜岃繘鍒舵樉绀?, "display.binary", this.binaryDisplay,
+                    arrayToList(["相对", "本地", "UTC"]))
+                this.optionRow("二进制显示", "display.binary", this.binaryDisplay,
                     arrayToList(["hex", "printable"]),
-                    arrayToList(["鍗佸叚杩涘埗", "鍙墦鍗?]))
+                    arrayToList(["十六进制", "可打印"]))
 
-                Text("瀹夊叏")
-                    .fontSize(13)
+                Text("安全")
+                    .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
                     .margin(top: 18)
-                this.optionRow("鍗遍櫓鎿嶄綔纭", "danger.confirm", this.dangerConfirm,
+                this.optionRow("危险操作确认", "danger.confirm", this.dangerConfirm,
                     arrayToList(["always", "high", "off"]),
-                    arrayToList(["鎬绘槸", "楂樺嵄", "鍏抽棴"]))
+                    arrayToList(["总是", "高危", "关闭"]))
                 Row() {
-                    Text("杩炴帴鍙")
-                        .fontSize(12)
+                    Text("连接只读")
+                        .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                         .layoutWeight(1)
-                    Button(if (this.readOnly) { "鍙" } else { "鍙啓" })
-                        .fontSize(11)
+                    Button(if (this.readOnly) { "只读" } else { "可写" })
+                        .fontSize(fsz(11))
                         .height(30)
                         .backgroundColor(if (this.readOnly) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
                         .fontColor(if (this.readOnly) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
@@ -133,20 +135,20 @@ public class SettingsPane {
                 .margin(top: 12)
                 .alignItems(VerticalAlign.Center)
 
-                Text("鍒锋柊闂撮殧锛堢锛? 琛ㄧず鍏抽棴锛?)
-                    .fontSize(12)
+                Text("刷新间隔（秒，0 表示关闭）")
+                    .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textSecondary)
                     .margin(top: 18)
                 Row() {
                     TextInput(placeholder: "0", text: this.refreshInterval)
-                        .fontSize(12)
+                        .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
                         .backgroundColor(UI_TOKENS.bgSurface)
                         .borderRadius(8)
                         .onChange({ value => this.onRefreshInterval(value) })
-                    Button("搴旂敤")
-                        .fontSize(11)
+                    Button("应用")
+                        .fontSize(fsz(11))
                         .height(34)
                         .width(64)
                         .margin(left: 8)
@@ -159,8 +161,8 @@ public class SettingsPane {
                 .margin(top: 6)
                 .alignItems(VerticalAlign.Center)
 
-                Button("閲嶇疆澶栬璁剧疆")
-                    .fontSize(11)
+                Button("重置外观设置")
+                    .fontSize(fsz(11))
                     .height(32)
                     .margin(top: 18)
                     .backgroundColor(UI_TOKENS.bgSurface)
@@ -168,17 +170,17 @@ public class SettingsPane {
                     .borderRadius(8)
                     .onClick({ _ => this.onResetAppearance() })
 
-                Text("璇婃柇")
-                    .fontSize(13)
+                Text("诊断")
+                    .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
                     .margin(top: 18)
                 Row() {
                     Text(this.diagStatus)
-                        .fontSize(11)
+                        .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .layoutWeight(1)
-                    Button("杩愯鑷")
-                        .fontSize(11)
+                    Button("运行自检")
+                        .fontSize(fsz(11))
                         .height(30)
                         .backgroundColor(UI_TOKENS.accent)
                         .fontColor(0xFFFFFFFF)
@@ -192,20 +194,20 @@ public class SettingsPane {
                 ForEach(this.diagLines,
                     itemGenerator: { item: String, index: Int64 =>
                         Text(item)
-                            .fontSize(10)
-                            .fontColor(if (item.startsWith("鉁?)) { UI_TOKENS.success } else { UI_TOKENS.danger })
+                            .fontSize(fsz(10))
+                            .fontColor(if (item.startsWith("✓")) { UI_TOKENS.success } else { UI_TOKENS.danger })
                             .width(100.percent)
                             .margin(top: 4)
                     },
                     keyGenerator: { item: String, index: Int64 => "diag-${index}-${item}" })
 
                 Row() {
-                    Text("鏃ュ織 路 ${this.logCount} 鏉★紙涓婇檺 400锛?)
-                        .fontSize(12)
+                    Text("日志 · ${this.logCount} 条（上限 400）")
+                        .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                         .layoutWeight(1)
-                    Button("娓呯┖")
-                        .fontSize(11)
+                    Button("清空")
+                        .fontSize(fsz(11))
                         .height(28)
                         .backgroundColor(UI_TOKENS.bgSurface)
                         .fontColor(UI_TOKENS.textSecondary)
@@ -219,36 +221,36 @@ public class SettingsPane {
                 ForEach(this.logLines,
                     itemGenerator: { item: String, index: Int64 =>
                         Text(item)
-                            .fontSize(10)
+                            .fontSize(fsz(10))
                             .fontColor(if (item.contains(" E ")) { UI_TOKENS.danger } else { UI_TOKENS.textTertiary })
                             .width(100.percent)
                             .margin(top: 3)
                     },
                     keyGenerator: { item: String, index: Int64 => "log-${index}-${item}" })
 
-                Text("鍙嶉涓庡叧浜?)
-                    .fontSize(13)
+                Text("反馈与关于")
+                    .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
                     .margin(top: 18)
-                Text("Reddy 2.0.0-m0 路 鍘熺敓浠撻 UI 路 MIT License")
-                    .fontSize(11)
+                Text("Reddy 2.0.0-m0 · 原生仓颉 UI · MIT License")
+                    .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.textTertiary)
                     .margin(top: 4)
-                Text("杩炴帴銆侀敭鍊笺€佺粓绔€佽闃呬笌鏈嶅姟鍣ㄨ兘鍔涚敱浠撻寮曟搸涓庡涓诲眰鎻愪緵锛孉rkTS 浠呬繚鐣?UI 瀹夸富銆?)
-                    .fontSize(10)
+                Text("连接、键值、终端、订阅与服务器能力由仓颉引擎与宿主层提供，ArkTS 仅保留 UI 宿主。")
+                    .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.textTertiary)
                     .margin(top: 4)
 
                 Row() {
-                    TextInput(placeholder: "鎸夋爣棰樿繃婊?issue", text: this.feedbackInput)
-                        .fontSize(11)
+                    TextInput(placeholder: "按标题过滤 issue", text: this.feedbackInput)
+                        .fontSize(fsz(11))
                         .height(32)
                         .layoutWeight(1)
                         .backgroundColor(UI_TOKENS.bgSurface)
                         .borderRadius(8)
                         .onChange({ value => this.onFeedbackInput(value) })
-                    Button("鍔犺浇 issues")
-                        .fontSize(11)
+                    Button("加载 issues")
+                        .fontSize(fsz(11))
                         .height(32)
                         .width(88)
                         .margin(left: 8)
@@ -263,7 +265,7 @@ public class SettingsPane {
 
                 if (this.feedbackStatus.size > 0) {
                     Text(this.feedbackStatus)
-                        .fontSize(10)
+                        .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.textTertiary)
                         .margin(top: 6)
                 }
@@ -271,7 +273,7 @@ public class SettingsPane {
                 ForEach(this.feedbackLines,
                     itemGenerator: { item: String, index: Int64 =>
                         Text(item)
-                            .fontSize(10)
+                            .fontSize(fsz(10))
                             .fontColor(UI_TOKENS.textSecondary)
                             .width(100.percent)
                             .margin(top: 3)
@@ -280,17 +282,18 @@ public class SettingsPane {
 
                 if (this.status.size > 0) {
                     Text(this.status)
-                        .fontSize(11)
+                        .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .margin(top: 12)
                 }
             }
-            .width(320)
+            .width(100.percent)
             .padding(top: 24, right: 20, bottom: 24, left: 20)
             .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)
         .layoutWeight(1)
+        .align(Alignment.TopStart)
     }
 }
 

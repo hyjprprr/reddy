@@ -28,24 +28,35 @@ Build end. socketId=..., exitCode=-1, duration=8 min 7 s 768 ms
 
 即：卡在 `cjpm` 的依赖扫描/编译阶段，且 cjpm 没有输出任何编译错误。
 
-### 触发前后的改动
+### 根因（2026-12-22 定位）
 
-为验证 7.4 主题切换，做了两类改动：
+不是编译器/daemon 问题，而是 **UI 源文件里的中文被错误转码破坏**。
 
-1. `ui/theme.cj`：`UI_TOKENS` 由 `let` 改为 `var`，新增 `applyThemeMode()`。
-2. 给 `KeyPane/NavRail/NavItem/ConnPane/ConnSidebar/ConsolePane/PubSubPane/SettingsPane` 增加 `themeVersion` 属性，并从 `EntryView` 传入。
+- 昨天用 PowerShell 批量写回的 9 个 UI 文件（`entry_view.cj`、`conn_pane.cj`、`conn_sidebar.cj`、
+  `console_pane.cj`、`key_pane.cj`、`nav_item.cj`、`nav_rail.cj`、`pubsub_pane.cj`、`settings_pane.cj`）
+  被「UTF-8 读取 → GBK 解码 → 再按 UTF-8 写回」，中文串变成乱码且部分字节被 `?` 替换，字符串引号被吞。
+- `cmd.cj`、`redis_conn.cj` 还带有 UTF-8 BOM。
+- `cjpm` 在依赖扫描阶段读这些非法字面量时长期无输出（最终才在 15 分钟处报 `cjpm build failed`），
+  而 `cjc --scan-dependency` / 直接 `cjc --package ui` 会立刻报
+  `unterminated single-line string` / `unsecure character`，可作为快速自检信号。
 
-其中第 2 类文件是用 PowerShell 批量替换写回的，**误引入了 UTF-8 BOM 与 CRLF 换行**；之后已用 UTF-8 无 BOM + LF 重新写回（BOM/CRLF 已消除），但尚未重新验证构建。
+### 修复
 
-### 当前怀疑
+1. 对 9 个文件做逆向还原（GBK 字节 → UTF-8），再逐处补齐丢失的汉字/标点。
+2. 去掉 `cmd.cj`、`redis_conn.cj` 的 BOM，并把所有改过的 `.cj` 统一为 UTF-8 无 BOM + LF。
+3. 复查整个 `cjapp/entry/src/main/cangjie` 不再含 `U+FFFD`，构建恢复到 ~10 秒级。
 
-- 首要怀疑：BOM/CRLF 导致 `cjc --scan-dependency` 或 cjpm 依赖扫描异常耗时（尚无直接证据，BOM 已移除待复测）。
-- 次选：`var UI_TOKENS` 这种模块级可变类实例触发编译器问题。
-- 环境侧：DevEco Studio 自带构建/索引进程与 daemon 争用；已清理过 daemon，问题仍在。
+**结论**：以后改 `.cj` 必须用 UTF-8 读写（`[IO.File]::ReadAllText/WriteAllText` + `UTF8Encoding($false)`），
+不要用 `Get-Content/Set-Content` 默认编码批量写文件。卡住时先跑：
 
-### 明日处理顺序
+```
+cjc -p <包目录> --scan-dependency --cfg 'APILevel_level=24,product=default,target=default'
+```
 
-1. 直接重跑 `powershell -File cjapp/tools/build.ps1`（BOM/CRLF 已清理）。
-2. 若仍卡住，先回退 `ui/theme.cj` 到 `let UI_TOKENS`（保留其余功能），确认是否能恢复 30 秒级构建。
-3. 若回退后正常，再逐个加回 `themeVersion` 属性，定位是编译器问题还是批量写文件问题。
-4. 定位前不要把 7.4 标记为完成；当前主题改动属于**未验证状态**。
+## 2026-12-22：模拟器（x86_64）安装/启动
+
+- `cjapp/entry/build-profile.json5` 的 `abiFilters` 之前只有 `arm64-v8a`，模拟器安装报
+  `install parse native so failed` / 运行时报 `libohos_app_cangjie_entry.so: No such file or directory`。
+- 开发期已补 `x86_64`（发布单架构校验仍按任务 8.1/8.2 单独处理）。
+- 安装干净包请用 `devecocli run --skip-build --device 127.0.0.1:5555 --uninstall`，避免旧版本残留导致
+  `install version downgrade` 或加载旧 `.so`。
