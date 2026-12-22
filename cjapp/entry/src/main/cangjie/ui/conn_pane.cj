@@ -27,6 +27,8 @@ public class ConnPane {
     @Prop
     var stateText: String
     @Prop
+    var notice: String
+    @Prop
     var detailText: String
     @Prop
     var host: String
@@ -52,6 +54,8 @@ public class ConnPane {
     var onApplyDb: () -> Unit
     @Prop
     var rows: ArrayList<ConnRow>
+    @Prop
+    var profileTotal: Int64
     @Prop
     var folders: ArrayList<String>
     @Prop
@@ -116,13 +120,7 @@ public class ConnPane {
     var onCancelCompose: () -> Unit
 
     private func profileCount(): Int64 {
-        var count: Int64 = 0
-        for (row in this.rows) {
-            if (row.kind != "folder") {
-                count = count + 1
-            }
-        }
-        return count
+        return this.profileTotal
     }
 
     @Builder
@@ -562,6 +560,14 @@ public class ConnPane {
         Scroll() {
             Column() {
                 this.connHeader()
+
+                if (this.notice.size > 0) {
+                    Text(this.notice)
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.warn)
+                        .width(100.percent)
+                        .margin(top: 4, bottom: 6)
+                }
 
                 if (this.composing) {
                     this.connForm()

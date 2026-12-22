@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry
+﻿package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
 import std.convert.*
@@ -71,7 +71,11 @@ func decodeLegacyProfiles(raw: String): ArrayList<ConnProfile> {
     return list
 }
 
+/** 最近一次读偏好文件时抛出的异常；空串表示正常。 */
+var lastPreferenceProblem: String = ""
+
 func readPreference(store: String, key: String): String {
+    lastPreferenceProblem = ""
     match (appContext) {
         case Some(ctx) =>
             try {
@@ -82,8 +86,28 @@ func readPreference(store: String, key: String): String {
                     case _ => return ""
                 }
             } catch (err: Exception) {
+                // 文件被截断/写坏时 Preferences 在打开阶段就会抛错；不能吞掉，
+                // 否则界面只会看到「连接凭空消失」而没有任何解释。
+                lastPreferenceProblem = store + " 读取失败：" + err.message
                 return ""
             }
+        case None => return ""
+    }
+}
+
+/** 偏好框架把坏文件改名成 `<store>.broken`；只有「正式文件缺失 + 备份存在」才说明是降级启动。 */
+func brokenStoreBackup(store: String): String {
+    match (appContext) {
+        case Some(ctx) =>
+            let base = ctx.filesDir + "/../preferences/" + store
+            try {
+                if (!FileIo.access(base) && FileIo.access(base + ".broken")) {
+                    return "检测到损坏的 " + store + ".broken 备份，本次以默认配置启动（原文件已保留）"
+                }
+            } catch (err: Exception) {
+                return ""
+            }
+            return ""
         case None => return ""
     }
 }
@@ -161,6 +185,13 @@ func loadProfiles(): ArrayList<ConnProfile> {
         let parsed = parseProfiles(rawV1)
         if (parsed.problem.size > 0) {
             lastProfileProblem = parsed.problem
+        }
+    } else if (lastPreferenceProblem.size > 0) {
+        lastProfileProblem = lastPreferenceProblem
+    } else {
+        let broken = brokenStoreBackup(V1_STORE_NAME)
+        if (broken.size > 0) {
+            lastProfileProblem = broken
         }
     }
     // 迁移旧格式：只读 legacy，写入 v1，旧键保留。

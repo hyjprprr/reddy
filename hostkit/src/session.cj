@@ -550,9 +550,11 @@ public func scanAllOnSession(id: String, pattern: String, count: Int64, timeoutM
  */
 func scanStreamKeysOnSession(id: String, count: Int64, timeoutMs: Int64): Array<String> {
     let slot = requireSlot(id)
-    var batch = count
-    if (batch <= 0) {
-        batch = 500
+    // 页大小与「要返回几条」无关：COUNT 太小会在十万键的库上翻上千页，
+    // 而循环上限又会把后半段 keyspace 整个截断（表现为后建的 stream 找不到）。
+    var batch: Int64 = 512
+    if (count > batch) {
+        batch = count
     }
     let result = ArrayList<String>()
     if (slot.mode != "cluster") {
@@ -583,6 +585,9 @@ func scanStreamKeysOnSession(id: String, count: Int64, timeoutMs: Int64): Array<
 
 func scanStreamKeysWithClient(client: UnifiedRedisClient, batch: Int64, timeoutMs: Int64): Array<String> {
     let result = ArrayList<String>()
+    // SCAN 翻页期间 keyspace 变化会让同一个 key 出现在多页里，这里必须自己去重，
+    // 否则界面上会出现重复的 stream 条目（数量也会比实际多）。
+    let seen = HashMap<String, Bool>()
     var cursor = "0"
     var typed = true
     var pages = 0
@@ -622,9 +627,14 @@ func scanStreamKeysWithClient(client: UnifiedRedisClient, batch: Int64, timeoutM
                         if (let Some(list) <- keysArray.getValue()) {
                             for (item in list) {
                                 let name = item.toString()
+                                if (seen.contains(name)) {
+                                    continue
+                                }
                                 if (typed) {
+                                    seen[name] = true
                                     result.add(name)
                                 } else if (isStreamKey(client, name, timeoutMs)) {
+                                    seen[name] = true
                                     result.add(name)
                                 }
                             }
@@ -634,7 +644,9 @@ func scanStreamKeysWithClient(client: UnifiedRedisClient, batch: Int64, timeoutM
             case _ => throw RedisException("malformed SCAN reply")
         }
         pages += 1
-        if (cursor == "0" || pages >= (if (typed) { 500 } else { 200 })) {
+        // 512/页 × 400 页 ≈ 20 万键，覆盖十万键库的全量扫描；TYPE 不支持时的
+        // 逐键判定代价高，仍保持较低上限。
+        if (cursor == "0" || pages >= (if (typed) { 400 } else { 200 })) {
             break
         }
     }

@@ -34,24 +34,16 @@ class KeyPreview {
 
 let PREVIEW_CHARS: Int64 = 1200
 
-func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): KeyPage {    let args = ArrayList<String>()
-    args.add(cursor)
-    args.add("MATCH")
-    if (pattern.size == 0) {
-        args.add("*")
-    } else {
-        args.add(pattern)
+func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): KeyPage {
+    // 走 hostkit 的 scanOnSession 拿「结构化」回包：扁平化数组在 SCAN 上容易把
+    // cursor 与键名混在一起，分页游标一旦读错就再也翻不到后面的键。
+    var matchPattern = pattern
+    if (matchPattern.size == 0) {
+        matchPattern = "*"
     }
-    args.add("COUNT")
-    args.add(count.toString())
-    let reply = conn.runArray("SCAN", args)
-    let keys = ArrayList<String>()
-    if (reply.size == 0 || reply[0].startsWith("ERR")) {
+    let (next, keys) = conn.scan(cursor, count, matchPattern)
+    if (next.size == 0) {
         return KeyPage("0", keys)
-    }
-    let next = reply[0]
-    for (i in 1..reply.size) {
-        keys.add(reply[i])
     }
     return KeyPage(next, keys)
 }

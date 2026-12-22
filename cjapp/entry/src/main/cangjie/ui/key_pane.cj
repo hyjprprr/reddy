@@ -221,6 +221,8 @@ public class KeyPane {
 
         Text(if (this.keyMode == "tree") {
             "目录树 · ${this.treeItems.size} 项"
+        } else if (this.hasMore) {
+            "已加载 ${this.keys.size} 个键（还有更多，可继续加载）"
         } else {
             "共 ${this.keys.size} 个键"
         })

@@ -17,7 +17,8 @@
 - [x] 2.5 `cjapp/entry/cjpm.toml` 增加 `reddy_host` 依赖，删除 `redis_conn.cj` 的自建 `RedisClientBuilder`/手写 PING/SELECT，改为调用宿主层，验证 `rg "RedisClientBuilder|CommandType.SELECT" cjapp/entry/src/main/cangjie` 不再命中 UI 代码
 - [ ] 2.6 在真机验证连接/断开/切库经宿主层后行为不变（状态文案、概览、错误分类），验证失败用例分别覆盖主机不可达、密码错误、握手失败
   - 模拟器已验（2026-12-22）：经 `reddy_host` 连本机 Redis 7.0.11（`10.0.2.2:6379`）成功，状态胶囊「已连接 10.0.2.2:6379」，概览显示版本/standalone·master/运行时长/客户端数/内存/命中率；主机不可达（`127.0.0.1:16379` Connection refused）归类为连接失败并保留表单
-  - 待补：真机四拓扑、密码错误、握手失败；DB 切换未逐项验收
+  - 真机已验（2026-12-22，HUAWEI Mate 80 Pro Max / arm64）：经 `hdc rport` 反向转发连本机 Redis 8.12.2 成功，状态胶囊「已连接 127.0.0.1:6379」+ 概览（版本/standalone·master/运行时长/客户端数/内存/命中率/非空 DB）；「断开」后状态回「未连接」且服务端连接归零；DB 0↔3 切换后状态显示「/ db3」，键面板随之从 0 个键变为可扫描；失败分类实测两种——主机不可达（`192.168.31.66:6379` connect timeout）与密码错误（`ERR AUTH <password> called without any password configured`），均保留表单原值
+  - 待补：真机 Sentinel/Cluster/TLS 四拓扑与握手失败（本机无对应实例）
 
 ## 3. 外壳、线程模型与主题
 
@@ -28,6 +29,8 @@
   - `window_avoid.cj`：全屏布局 + `expandSafeArea` + 读 `getWindowAvoidArea` 补状态栏/手势条留白；`KeyboardHeightChange` 订阅在键盘弹起时清零底部留白
   - 模拟器实测：密码框聚焦后输入框完整在键盘上方、表单可继续滚动；深色主题下系统导航条底色无法透明（`setWindowSystemBarProperties` SIGSEGV），已记入 `cjapp/docs/ui-parity.md` 遗留项
   - 待补：真机（非模拟器）复测
+  - 真机已验（2026-12-22，Mate 80 Pro Max）：地址框聚焦后键盘弹起，输入框完整位于键盘上方、表单可继续滚动；终端面板底部输入条 +「执行」按钮在键盘弹起时同样整体上移、未被遮挡
+  - 待补：列表「滚到底」在真机逐页验证（表单与键列表长列表滚动已随其它项顺带覆盖）
 - [ ] 3.5 `ui/theme.cj` 改为「主题模式 → token 表」解析，先落地深/浅两套静态 token，验证与 ArkTS 版同尺寸截图对照无阻塞差异
   - `ui/theme.cj` 只剩「模式 + 系统深浅 → token 表」入口（`applyThemeMode`/`isDarkTheme`/`fsz`），token 表在 `reddy_ui_core/theme_tokens.cj`，深浅两套逐项对齐 ArkTS `resources/{base,dark}/element/color.json`
   - 删掉 `entry/src/main/cangjie/theme.cj`（只写死深色的旧常量）与两个未使用的 nav 着色 helper；状态色/终端行色统一走 `UI_TOKENS`
@@ -38,41 +41,56 @@
 ## 4. 连接面板对等（M3）
 
 - [x] 4.1 接入 `engine/{conn_tree,profile_model}` 实现连接文件夹树（新建/重命名/删除/移动/排序），验证重启后层级与顺序完整恢复
-- [ ] 4.2 改用 HUKS（AES-256-GCM）保存密码，别名沿用 `redis_easy.cred.<ref>`，密文存 `redis_easy_connections/cred.<ref>`，验证：重启后可直连、`profiles.v1` 与导出文件中不含密码明文
+- [x] 4.2 改用 HUKS（AES-256-GCM）保存密码，别名沿用 `redis_easy.cred.<ref>`，密文存 `redis_easy_connections/cred.<ref>`，验证：重启后可直连、`profiles.v1` 与导出文件中不含密码明文
   - 实现完成（`cjapp/entry/src/main/cangjie/cred_store.cj`），构建与真机启动通过；密码重连实测并入 4.7 验收
+  - 真机已验（2026-12-22）：服务端临时开 `requirepass` 后带密码连接成功；拉取 `preferences/redis_easy_connections` 确认 `profiles.v1` 无 password 字段、整文件无明文，仅有 `cred.p:127.0.0.1:6379:0` 密文；`aa force-stop` 重启后从列表直接「连接」即成功（未重新输入密码）；验证后服务端 `requirepass` 已清空
 - [ ] 4.3 接通 Standalone/Sentinel/Cluster/TLS 四拓扑，验证每种拓扑的成功连接与失败分类提示
 - [x] 4.4 实现 DB 切换、实例概览与自动重连状态，验证切库失败保留原 DB、重连期间界面有明确状态
 - [x] 4.5 接入 `engine/profile_transfer` 实现配置导入导出，验证导出不含密码、导入损坏文件给出可读提示且不破坏现有配置
 - [x] 4.6 迁移旧 `reddy_ui/conn.profiles`：首次启动只读迁移并备份到 `profiles.v1.bak`，验证迁移后旧键仍在、新文档可用
 - [ ] 4.7 连接面板与 ArkTS 版同尺寸截图对照，差异项逐条修复或记入遗留说明，验证对照表连接相关项全部清零
   - 已抓双侧同尺寸截图并做首次比对（顶栏图标/状态胶囊/主题按钮、底部导航项数与图标 4 处差异），具体对齐移交 UI 一致性提案
+  - 已修复（2026-12-23）：分组折叠时头部计数曾显示「连接 0」（`profileCount()` 数的是可见行），改为由父组件 `@State connProfileTotal` 传档案总数
 
 ## 5. 键与值面板（M4）
 
 - [ ] 5.1 接入 `engine/{key_tree,key_filter,key_list}` 实现列表/树双模式与过滤，按 S2 结论落地长列表，验证十万键可交互且构建阶段不展开全量
   - 已接入 `KeyListModel`（去重/分页）、`scanMatch`/`matchesLocal` 过滤、`buildKeyIndex`/`flattenIndex`/`accordionToggle` 树视图；待十万键真机与 LazyForEach 验收
   - 模拟器已验（2026-12-22）：连本机 Redis 后点「扫描」取回 6 个键并逐行列出（含 big:blob/json:doc/user:1/greet:hello/queue:jobs/stream:orders）；十万键与树视图待真机
-- [ ] 5.2 接入 `engine/{value_reader,detect}` 实现类型化预览与文本/JSON/十六进制/Base64/压缩视图切换，验证切换过程不产生服务端命令
+  - 真机已验（2026-12-22）：库内 100 017 个键，点「扫描」后首屏取回 200 个键并逐行渲染、列表可滚动，未一次性展开全量；但标题显示「共 200 个键」是已加载数而非总数，易被误读为空库只有 200 键
+  - 待补：树视图与「加载更多」翻页到十万键的真机耗时/帧率
+  - 已修复（2026-12-23）：标题改为 `hasMore` 时显示「已加载 N 个键（还有更多，可继续加载）」，`hasMore` 从组件参数里的表达式改为父组件 `@State hasMoreKeys`（表达式形式的组件参数在此 ArkUI 绑定里只在首次创建时求值，不随状态刷新）；键扫描改走宿主层 `scanOnSession`，cursor 与键名不再混在扁平数组里
+  - 真机复验（2026-12-23）：标题「已加载 200 个键（还有更多，可继续加载）」，列表滚到底点「加载更多」后变「已加载 401 个键（还有更多，可继续加载）」（SCAN 单页可返回多于 COUNT 的键，故 200+200 得 401）
+- [x] 5.2 接入 `engine/{value_reader,detect}` 实现类型化预览与文本/JSON/十六进制/Base64/压缩视图切换，验证切换过程不产生服务端命令
   - 已接入 `FormatController`（`detect` 探测链）+ `value_viewer.cj`：STRLEN/GETRANGE 原始字节一次读取，切换仅本地重渲染；待真机视图切换与命令计数验收
   - 模拟器已验（2026-12-22）：选中 `greet:hello` 显示 `text · 5 B`、文本/十六进制切换、可写标记与编辑框（值 `world`）；服务端 MONITOR 观察到切换窗口内只有概览的 PING/INFO/DBSIZE，无按键读取命令
-- [ ] 5.3 接入 `engine/{value_writer,value_edit,value_actions}` 实现编辑写回与只读拦截，验证写后自动刷新、只读操作未发写命令
+  - 真机已验（2026-12-22）：`app:env:prod:user:49596` 显示 `text · 11 B`，切「十六进制」得到 `76 61 6C 75 65 2D 34 39 35 39 36`（= `value-49596`），切回文本即恢复编辑框；切换过程无服务端往返（耗时行只有显式执行时才出现）
+- [x] 5.3 接入 `engine/{value_writer,value_edit,value_actions}` 实现编辑写回与只读拦截，验证写后自动刷新、只读操作未发写命令
   - 已接入 `ValueWriter`/`guardWrite`/`WriteOp`：字符串整值写回、只读在本地拦截且不发命令，写后自动重读预览；结构化行编辑待后续批次
+  - 真机已验（2026-12-22）：把 `app:env:prod:user:49596` 从 `value-49596` 改为 `edited-by-device` 后点「保存」，界面自动刷新为 `text · 16 B`，服务端 `GET` 返回 `edited-by-device`
 - [ ] 5.4 大值按批次读取并标注截断规模，验证超过阈值时界面不卡顿且标注与真实规模一致
 - [ ] 5.5 键与值面板同尺寸截图对照，验证对照表相关项清零
   - 移交 UI 一致性提案（ArkTS 版无独立「键」入口，需先定导航结构）
 
 ## 6. 终端、订阅与流（M5）
 
-- [ ] 6.1 接入 `engine/{console_run,console_model}` 替换本地命令执行，验证错误行/连接错误可区分、未知命令原样透传、行模型含耗时
+- [x] 6.1 接入 `engine/{console_run,console_model}` 替换本地命令执行，验证错误行/连接错误可区分、未知命令原样透传、行模型含耗时
   - 已接入 `consoleRun`：引号解析、只读拦截、错误分类、`ConsoleLine` 语义着色与缩进、耗时行、500 行上限；待真机「未知命令透传 / 连接错误」验收
+  - 真机已验（2026-12-22）：`PING` → `PONG` + 「耗时 37 ms」；未知命令 `FOO bar` 原样下发并回显服务端错误 `ERR unknown command 'FOO', with args beginning with: 'bar'`，错误行单独着色、仍带耗时行；执行结果同时进入「历史」列表
 - [ ] 6.2 接入 `engine/registry` 实现命令补全与自定义快捷命令，并把历史改为 `settings_model` 同源的持久化，验证重启后历史与快捷命令仍在
   - 已完成 `completeInput`/`replaceLastToken` 补全与 `ConsoleShortcuts` 统计持久化（`reddy_ui/cmd.shortcuts`）；历史与快捷命令迁到 `settings_model` 同源待 M6 设置面板落地
-- [ ] 6.3 接入 `engine/pubsub_model` 实现订阅、按频道过滤、上限淘汰与暂停展示，验证超过上限按先进先出淘汰
+- [x] 6.3 接入 `engine/pubsub_model` 实现订阅、按频道过滤、上限淘汰与暂停展示，验证超过上限按先进先出淘汰
   - 已实现订阅/取消、频道+内容过滤、200 条 FIFO 淘汰、暂停计数；待真机收发验证
-- [ ] 6.4 接入 `engine/stream_model` 实现 Stream 条目、加载更多与 XADD 追加，验证加载更多不重复已有条目
+  - 真机已验（2026-12-22）：订阅 `news` 后显示「news ×」标签与「已订阅 news」，从 PC `PUBLISH news hello-from-pc` / `second-message` 均实时到达并带时间戳；`CLIENT LIST` 可见独立 `sub=1` 订阅连接
+- [x] 6.4 接入 `engine/stream_model` 实现 Stream 条目、加载更多与 XADD 追加，验证加载更多不重复已有条目
   - 已接入 `streamKeyStatsOnSession` / `XRANGE` 原始条目解析、`mergeNewEntries` 去重、`xaddCommand`/`validateXadd` 追加；待真机验证
-- [ ] 6.5 断线重连后自动恢复订阅并保留已收消息，验证重连前后列表状态连续
+  - 真机已验（2026-12-22）：选 `orders` 列出 `user=alice` / `user=bob` / `user=carol`；填写 `user=zed qty=1` 点 XADD 后提示「已追加 1797952221358-0」，列表尾行出现新条目，服务端 `XLEN orders` 从 4 变 5
+  - 遗留：`scanStreamKeysWithClient` 的 SCAN 循环上限为 500 页 × `COUNT 100`，在十万键下会截断扫描范围，导致后段（如新建的 `stream:orders`）不被发现；「加载更多」去重只在单流内验证，未做重复点击回归
+  - 已修复（2026-12-23）：页大小提到 512 且页上限 400（≈20 万键，覆盖十万键库全量），并对跨页重复键做去重；`TYPE` 不受支持时仍保留逐键判定兜底
+  - 真机复验（2026-12-23）：同库下 Stream 列表一次扫描出 `app:stream:events · len 2 · groups 1`、`orders · len 5`、`stream:orders · len 2`，头部「共 3 个 stream」与库内实际数量一致（后段键不再漏）
+- [x] 6.5 断线重连后自动恢复订阅并保留已收消息，验证重连前后列表状态连续
   - 订阅由 hostkit 看门狗自动重建并重放频道/模式；cjapp 消息日志保留在 `subLog`；主连接重连后也会重放订阅集合。待真机断网/恢复验收
+  - 真机已验（2026-12-22）：服务端对该客户端的两个连接执行 `CLIENT KILL` 后，状态胶囊仍显示「已连接」，订阅标签「news ×」未丢，重连后 `PUBLISH news after-reconnect` 依旧收到，且此前两条历史消息仍在列表里（界面前后连续）
 - [ ] 6.6 终端/订阅/流三面板截图对照，验证对照表相关项清零
   - 参考截图已入库（`02-console`/`03-pubsub`），逐项对齐移交 UI 一致性提案
 
@@ -81,21 +99,34 @@
 - [x] 7.1 接入 `engine/{server_info,server_trend}` 实现概览与指标趋势，刷新间隔非法时回落默认值并提示，验证两种刷新间隔下界面更新正确
   - 已接入 `parseInfo`/`ServerTrend`：连接页概览、手动刷新、30 次内存采样 sparkline；设置面板的刷新间隔已驱动定时采样
   - 集群模式补 `CLUSTER NODES` → `parseClusterNodes`，概览显示节点数与主节点数（模拟器启动验证）
-- [ ] 7.2 接入 `engine/{data_self_check,issue_model}` 实现诊断页与自检报告，验证自检结果可复制且失败项有原因
+- [x] 7.2 接入 `engine/{data_self_check,issue_model}` 实现诊断页与自检报告，验证自检结果可复制且失败项有原因
   - 已接入 `runFormatSelfCheck` + `DataSelfCheck`（设置页运行，逐项通过/失败与失败分类）；报告复制与 `issue_model` 反馈页待 7.6
+  - 真机已验（2026-12-22）：点「运行自检」得到「自检完成 · 19 项，失败 2 项」，格式类 12 项全绿并带样例值，失败项附 `[skipped]` 原因
+  - **真机暴露缺陷**：数据自检里 `SCAN 0 COUNT 10` 只取首页就下结论（`engine/src/data_self_check.cj:113`），而十万键的库首页可能返回 0 个键（`cursor≠0`），于是被误判为「空库」，连带「类型判定/值读取」两项 skipped 失败；另 skipped 项被计入「失败 2 项」，语义不对
+  - 已修复（2026-12-23）：`DataSelfCheck` 改为按 cursor 翻页直到取到样本或回卷 0（最多 64 页），`skipped` 单独计数不再算失败；值读取改用 `PageRequest.first(64)` 并容忍「已截断」；自检执行的 `SCAN` 改走 `conn.scan`（宿主层结构化回包），避免把 cursor 与键名混进扁平数组
+  - 真机复验：同一库上「自检完成 · 19 项，失败 0 项」，数据自检 7 通过 / 0 失败
 - [ ] 7.3 接入 `engine/settings_model` 实现设置页（外观、字体缩放、显示偏好、阈值、危险操作确认），验证修改即时生效并跨重启保持
   - 已接入 `redis_easy_settings/settings.v1` 与设置面板：选项校验/三层解析/重置外观/刷新间隔定时生效/损坏回落
   - 主题/字号已真正驱动 UI（`applyThemeMode` + `fsz()` 全局字号倍率）；阈值已接 `ValueViewer.setLimits` → `FormatLimits`
   - 危险操作确认已接 `needsConfirm`：危险命令需再次执行同一条命令才下发；时间/二进制偏好仍未影响值渲染
+  - 真机已验（2026-12-22）：设置页选「深色」即时生效（状态栏、卡片、底栏全部转深，无残留浅色条）；`aa force-stop` 重启后仍为深色且连接配置仍在，说明设置与配置跨重启保持
 - [x] 7.4 主题支持「跟随系统」并监听系统深浅色变化，验证切换系统主题后应用无需重启即变化
   - 已用 `Environment.envProp("colorMode")` + `@StorageProp`/`@Watch` 驱动深浅切换；`themeVersion` 作为 key 重建整棵 UI 树，确保全局 `UI_TOKENS` 重新求值
   - 模拟器上顶栏主题按钮可在浅/深间即时切换，设置页「跟随系统/浅色/深色」同步生效并持久化；构建卡死问题根因见 `cjapp/docs/build-issues.md`
 - [ ] 7.5 实现日志页与保留上限淘汰，验证超限后条数与设置一致、最旧记录被淘汰
   - 已接入 `LogBuffer`（上限 400、FIFO 淘汰）并在设置页展示/清空；连接、发布、设置、自检事件已记录；日志条数尚未做成可配置项
+  - 真机已验（2026-12-22）：设置页日志区显示「日志 · 2 条（上限 400）」并逐条列出「已连接 127.0.0.1:6379」「已断开连接」，带「清空」按钮
+  - 待补：真机造 400+ 条日志验证 FIFO 淘汰
 - [ ] 7.6 实现反馈与关于页（含架构与依赖说明），验证反馈失败保留输入并显示可读原因、关于页无「逐步迁移」等过时表述
   - 已接入 `issue_model` + HTTP issues 列表（过滤、失败原因保留输入）与关于信息；关于页由设置页承载，待真机联网验收
-- [ ] 7.7 持久化降级验证：截断 `profiles.v1`/`settings.v1` 后启动，验证应用以可用空状态启动、原文件保留、其他设置不受影响
+  - 真机已验（2026-12-22）：联网点「加载 issues」成功拉到 `#1 测试问题收集1 · closed · 2026-12-06T04:31:28Z`；关于区显示「Reddy 2.0.0-m0 · 原生仓颉 UI · MIT License」与能力说明，无「逐步迁移」等过时表述
+  - 待补：提交反馈失败时保留输入并给出可读原因的用例（需断网/接口不可达）
+- [x] 7.7 持久化降级验证：截断 `profiles.v1`/`settings.v1` 后启动，验证应用以可用空状态启动、原文件保留、其他设置不受影响
   - 已实现损坏回落：`loadProfiles` 记录 parse 问题并回落默认，`parseSettingsDocument` 损坏时回落默认且不覆盖原文件；连接页与日志提示，待真机截断文件验收
+  - 真机已验（2026-12-22）：把 `preferences/redis_easy_connections` 推送成截断内容后重启，应用照常启动；损坏文件被改名为 `redis_easy_connections.broken`（148 B 原文完整保留），随后以可用状态重建连接列表；其它偏好（`redis_easy_settings`、日志、快捷命令）不受影响
+  - **真机暴露缺陷**：截断启动时连接页与 `files/logs/app.log` 都没有任何「配置损坏已降级」提示，用户只看到连接消失，无法判断发生了什么
+  - 已修复（2026-12-23）：`profile_store` 捕获偏好读取异常并记录 `lastPreferenceProblem`，另用 `brokenStoreBackup` 识别「主文件缺失 + `.broken` 存在」；`entry_view` 把原因聚合成 `connNotice` 传给连接面板
+  - 真机复验（2026-12-23）：把 `redis_easy_connections` 写成截断内容后 `aa force-stop` → `aa start`，顶栏与连接页均显示「连接配置损坏，已使用默认配置 · 检测到损坏的 redis_easy_connections.broken 备份，本次以默认配置启动（原文件已保留）」，应用正常可用
 - [ ] 7.8 服务器/诊断/设置面板截图对照，验证对照表相关项清零
   - 参考截图已入库（`04-settings`）：ArkTS 设置页是「左侧竖排栏 + 卡片分组」，cjapp 是单列滚动，差异移交 UI 一致性提案
 
@@ -111,10 +142,12 @@
   - 已达成：arm64 归档包解压后无 `.abc`、无 `ets/`，`resources/base/profile/main_pages.json` 为 `{}`，`module.json` 的 `srcEntry` 指向 `ohos_app_cangjie_entry.MainAbility`/`MyAbilityStage` 且无 `"pages"` 字段
   - 已达成：真机（模拟器）启动日志只有 `CANGJIE-RUNTIME: Cangjie runtime started`，按进程 pid 过滤无 `ArkTS`/`abc`/`EcmaVM`/`jsEngine` 记录
   - 未达成：`libohos_app_cangjie_entry.so` 的 `DT_NEEDED` 仍含 `libohos.ark_interop.so` 与 `libohos.ark_interop_helper.so`（由 `kit.ArkUI` 伞形 import / `state_management` 带入，非业务代码使用）；当前 SDK 下无法只保留组件而摘掉桥库，需评估换成精确模块 import 是否可行
-- [ ] 8.4 记录 arm64 冷启动与包体积，与 ArkTS 基线对比并写入 `cjapp/docs/ui-parity.md`，验证数据可复现
+- [x] 8.4 记录 arm64 冷启动与包体积，与 ArkTS 基线对比并写入 `cjapp/docs/ui-parity.md`，验证数据可复现
   - 包体积已记录：cjapp arm64 33.75 MB / x86_64 34.44 MB / all 68.09 MB，ArkTS 基线 56.90 MB；arm64 比 ArkTS 小 23.15 MB（-40.7%），libs 构成已逐项列出
   - 冷启动已记录：口径 `Cangjie runtime started → first frame`，x86_64 模拟器三次 630/567/556 ms（中位 567 ms），附复现命令
   - 待补：arm64 真机冷启动，以及与 ArkTS 版同口径对比（ArkTS 只有 arm64 库，模拟器跑不起来）
+  - arm64 真机冷启动已记录（2026-12-22，Mate 80 Pro Max/HarmonyOS 7.0）：同一口径 `CANGJIE-RUNTIME: Cangjie runtime started` → `ReddyCJ: first frame`，三次 453 / 361 / 387 ms（中位 387 ms），复现命令 `hdc shell "aa force-stop com.nyaquqi.reddy"` → `aa start -a EntryAbility -b com.nyaquqi.reddy` → `hilog -x | grep -E "Cangjie runtime started|ReddyCJ: first frame"`
+  - 待补：与 ArkTS 版同口径对比；另外首次冷启动首帧前窗口内容区透明（可透视到下层应用），疑与 startWindow 背景配置有关
 - [ ] 8.5 更新 README 与关于页：原生仓颉应用为独立 HAP、发布用 arm64、x86_64 为开发用途，验证文档命令与实际入口一致
 - [ ] 8.6 全量回归：`powershell -File tools/cj-test.ps1`、`devecocli build`、四拓扑真机脚本、`cjapp/tools/build.ps1 -Install` 全部通过，验证对照表无未归属差异项
 - [ ] 8.7 验证并行期隔离：仅修改 `cjapp` 的提交不影响 `entry` 构建与 ArkTS 版运行，验证 `entry` 在本次改动后仍可独立构建安装

@@ -47,12 +47,26 @@ public class DataCheckReport {
         return count
     }
 
+    public func skipped(): Int64 {
+        var count: Int64 = 0
+        for (item in this.items) {
+            if (!item.ok && item.category == "skipped") {
+                count += 1
+            }
+        }
+        return count
+    }
+
     public func failed(): Int64 {
-        return this.items.size - this.passed()
+        return this.items.size - this.passed() - this.skipped()
     }
 
     public func summary(): String {
-        return "数据自检 " + this.passed().toString() + " 通过 / " + this.failed().toString() + " 失败"
+        var text = "数据自检 " + this.passed().toString() + " 通过 / " + this.failed().toString() + " 失败"
+        if (this.skipped() > 0) {
+            text = text + " / " + this.skipped().toString() + " 跳过"
+        }
+        return text
     }
 }
 
@@ -109,20 +123,45 @@ public class DataSelfCheck {
             if (respIsError(dbsize)) { respErrorText(dbsize) } else { "共 " + respTextOf(dbsize) + " 个键" },
             if (respIsError(dbsize)) { classifyCheckFailure(respErrorText(dbsize)) } else { "" })
 
+        // SCAN 单页可能合法地返回 0 个键（大 keyspace 下 cursor 未必归零），
+        // 所以翻页直到拿到样本或 cursor 归零，避免把大库误判成空库。
         var sampleKey = ""
-        let scan = this.executor.execute(["SCAN", "0", "COUNT", "10"])
-        let scanOk = !respIsError(scan)
-        if (scanOk) {
-            for (item in respItemsOf(scan)) {
-                let keys = respItemsOf(item)
-                if (keys.size > 0) {
-                    sampleKey = respTextOf(keys[0])
+        var scanOk = true
+        var scanDetail = ""
+        var cursor = "0"
+        var pages: Int64 = 0
+        while (true) {
+            let scan = this.executor.execute(["SCAN", cursor, "COUNT", "100"])
+            if (respIsError(scan)) {
+                scanOk = false
+                scanDetail = respErrorText(scan)
+                break
+            }
+            let parts = respItemsOf(scan)
+            if (parts.size < 2) {
+                scanOk = false
+                scanDetail = "SCAN 回包结构异常"
+                break
+            }
+            for (key in respItemsOf(parts[1])) {
+                let text = respTextOf(key)
+                if (text.size > 0) {
+                    sampleKey = text
+                    break
                 }
+            }
+            if (sampleKey.size > 0) {
+                break
+            }
+            cursor = respTextOf(parts[0])
+            pages += 1
+            if (cursor == "0" || pages >= 20) {
+                break
             }
         }
         this.record(report, "键扫描 SCAN", scanOk,
-            if (scanOk) { if (sampleKey.size > 0) { "样本键 " + sampleKey } else { "空库" } } else { respErrorText(scan) },
-            if (scanOk) { "" } else { classifyCheckFailure(respErrorText(scan)) })
+            if (!scanOk) { scanDetail } else if (sampleKey.size > 0) { "样本键 " + sampleKey } else { "空库" },
+            if (scanOk) { "" } else { classifyCheckFailure(scanDetail) })
 
         if (sampleKey.size == 0) {
             this.record(report, "类型判定", false, "没有可判定的样本键", "skipped")
@@ -141,8 +180,11 @@ public class DataSelfCheck {
             meta.typeId = rawType
             meta.exists = true
             let reader = ValueReader(SelfCheckBatchAdapter(this.executor), this.hasJson)
-            let view = reader.read(meta, PageRequest.first(10), "")
-            let viewOk = view.typeId.size > 0 && view.note.size == 0
+            let view = reader.read(meta, PageRequest.first(64), "")
+            // 截断是分页读的正常结果（大值本来就只加载前一段），不算读取失败；
+            // 只有解码/探测链真的报错时才判失败。
+            let truncated = view.note.size > 0 && view.note.contains("已截断")
+            let viewOk = view.typeId.size > 0 && (view.note.size == 0 || truncated)
             this.record(report, "值读取", viewOk,
                 view.typeId + (if (view.note.size > 0) { "：" + view.note } else { "" }),
                 if (viewOk) { "" } else { "decode_failed" })

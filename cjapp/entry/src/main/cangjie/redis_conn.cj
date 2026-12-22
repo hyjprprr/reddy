@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry
+﻿package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
 import stdx.net.tls.TlsClientConfig
@@ -84,6 +84,24 @@ class RedisConn {
     func dbsize(): Int64 {
         let text = this.run("DBSIZE", ArrayList<String>())
         return parseCount(text)
+    }
+
+    /** SCAN 单页：返回 (下一个 cursor, 本页键)。失败时 cursor 为空串。 */
+    func scan(cursor: String, count: Int64, pattern: String): (String, ArrayList<String>) {
+        let keys = ArrayList<String>()
+        if (!this.connected) {
+            return ("", keys)
+        }
+        try {
+            let (next, found) = scanOnSession(this.sessionId, cursor, count, pattern, this.timeoutMs)
+            for (key in found) {
+                keys.add(key)
+            }
+            return (next, keys)
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return ("", keys)
+        }
     }
 
     func serverSummary(): String {

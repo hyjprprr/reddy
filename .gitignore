@@ -46,6 +46,9 @@ ohpm-cache/
 # CodeArts Doer 本地索引缓存（skills / agents 配置保留，便于团队共享）
 /.codeartsdoer/.codebase/
 /.codeartsdoer/cache.properties
+# deveco code
+/.deveco/
+/.deveco-cli/
 
 # ---------------------------------------------------------------------
 # 构建产物

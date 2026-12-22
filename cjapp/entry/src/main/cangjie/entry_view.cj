@@ -131,6 +131,10 @@ class EntryView {
     @State
     var detailText: String = ""
 
+    /** 连接配置降级提示（profiles.v1 损坏等）；空串表示正常。 */
+    @State
+    var connNotice: String = ""
+
     @State
     var profiles: ArrayList<ConnProfile> = ArrayList<ConnProfile>()
 
@@ -145,6 +149,9 @@ class EntryView {
 
     @State
     var connRowsList: ArrayList<ConnRow> = ArrayList<ConnRow>()
+
+    @State
+    var connProfileTotal: Int64 = 0
 
     @State
     var renamingFolder: String = ""
@@ -177,6 +184,12 @@ class EntryView {
 
     @State
     var scanCursor: String = "0"
+    /**
+     * 是否还有下一页键。单独存成 @State：组件参数里直接写 `scanCursor != "0"`
+     * 这类表达式在仓颉这套 @Prop 里只在首次创建时求值，后续不会跟着状态刷新。
+     */
+    @State
+    var hasMoreKeys: Bool = false
 
     @State
     var scanPattern: String = ""
@@ -641,7 +654,9 @@ class EntryView {
         this.keyModel.reset()
         this.keyModel.append(toKeyRows(this.pendingKeys), this.pendingCursor, this.pendingCursor == "0")
         this.scanCursor = this.pendingCursor
+        this.hasMoreKeys = this.pendingCursor != "0"
         this.rebuildKeyViews()
+
         this.selectedKey = ""
         this.previewType = ""
         this.previewSize = ""
@@ -651,6 +666,7 @@ class EntryView {
     private func applyScanMore(): Unit {
         this.keyModel.append(toKeyRows(this.pendingKeys), this.pendingCursor, this.pendingCursor == "0")
         this.scanCursor = this.pendingCursor
+        this.hasMoreKeys = this.pendingCursor != "0"
         this.rebuildKeyViews()
     }
 
@@ -926,12 +942,16 @@ class EntryView {
     private func applySelfCheck(): Unit {
         this.diagLines = this.pendingDiagLines
         var failed: Int64 = 0
+        var skipped: Int64 = 0
         for (line in this.diagLines) {
-            if (line.startsWith("✗")) {
+            if (line.contains("[skipped]")) {
+                skipped = skipped + 1
+            } else if (line.startsWith("✗")) {
                 failed = failed + 1
             }
         }
-        this.diagStatus = "自检完成 · ${this.diagLines.size} 项，失败 ${failed} 项"
+        this.diagStatus = "自检完成 · ${this.diagLines.size} 项，失败 ${failed} 项" +
+            (if (skipped > 0) { "，跳过 ${skipped} 项" } else { "" })
         this.logEvent("I", "app", this.diagStatus)
     }
 
@@ -1502,6 +1522,8 @@ class EntryView {
             groups.add(profile.group)
         }
         this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups)
+        // 行列表只含展开分组里的条目；头部计数要显示档案总数，否则折叠后会出现「连接 0」。
+        this.connProfileTotal = this.profiles.size
     }
 
     private func createFolder(): Unit {
@@ -1669,6 +1691,7 @@ class EntryView {
         this.collapsedGroups = loadCollapsed()
         this.profiles = loadProfiles()
         this.refreshProfileLabels()
+        this.connNotice = if (lastProfileProblem.size > 0) { "连接配置损坏，已使用默认配置 · " + lastProfileProblem } else { "" }
         this.stateText = "已导入"
     }
 
@@ -1772,7 +1795,7 @@ class EntryView {
             previewEditable: this.previewEditable,
             editText: this.editText,
             readOnly: this.readOnly,
-            hasMore: this.scanCursor != "0",
+            hasMore: this.hasMoreKeys,
             wide: this.wideFlag,
             onPatternChange: { value =>
                 this.scanPattern = value
@@ -1901,12 +1924,14 @@ class EntryView {
                     ConnPane(
                         themeVersion: this.themeVersion,
                         stateText: this.stateText,
+                        notice: this.connNotice,
                         detailText: this.detailText,
                         host: this.host,
                         port: this.port,
                         dbText: this.dbText,
                         password: this.password,
                         rows: this.connRowsList,
+                        profileTotal: this.connProfileTotal,
                         folders: this.folders,
                         onHost: { value => this.host = value },
                         onPort: { value => this.port = value },
@@ -2092,6 +2117,7 @@ class EntryView {
             this.refreshLogView()
             if (lastProfileProblem.size > 0) {
                 this.stateText = "连接配置损坏，已使用默认配置"
+                this.connNotice = "连接配置损坏，已使用默认配置 · " + lastProfileProblem
                 this.logEvent("E", "conn", lastProfileProblem)
             }
             if (this.settingsStatus.size > 0) {

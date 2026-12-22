@@ -23,6 +23,35 @@ class ConnSelfCheckExecutor <: SelfCheckExecutor {
             args.add(command[i])
             i += 1
         }
+        // SCAN 的回包是 [cursor, [keys...]]，必须保留结构，否则自检只看到一坨文本、
+        // 无法判断「首页为空但 cursor 未归零」这种正常情况。这里按真实分页取一页。
+        if (command[0].toAsciiUpper() == "SCAN") {
+            let cursor = if (args.size > 0) { args[0] } else { "0" }
+            var count: Int64 = 100
+            var pattern = ""
+            var idx: Int64 = 1
+            while (idx + 1 < args.size) {
+                let flag = args[idx].toAsciiUpper()
+                if (flag == "COUNT") {
+                    let parsed = parseCount(args[idx + 1])
+                    if (parsed > 0) {
+                        count = parsed
+                    }
+                } else if (flag == "MATCH") {
+                    pattern = args[idx + 1]
+                }
+                idx += 2
+            }
+            let (next, keys) = this.conn.scan(cursor, count, pattern)
+            if (next.size == 0 && keys.size == 0 && !this.conn.connected) {
+                return RespError("ERR not connected")
+            }
+            let items = ArrayList<RespValue>()
+            for (key in keys) {
+                items.add(RespBulk(utf8Encode(key)))
+            }
+            return RespArray([RespBulk(utf8Encode(next)), RespArray(items.toArray())])
+        }
         let text = this.conn.run(command[0], args)
         if (text.startsWith("ERR")) {
             return RespError(text)
