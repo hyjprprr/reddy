@@ -1,12 +1,9 @@
 {
   "name": "entry",
   "version": "1.0.0",
-  "description": "Please describe the basic information.",
+  "description": "Reddy Cangjie UI entry module",
   "main": "",
   "author": "",
   "license": "MIT",
-  "dependencies": {
-    "libohos_app_cangjie_entry.so": "file:src/main/cangjie/types/libohos_app_cangjie_entry"
-  }
+  "dependencies": {}
 }
-

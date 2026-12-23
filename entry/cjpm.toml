@@ -11,7 +11,7 @@
 
 [dependencies]
   reddy_engine = { path = "../engine" }
-  reddy_host = { path = "../hostkit" }
+  reddy_logic = { path = "./logic" }
   redis_sdk = { path = "../third_party/redis-sdk" }
   hyperion = { path = "../third_party/hyperion" }
 

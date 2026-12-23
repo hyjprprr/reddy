@@ -1,0 +1,2243 @@
+package ohos_app_cangjie_entry
+
+import kit.ArkUI.*
+import kit.PerformanceAnalysisKit.Hilog
+import ohos.arkui.state_macro_manage.*
+import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
+import ohos_app_cangjie_entry.ui.ConnPane
+import ohos_app_cangjie_entry.ui.ConnSidebar
+import ohos_app_cangjie_entry.ui.ConsolePane
+import ohos_app_cangjie_entry.ui.KeyPane
+import ohos_app_cangjie_entry.ui.NavItem
+import ohos_app_cangjie_entry.ui.NavRail
+import ohos_app_cangjie_entry.ui.PlaceholderPane
+import ohos_app_cangjie_entry.ui.PubSubPane
+import ohos_app_cangjie_entry.ui.SettingsPane
+import ohos_app_cangjie_entry.ui.UiTaskRunner
+import ohos_app_cangjie_entry.ui.UI_TOKENS
+import ohos_app_cangjie_entry.ui.applyFontScale
+import ohos_app_cangjie_entry.ui.applyThemeMode
+import ohos_app_cangjie_entry.ui.connStatusColor
+import ohos_app_cangjie_entry.ui.fsz
+import ohos_app_cangjie_entry.ui.BRAND_MARK_URI
+import reddy_engine.*
+import reddy_engine.format.{formatBytes, F_TEXT, FormatState}
+import ohos_app_cangjie_entry.host.StreamKeyStat
+import reddy_logic.uicore.TaskToken
+import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows}
+import std.collection.ArrayList
+import std.time.DateTime
+
+/**
+ * 应用外壳：导航 + 连接页已经是可用的会话面板。
+ *
+ * 连接页：建连/断开、DB 切换、实例概览、最近连接（preferences 持久化）。
+ * 其余面板按里程碑逐个替换。
+ */
+
+let NAV_CONN: String = "conn"
+let NAV_KEYS: String = "keys"
+let NAV_CONSOLE: String = "console"
+let NAV_PUBSUB: String = "pubsub"
+let NAV_SETTINGS: String = "settings"
+
+/** 品牌兔子标：resources/base/media/reddy_mark.svg 的 base64，用 fillColor 随主题着色。 */
+
+
+func navTitle(nav: String): String {
+    if (nav == NAV_CONN || nav == NAV_KEYS) {
+        return "连接"
+    }
+    if (nav == NAV_CONSOLE) {
+        return "终端"
+    }
+    if (nav == NAV_PUBSUB) {
+        return "订阅 / 发布"
+    }
+    return "设置"
+}
+
+func navHint(nav: String): String {
+    if (nav == NAV_KEYS) {
+        return "连接后用 SCAN 浏览键空间。"
+    }
+    if (nav == NAV_CONSOLE) {
+        return "命令行、历史与快捷键。"
+    }
+    if (nav == NAV_PUBSUB) {
+        return "频道订阅与 Stream 消费组。"
+    }
+    if (nav == NAV_SETTINGS) {
+        return "主题、显示偏好与握姿开关。"
+    }
+    return "连接列表、库切换与实例概览。"
+}
+
+func consoleLineColor(line: String): Int64 {
+    if (line.startsWith(">")) {
+        return UI_TOKENS.accent
+    }
+    if (line.startsWith("ERR")) {
+        return UI_TOKENS.danger
+    }
+    return UI_TOKENS.textPrimary
+}
+
+func statusColor(state: String): Int64 {
+    if (state.startsWith("已连接")) {
+        return UI_TOKENS.success
+    }
+    if (state.startsWith("连接失败") || state == "端口无效") {
+        return UI_TOKENS.warn
+    }
+    return UI_TOKENS.textTertiary
+}
+
+@Entry
+@Component
+class EntryView {
+    @State
+    var nav: String = NAV_CONN
+
+    @State
+    var host: String = "127.0.0.1"
+
+    @State
+    var port: String = "16379"
+
+    @State
+    var password: String = ""
+
+    @State
+    var connMode: String = "standalone"
+
+    @State
+    var masterName: String = "mymaster"
+
+    @State
+    var tlsEnabled: Bool = false
+
+    @State
+    var tlsVerifyName: String = ""
+
+    @State
+    var tlsCa: String = ""
+
+    @State
+    var caStatus: String = ""
+
+    @State
+    var dbText: String = "0"
+
+    @State
+    var stateText: String = "未连接"
+
+    @State
+    var detailText: String = ""
+
+    /** 连接配置降级提示（profiles.v1 损坏等）；空串表示正常。 */
+    @State
+    var connNotice: String = ""
+
+    @State
+    var profiles: ArrayList<ConnProfile> = ArrayList<ConnProfile>()
+
+    @State
+    var profileLabels: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var folders: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var collapsedGroups: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var connRowsList: ArrayList<ConnRow> = ArrayList<ConnRow>()
+
+    @State
+    var connProfileTotal: Int64 = 0
+
+    @State
+    var renamingFolder: String = ""
+
+    @State
+    var renameText: String = ""
+
+    @State
+    var widthVp: Float64 = 390.0
+
+    @State
+    var wideFlag: Bool = false
+
+    @State
+    var threeCol: Bool = false
+
+    @State
+    var tick: Int64 = 0
+
+    private var animator: ?AnimatorResult = None
+
+    @State
+    var keys: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var keyMode: String = "list"
+
+    @State
+    var treeItems: ArrayList<KeyTreeRow> = ArrayList<KeyTreeRow>()
+
+    @State
+    var scanCursor: String = "0"
+    /**
+     * 是否还有下一页键。单独存成 @State：组件参数里直接写 `scanCursor != "0"`
+     * 这类表达式在仓颉这套 @Prop 里只在首次创建时求值，后续不会跟着状态刷新。
+     */
+    @State
+    var hasMoreKeys: Bool = false
+
+    @State
+    var scanPattern: String = ""
+
+    @State
+    var selectedKey: String = ""
+
+    @State
+    var previewType: String = ""
+
+    @State
+    var previewSize: String = ""
+
+    @State
+    var previewBody: String = ""
+
+    @State
+    var previewNote: String = ""
+
+    @State
+    var previewFormat: String = ""
+
+    @State
+    var previewFormatIds: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var previewFormatLabels: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var previewCanLoadAll: Bool = false
+
+    @State
+    var previewEditable: Bool = false
+
+    @State
+    var previewRawType: String = ""
+
+    @State
+    var editText: String = ""
+
+    @State
+    var readOnly: Bool = false
+
+    @State
+    var cmdText: String = ""
+
+    @State
+    var consoleLines: ArrayList<ConsoleLine> = ArrayList<ConsoleLine>()
+
+    @State
+    var history: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var suggestions: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var shortcutHints: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var subLabels: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var subMessages: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var subInput: String = ""
+
+    @State
+    var subFilter: String = ""
+
+    @State
+    var subPatternMode: Bool = false
+
+    @State
+    var subPaused: Bool = false
+
+    @State
+    var subPausedCount: Int64 = 0
+
+    @State
+    var subStatus: String = ""
+
+    @State
+    var pubTab: String = "sub"
+
+    @State
+    var streamKeyLabels: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var streamKeyInput: String = ""
+
+    @State
+    var streamSelected: String = ""
+
+    @State
+    var streamEntries: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var streamFields: String = ""
+
+    @State
+    var streamStatus: String = ""
+
+    @State
+    var streamCanMore: Bool = false
+
+    @State
+    var pubChannel: String = ""
+
+    @State
+    var pubPayload: String = ""
+
+    @State
+    var pubReceipts: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var serverLines: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var serverTrend: String = ""
+
+    @State
+    var themeMode: String = "system"
+
+    @State
+    var monoFont: String = "medium"
+
+    @State
+    var timeDisplay: String = "relative"
+
+    @State
+    var binaryDisplay: String = "hex"
+
+    @State
+    var dangerConfirm: String = "always"
+
+    @State
+    var refreshIntervalText: String = "0"
+
+    @State
+    var settingsStatus: String = ""
+
+    @State
+    var themeVersion: Int64 = 0
+
+    /** 系统深浅色（@StorageProp 订阅 Environment 绑定），用于「跟随系统」。 */
+    @StorageProp["colorMode"]
+    @Watch[onSystemColorChange]
+    let systemColorMode: ColorMode = ColorMode.Light
+
+    /** 底部手势条高度（vp）：底部胶囊与列表用它让出手势区。 */
+    private let insetBottom: Int64 = currentInsetBottom()
+
+    /** 窄屏隐藏侧栏、改用底部导航胶囊。 */
+    @State
+    var phoneDock: Bool = true
+
+    /** 连接页当前是否处于「新建/编辑连接」表单态。 */
+    @State
+    var composingForm: Bool = false
+
+    @State
+    var diagLines: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var diagStatus: String = ""
+
+    @State
+    var logLines: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var logCount: Int64 = 0
+
+    @State
+    var logLimitText: String = "400"
+
+    @State
+    var feedbackInput: String = ""
+
+    @State
+    var feedbackStatus: String = ""
+
+    @State
+    var feedbackLines: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var alertText: String = ""
+
+    private let conn: RedisConn = RedisConn()
+    private let tasks: UiTaskRunner = UiTaskRunner()
+    private let viewer: ValueViewer = ValueViewer()
+    private var shortcuts: ConsoleShortcuts = ConsoleShortcuts()
+    private let pubsub: PubSubController = PubSubController()
+    private let subscriptions: SubscriptionSet = SubscriptionSet()
+    private var subLog: ArrayList<PubMessage> = ArrayList<PubMessage>()
+    private var subKeys: ArrayList<String> = ArrayList<String>()
+    private var subKinds: ArrayList<String> = ArrayList<String>()
+    private var subNames: ArrayList<String> = ArrayList<String>()
+    private var pendingSubStatus: String = ""
+    private var streamRaw: ArrayList<StreamEntry> = ArrayList<StreamEntry>()
+    private var streamLastId: String = ""
+    private var streamNames: ArrayList<String> = ArrayList<String>()
+    private var pendingStreamStats: Array<StreamKeyStat> = Array<StreamKeyStat>()
+    private var pendingStreamEntries: Array<StreamEntry> = Array<StreamEntry>()
+    private var pendingStreamMore: Bool = false
+    private var pendingStreamStatus: String = ""
+    private var pendingPublishChannel: String = ""
+    private var pendingPublishPayload: String = ""
+    private var publishLog: ArrayList<PublishReceipt> = ArrayList<PublishReceipt>()
+    private let serverTrendModel: ServerTrend = ServerTrend()
+    private var pendingSnapshot: ?ServerSnapshot = None
+    private var pendingClusterNodes: Array<ClusterNodeView> = Array<ClusterNodeView>()
+    private var settingsDoc: SettingsDocument = SettingsDocument()
+    private var refreshSeconds: Int64 = 0
+    private var lastRefreshMs: Int64 = 0
+    private var pendingDiagLines: ArrayList<String> = ArrayList<String>()
+    private let logBuffer: LogBuffer = LogBuffer()
+    private var feedbackAll: ArrayList<String> = ArrayList<String>()
+    private var pendingFeedbackLines: ArrayList<String> = ArrayList<String>()
+    private var pendingFeedbackError: String = ""
+    private let keyModel: KeyListModel = KeyListModel()
+    private var expandedPaths: Array<String> = Array<String>()
+
+    // 后台 SCAN 结果暂存（工作线程写、vsync 排空后在 UI 线程读取）。
+    private var pendingKind: String = ""
+    private var pendingExact: String = ""
+    private var pendingCursor: String = ""
+    private var pendingKeys: ArrayList<String> = ArrayList<String>()
+    private var pendingPreviewType: String = ""
+    private var pendingPreviewSize: String = ""
+    private var pendingPreviewBody: String = ""
+    private var pendingState: ?FormatState = None
+    private var pendingRawType: String = ""
+    private var pendingConsole: ?ConsoleExecution = None
+    private var pendingConsoleLine: String = ""
+    /** 危险命令二次确认：记住上一次待确认的原文，再执行一次才真正下发。 */
+    private var pendingDangerCommand: String = ""
+    private var reconnectInFlight: Bool = false
+
+    private func applyProfile(profile: ConnProfile): Unit {
+        this.host = profile.host
+        this.port = profile.port.toString()
+        this.dbText = profile.db.toString()
+        if (profile.password.size > 0) {
+            this.password = profile.password
+        } else {
+            this.password = loadCredential(credentialRef(profile))
+        }
+    }
+
+    private func updateTlsCa(value: String): Unit {
+        this.tlsCa = value
+        if (value.trimAscii().size == 0) {
+            this.caStatus = ""
+            return
+        }
+        let info = inspectCertificatePem(value)
+        if (info.ok) {
+            this.caStatus = "证书已识别（${info.certCount} 张，${info.derBytes} B）· SHA-256 ${info.sha256[0..16]}…"
+        } else {
+            this.caStatus = "证书无效：" + info.error
+        }
+    }
+
+    private func pickCaFile(): Unit {
+        this.caStatus = "正在打开文件选择器…"
+        pickCertificateFile(
+            { text => this.updateTlsCa(text) },
+            { message => this.caStatus = message }
+        )
+    }
+
+    private func doConnect(): Unit {
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.stateText = "端口无效"
+            this.detailText = ""
+            return
+        }
+        let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
+        if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
+            let info = inspectCertificatePem(this.tlsCa)
+            if (!info.ok) {
+                this.caStatus = "证书无效：" + info.error
+                this.stateText = "连接失败：CA 证书格式无效"
+                this.detailText = info.error
+                return
+            }
+        }
+        this.stateText = "连接中…"
+        this.detailText = ""
+        // 连接 + INFO + DBSIZE 放到后台线程，UI 线程只负责提交与展示。
+        this.submitTask("conn:open", { =>
+            let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
+            if (failure.size > 0) {
+                return "ERR|" + failure
+            }
+            this.conn.setReadOnly(this.readOnly)
+            saveCredential(credentialRef(profile), profile.password)
+            this.openSubscriptions(profile)
+            let summary = this.conn.serverSummary()
+            let keys = this.conn.dbsize()
+            return "OK|" + profile.label() + "|" + summary + "|" + keys.toString()
+        })
+    }
+
+    /** 后台任务结果回主线程后的应用（由 vsync 滴答驱动）。 */
+    private func drainTasks(): Unit {
+        this.tasks.drain({ token, value =>
+            if (token.scope == "conn:open") {
+                this.applyConnResult(value)
+            } else if (token.scope == "keys:scan:first") {
+                this.applyScanFirst()
+            } else if (token.scope == "keys:scan:more") {
+                this.applyScanMore()
+            } else if (token.scope == "keys:preview") {
+                this.applyPreview()
+            } else if (token.scope == "keys:preview:loadall") {
+                this.applyPreview()
+            } else if (token.scope == "keys:preview:save") {
+                if (value == "OK") {
+                    this.previewNote = "已写入 " + this.selectedKey
+                    this.selectKey(this.selectedKey)
+                } else {
+                    this.previewNote = value
+                }
+            } else if (token.scope == "console:run") {
+                this.applyConsoleRun()
+            } else if (token.scope == "stream:keys") {
+                this.applyStreamKeys()
+            } else if (token.scope == "stream:entries") {
+                this.applyStreamEntries()
+            } else if (token.scope == "stream:xadd") {
+                this.applyStreamXadd()
+            } else if (token.scope == "pubsub:publish") {
+                this.applyPublish(value)
+            } else if (token.scope == "server:info") {
+                this.applyServerInfo(value)
+            } else if (token.scope == "diag:run") {
+                this.applySelfCheck()
+            } else if (token.scope == "feedback:load") {
+                this.applyFeedback()
+            } else if (token.scope == "conn:auto") {
+                this.reconnectInFlight = false
+                if (value.startsWith("OK|")) {
+                    this.applyConnResult(value)
+                } else {
+                    this.stateText = "重连失败"
+                }
+            }
+        })
+        this.drainSubscriptions()
+        this.maybeRefreshServer()
+        if (this.conn.lostConnection) {
+            this.conn.lostConnection = false
+            this.conn.connected = false
+            this.stateText = "连接已断开，正在重连…"
+            this.detailText = ""
+            this.autoReconnect()
+        }
+        if (!this.tasks.isBusy() && this.subscriptions.size() == 0 && this.refreshSeconds == 0) {
+            this.stopTick()
+        }
+    }
+
+    /** 断线后自动重连一次（退避 1.5s）；用当前表单 + 拓扑 + TLS 重建会话。 */
+    private func autoReconnect(): Unit {
+        if (this.reconnectInFlight) {
+            return
+        }
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.stateText = "连接已断开"
+            return
+        }
+        this.reconnectInFlight = true
+        let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
+        let mode = this.connMode
+        let master = this.masterName
+        let tlsEn = this.tlsEnabled
+        let verifyName = this.tlsVerifyName
+        let ca = this.tlsCa
+        this.submitTask("conn:auto", { =>
+            sleep(Duration.millisecond * 1500)
+            let failure = this.conn.connect(profile, mode, master, tlsEn, verifyName, ca)
+            if (failure.size > 0) {
+                return "ERR|" + failure
+            }
+            return "OK|" + profile.label() + "|" + this.conn.serverSummary() + "|" + this.conn.dbsize().toString()
+        })
+    }
+
+    private func applyConnResult(value: String) {
+        if (value.startsWith("ERR|")) {
+            this.stateText = "连接失败：${value[4..]}"
+            this.detailText = ""
+            this.logEvent("E", "conn", this.stateText)
+            return
+        }
+        let parts = value.split("|")
+        if (parts.size < 4) {
+            this.stateText = "连接失败：结果异常"
+            return
+        }
+        this.stateText = "已连接 ${parts[1]}"
+        this.detailText = "${parts[2]} · keys=${parts[3]}"
+        this.composingForm = false
+        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
+            this.password)
+        this.profiles = upsertProfile(this.profiles, profile)
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+        this.loadServerInfo()
+        this.logEvent("I", "conn", this.stateText)
+    }
+
+    private func doDisconnect(): Unit {
+        if (!this.conn.connected) {
+            this.stateText = "未连接"
+            this.detailText = ""
+            return
+        }
+        this.conn.close()
+        this.pubsub.close()
+        this.stateText = "未连接"
+        this.detailText = ""
+        this.serverLines = ArrayList<String>()
+        this.serverTrend = ""
+        this.serverTrendModel.clear()
+        this.logEvent("I", "conn", "已断开连接")
+    }
+
+    private func doSelectDb(db: Int64): Unit {
+        if (db < 0) {
+            this.stateText = "DB 序号无效"
+            return
+        }
+        this.dbText = db.toString()
+        if (!this.conn.connected) {
+            this.stateText = "未连接"
+            return
+        }
+        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), db, this.password)
+        let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
+        if (failure.size > 0) {
+            this.stateText = "连接失败：${failure}"
+            return
+        }
+        saveCredential(credentialRef(profile), profile.password)
+        this.conn.setReadOnly(this.readOnly)
+        this.stateText = "已连接 ${profile.label()}"
+        this.detailText = "${this.conn.serverSummary()} · keys=${this.conn.dbsize()}"
+    }
+
+    private func loadAndConnect(profile: ConnProfile): Unit {
+        this.applyProfile(profile)
+        this.composingForm = true
+        this.doConnect()
+    }
+
+    private func scanFirst(): Unit {
+        if (!this.conn.connected) {
+            this.stateText = "未连接"
+            return
+        }
+        let pattern = scanMatch(this.scanPattern.trimAscii())
+        this.submitTask("keys:scan:first", { =>
+            let page = scanKeysLoop(this.conn, pattern, "0", 200, 1000)
+            this.pendingKind = "page"
+            this.pendingCursor = page.cursor
+            this.pendingKeys = page.keys
+            return "OK"
+        })
+    }
+
+    private func scanMore(): Unit {
+        if (!this.conn.connected) {
+            this.stateText = "未连接"
+            return
+        }
+        if (this.scanCursor == "0") {
+            return
+        }
+        let cursor = this.scanCursor
+        let pattern = scanMatch(this.scanPattern.trimAscii())
+        this.submitTask("keys:scan:more", { =>
+            let page = scanKeysLoop(this.conn, pattern, cursor, 200, 1000)
+            this.pendingKind = "more"
+            this.pendingCursor = page.cursor
+            this.pendingKeys = page.keys
+            return "OK"
+        })
+    }
+
+    private func applyScanFirst(): Unit {
+        this.keyModel.reset()
+        this.keyModel.append(toKeyRows(this.pendingKeys), this.pendingCursor, this.pendingCursor == "0")
+        this.scanCursor = this.pendingCursor
+        this.hasMoreKeys = this.pendingCursor != "0"
+        this.rebuildKeyViews()
+
+        this.selectedKey = ""
+        this.previewType = ""
+        this.previewSize = ""
+        this.previewBody = ""
+    }
+
+    private func applyScanMore(): Unit {
+        this.keyModel.append(toKeyRows(this.pendingKeys), this.pendingCursor, this.pendingCursor == "0")
+        this.scanCursor = this.pendingCursor
+        this.hasMoreKeys = this.pendingCursor != "0"
+        this.rebuildKeyViews()
+    }
+
+    /** 重新计算列表 / 树两种视图：先按当前输入本地过滤，再按展开集合摊平目录树。 */
+    private func rebuildKeyViews(): Unit {
+        let rows = this.currentKeyRows()
+        let flat = ArrayList<String>()
+        for (row in rows) {
+            flat.add(row.key)
+        }
+        this.keys = flat
+        this.treeItems = treeItemList(flattenIndex(buildKeyIndex(rows), this.expandedPaths))
+    }
+
+    private func treeItemList(rows: Array<KeyTreeRow>): ArrayList<KeyTreeRow> {
+        let out = ArrayList<KeyTreeRow>()
+        for (row in rows) {
+            out.add(row)
+        }
+        return out
+    }
+
+    private func currentKeyRows(): Array<KeyRow> {
+        let needle = this.scanPattern.trimAscii()
+        let filtered = if (hasWildcard(needle)) { this.keyModel.filteredBy("") } else { this.keyModel.filteredBy(needle) }
+        return filtered.all()
+    }
+
+    private func toggleKeyPath(path: String): Unit {
+        this.expandedPaths = accordionToggle(this.expandedPaths, path)
+        this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+    }
+
+    private func toggleKeyMode(): Unit {
+        this.keyMode = if (this.keyMode == "tree") { "list" } else { "tree" }
+    }
+
+    private func reloadHistory(): Unit {
+        let stored = this.settingsValue(KEY_CONSOLE_HISTORY)
+        if (stored.size > 0) {
+            this.history = decodeHistory(stored)
+            return
+        }
+        var legacy = ArrayList<String>()
+        match (appContext) {
+            case Some(ctx) => legacy = loadLegacyHistory(ctx)
+            case None => ()
+        }
+        this.history = legacy
+        if (legacy.size > 0) {
+            // 老版本历史只读迁移一次：迁移后 settings.v1 就是唯一来源。
+            this.persistSetting(KEY_CONSOLE_HISTORY, encodeHistory(legacy))
+        }
+    }
+
+    private func reloadShortcuts(): Unit {
+        let stored = this.settingsValue(KEY_CONSOLE_SHORTCUTS)
+        if (stored.size > 0) {
+            this.shortcuts = ConsoleShortcuts.fromJson(stored)
+        } else {
+            this.shortcuts = loadShortcutStats()
+            if (this.shortcuts.top(1).size > 0) {
+                this.persistSetting(KEY_CONSOLE_SHORTCUTS, this.shortcuts.toJson())
+            }
+        }
+        this.shortcutHints = arrayToList(this.shortcuts.top(5))
+    }
+
+    /** 写入一条设置并落盘，不打扰设置页状态文案。 */
+    private func persistSetting(key: String, value: String): Unit {
+        let outcome = validateSetting(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
+        if (!outcome.ok) {
+            return
+        }
+        applySettingUpdate(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
+        this.saveSettings()
+    }
+
+    private func refreshSuggestions(value: String): Unit {
+        this.suggestions = arrayToList(completeInput(value, REDIS_COMMANDS, this.keys.toArray()))
+    }
+
+    private func applySuggestion(candidate: String): Unit {
+        this.cmdText = replaceLastToken(this.cmdText, candidate)
+        this.refreshSuggestions(this.cmdText)
+    }
+
+    private func recordCommand(line: String): Unit {
+        this.shortcuts.record(line, DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000)
+        this.persistSetting(KEY_CONSOLE_SHORTCUTS, this.shortcuts.toJson())
+        this.shortcutHints = arrayToList(this.shortcuts.top(5))
+    }
+
+    func timeText(): String {
+        let seconds = (DateTime.now().toUnixTimeStamp().toSeconds() + 8 * 3600) % 86400
+        let h = seconds / 3600
+        let m = (seconds % 3600) / 60
+        let s = seconds % 60
+        return pad2(h) + ":" + pad2(m) + ":" + pad2(s)
+    }
+
+    func pad2(value: Int64): String {
+        return if (value < 10) { "0" + value.toString() } else { value.toString() }
+    }
+
+    private func loadServerInfo(): Unit {
+        if (!this.conn.connected) {
+            return
+        }
+        this.submitTask("server:info", { =>
+            let info = this.conn.run("INFO", ArrayList<String>())
+            if (info.startsWith("ERR")) {
+                return "ERR|" + info
+            }
+            this.pendingSnapshot = Some(parseInfo(info))
+            this.pendingClusterNodes = Array<ClusterNodeView>()
+            if (this.connMode == "cluster") {
+                let nodeArgs = ArrayList<String>()
+                nodeArgs.add("NODES")
+                let nodesText = this.conn.run("CLUSTER", nodeArgs)
+                if (!nodesText.startsWith("ERR")) {
+                    this.pendingClusterNodes = parseClusterNodes(nodesText)
+                }
+            }
+            return "OK"
+        })
+    }
+
+    private func applyServerInfo(value: String): Unit {
+        if (value.startsWith("ERR|")) {
+            return
+        }
+        match (this.pendingSnapshot) {
+            case Some(snapshot) =>
+                let lines = ArrayList<String>()
+                let version = if (snapshot.version.size > 0) { snapshot.version } else { "unknown" }
+                lines.add("Redis ${version} · ${snapshot.mode} · ${snapshot.role}")
+                lines.add("运行 ${snapshot.uptimeSeconds}s · 客户端 ${snapshot.connectedClients} · 副本 ${snapshot.replicas}")
+                lines.add("内存 ${formatBytes(snapshot.usedMemory)} / ${formatBytes(snapshot.maxMemory)} · 碎片率 ${fmtRatio(snapshot.memFragmentation)}")
+                lines.add("命中率 ${fmtPercent(snapshot.hitRate)} · hits ${snapshot.hits} / misses ${snapshot.misses}")
+                lines.add("非空 DB ${visibleKeyspaces(snapshot.keyspaces.toArray()).size} 个")
+                if (this.pendingClusterNodes.size > 0) {
+                    var masters: Int64 = 0
+                    for (node in this.pendingClusterNodes) {
+                        if (node.role == "master") {
+                            masters = masters + 1
+                        }
+                    }
+                    lines.add("集群节点 ${this.pendingClusterNodes.size} 个（主 $masters）")
+                }
+                this.serverLines = lines
+                let ops = numericInt(snapshot.value("Stats", "instantaneous_ops_per_sec"))
+                this.serverTrendModel.push(TrendSample(snapshot.usedMemory, ops, DateTime.now().toUnixTimeStamp().toSeconds()))
+                this.serverTrend = this.buildTrendText()
+            case None => ()
+        }
+    }
+
+    private func buildTrendText(): String {
+        let levels = "▁▂▃▄▅▆▇█"
+        let runes = levels.toRuneArray()
+        var out = "内存趋势 "
+        var i: Int64 = 0
+        while (i < this.serverTrendModel.size()) {
+            let ratio = this.serverTrendModel.ratioAt(i, "memory")
+            var index = Int64(ratio * 8.0)
+            if (index > 7) {
+                index = 7
+            }
+            if (index < 0) {
+                index = 0
+            }
+            out = out + runes[index].toString()
+            i += 1
+        }
+        return out + "  （${this.serverTrendModel.size()} 次采样）"
+    }
+
+    private func fmtPercent(value: Float64): String {
+        if (value < 0.0) {
+            return "—"
+        }
+        return (Int64(value * 100.0 + 0.5)).toString() + "%"
+    }
+
+    private func fmtRatio(value: Float64): String {
+        if (value < 0.0) {
+            return "—"
+        }
+        let scaled = Int64(value * 100.0 + 0.5)
+        return (scaled / 100).toString() + "." + pad2(scaled % 100)
+    }
+
+    private func loadSettings(): Unit {
+        let raw = readPreference("redis_easy_settings", "settings.v1")
+        let parsed = parseSettingsDocument(raw)
+        this.settingsDoc = parsed.doc
+        this.syncSettingsState()
+        this.settingsStatus = if (parsed.damaged) { "设置文件损坏，已回落默认。" } else { "" }
+    }
+
+    private func settingsValue(key: String): String {
+        return resolveSettingValue(this.settingsDoc, key, "", ArrayList<SettingValue>())
+    }
+
+    public func aboutToAppear(): Unit {
+        // 跟随系统主题：把系统深浅色绑定进 AppStorage，再由 @StorageProp 驱动重绘。
+        Environment.envProp<ColorMode>("colorMode", ColorMode.Light)
+        applyFontScale(this.settingsValue(KEY_MONO_FONT))
+        this.refreshTheme()
+    }
+
+    private func systemDark(): Bool {
+        return this.systemColorMode == ColorMode.Dark
+    }
+
+    private func onSystemColorChange(): Unit {
+        this.refreshTheme()
+    }
+
+    private func refreshTheme(): Unit {
+        applyThemeMode(this.themeMode, this.systemDark())
+        this.themeVersion = this.themeVersion + 1
+    }
+
+    private func themeGlyph(): String {
+        if (this.themeMode == "light") {
+            return "○"
+        }
+        if (this.themeMode == "dark") {
+            return "●"
+        }
+        return "◐"
+    }
+
+    private func themeModeLabel(): String {
+        if (this.themeMode == "light") {
+            return "浅色"
+        }
+        if (this.themeMode == "dark") {
+            return "深色"
+        }
+        return "跟随系统"
+    }
+
+    /** 键/服务器是连接工作区子页：dock 高亮仍落在「连接」。 */
+    private func dockActive(key: String): Bool {
+        if (key == NAV_CONN) {
+            return this.nav == NAV_CONN || this.nav == NAV_KEYS
+        }
+        return this.nav == key
+    }
+
+    private func cycleTheme(): Unit {
+        let current = if (this.themeMode == "system") {
+            if (this.systemDark()) { "dark" } else { "light" }
+        } else {
+            this.themeMode
+        }
+        this.applySettingValue(KEY_THEME, if (current == "dark") { "light" } else { "dark" })
+    }
+
+    private func syncSettingsState(): Unit {
+        this.themeMode = normalizeThemeMode(this.settingsValue(KEY_THEME))
+        this.monoFont = this.settingsValue(KEY_MONO_FONT)
+        applyFontScale(this.monoFont)
+        this.viewer.setLimits(parseCount(this.settingsValue(KEY_PROBE_BYTES)),
+            parseCount(this.settingsValue(KEY_VIEW_BYTES)), parseCount(this.settingsValue(KEY_HARD_BYTES)))
+        this.timeDisplay = this.settingsValue(KEY_TIME_DISPLAY)
+        this.binaryDisplay = this.settingsValue(KEY_BINARY_DISPLAY)
+        this.viewer.setDisplay(this.timeDisplay, this.binaryDisplay,
+            DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000)
+        this.logBuffer.setLimit(parseLogLimit(this.settingsValue(KEY_LOG_LIMIT)))
+        this.logLimitText = this.logBuffer.capacity().toString()
+        this.refreshLogView()
+        this.refreshTheme()
+        this.dangerConfirm = this.settingsValue(KEY_DANGER_CONFIRM)
+        this.refreshSeconds = parseRefreshSeconds(this.settingsValue(KEY_REFRESH_INTERVAL))
+        this.refreshIntervalText = this.refreshSeconds.toString()
+    }
+
+    private func saveSettings(): Unit {
+        writePreference("redis_easy_settings", "settings.v1", serializeSettings(this.settingsDoc))
+    }
+
+    private func applySettingValue(key: String, value: String): Unit {
+        let outcome = validateSetting(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
+        if (!outcome.ok) {
+            this.settingsStatus = outcome.reason
+            return
+        }
+        applySettingUpdate(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
+        this.saveSettings()
+        this.syncSettingsState()
+        this.settingsStatus = if (key == KEY_REFRESH_INTERVAL) {
+            "刷新间隔：" + refreshLabel(this.refreshSeconds)
+        } else {
+            "已更新 " + key
+        }
+        if (this.refreshSeconds > 0) {
+            this.lastRefreshMs = 0
+            this.ensureTick()
+        }
+        this.logEvent("I", "ui", this.settingsStatus)
+    }
+
+    private func setRefreshInterval(raw: String): Unit {
+        this.refreshIntervalText = raw
+    }
+
+    private func setLogLimit(raw: String): Unit {
+        this.logLimitText = raw
+    }
+
+    private func resetAppearanceSettings(): Unit {
+        resetSettingGroup(this.settingsDoc, appearanceKeys())
+        this.saveSettings()
+        this.syncSettingsState()
+        this.settingsStatus = "已重置外观设置"
+    }
+
+    private func runSelfCheck(): Unit {
+        this.submitTask("diag:run", { =>
+            this.pendingDiagLines = runSelfChecks(this.conn)
+            return "OK"
+        })
+    }
+
+    private func applySelfCheck(): Unit {
+        this.diagLines = this.pendingDiagLines
+        var failed: Int64 = 0
+        var skipped: Int64 = 0
+        for (line in this.diagLines) {
+            if (line.contains("[skipped]")) {
+                skipped = skipped + 1
+            } else if (line.startsWith("✗")) {
+                failed = failed + 1
+            }
+        }
+        this.diagStatus = "自检完成 · ${this.diagLines.size} 项，失败 ${failed} 项" +
+            (if (skipped > 0) { "，跳过 ${skipped} 项" } else { "" })
+        this.logEvent("I", "app", this.diagStatus)
+    }
+
+    private func logEvent(level: String, category: String, message: String): Unit {
+        this.logBuffer.record(level, category, message, DateTime.now().toUnixTimeStamp().toSeconds())
+        this.refreshLogView()
+    }
+
+    private func refreshLogView(): Unit {
+        let entries = this.logBuffer.entries()
+        let lines = ArrayList<String>()
+        // 界面一次最多铺 500 行，但计数与淘汰严格按设置的保留条数执行。
+        let window = if (this.logBuffer.capacity() > 500) { 500 } else { this.logBuffer.capacity() }
+        let start = if (entries.size > window) { entries.size - window } else { 0 }
+        var i = start
+        while (i < entries.size) {
+            let entry = entries[i]
+            lines.add(timeOfEpoch(entry.time) + " " + entry.level + " " + entry.category + "  " + entry.message)
+            i += 1
+        }
+        this.logLines = lines
+        this.logCount = this.logBuffer.size()
+    }
+
+    private func timeOfEpoch(seconds: Int64): String {
+        let local = (seconds + 8 * 3600) % 86400
+        return pad2(local / 3600) + ":" + pad2((local % 3600) / 60) + ":" + pad2(local % 60)
+    }
+
+    private func clearLog(): Unit {
+        this.logBuffer.clear()
+        this.refreshLogView()
+    }
+
+    private func loadFeedback(): Unit {
+        this.submitTask("feedback:load", { =>
+            let fetch = fetchIssues()
+            this.pendingFeedbackLines = fetch.lines
+            this.pendingFeedbackError = fetch.error
+            return "OK"
+        })
+    }
+
+    private func applyFeedback(): Unit {
+        if (this.pendingFeedbackError.size > 0) {
+            this.feedbackStatus = this.pendingFeedbackError
+            this.feedbackLines = ArrayList<String>()
+            this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError)
+            return
+        }
+        this.feedbackAll = this.pendingFeedbackLines
+        this.feedbackStatus = "共 ${this.feedbackAll.size} 条 issue"
+        this.rebuildFeedback()
+    }
+
+    private func rebuildFeedback(): Unit {
+        let needle = this.feedbackInput.trimAscii()
+        let lines = ArrayList<String>()
+        for (item in this.feedbackAll) {
+            if (needle.size == 0 || item.contains(needle)) {
+                lines.add(item)
+            }
+        }
+        this.feedbackLines = lines
+    }
+
+    private func setFeedbackInput(value: String): Unit {
+        this.feedbackInput = value
+        this.rebuildFeedback()
+    }
+
+    private func maybeRefreshServer(): Unit {
+        if (this.refreshSeconds <= 0 || !this.conn.connected) {
+            return
+        }
+        let now = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+        if (now - this.lastRefreshMs < this.refreshSeconds * 1000) {
+            return
+        }
+        this.lastRefreshMs = now
+        this.loadServerInfo()
+    }
+
+    /** 建立订阅连接并恢复既有订阅；在连接成功后的后台任务里调用。 */
+    private func openSubscriptions(profile: ConnProfile): Unit {
+        let problem = this.pubsub.ensure(profile.host, profile.port, profile.password, this.connMode,
+            this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
+        if (problem.size > 0) {
+            this.pendingSubStatus = "订阅连接失败：" + problem
+            return
+        }
+        for (item in this.subscriptions.all()) {
+            let failed = this.pubsub.subscribe(item.kind, item.name)
+            if (failed.size > 0) {
+                this.pendingSubStatus = failed
+            }
+        }
+    }
+
+    private func drainSubscriptions(): Unit {
+        let events = this.pubsub.drain()
+        if (events.size > 0) {
+            if (this.subPaused) {
+                this.subPausedCount = this.subPausedCount + events.size
+            } else {
+                for (event in events) {
+                    this.subLog.add(PubMessage(event.kind, event.channel, "", event.message, this.timeText()))
+                }
+                while (this.subLog.size > 200) {
+                    this.subLog.remove(at: 0)
+                }
+                this.rebuildSubMessages()
+            }
+        }
+        if (this.pendingSubStatus.size > 0) {
+            this.subStatus = this.pendingSubStatus
+            this.pendingSubStatus = ""
+        }
+    }
+
+    private func rebuildSubMessages(): Unit {
+        let filtered = filterMessages(this.subLog.toArray(), "", this.subFilter)
+        let lines = ArrayList<String>()
+        for (msg in filtered) {
+            let prefix = if (msg.isPatternHit()) { "[模式] " } else { "" }
+            let payload = if (msg.payload.size > 200) { msg.payload[..200] + "…" } else { msg.payload }
+            lines.add(msg.time + "  " + prefix + msg.channel + "  ·  " + payload)
+        }
+        this.subMessages = lines
+    }
+
+    private func refreshSubLabels(): Unit {
+        let labels = ArrayList<String>()
+        let keys = ArrayList<String>()
+        let kinds = ArrayList<String>()
+        let names = ArrayList<String>()
+        for (item in this.subscriptions.all()) {
+            labels.add(if (item.kind == SUB_PATTERN) { "[模式] " + item.name } else { item.name })
+            keys.add(item.key())
+            kinds.add(item.kind)
+            names.add(item.name)
+        }
+        this.subLabels = labels
+        this.subKeys = keys
+        this.subKinds = kinds
+        this.subNames = names
+    }
+
+    private func subscribeChannel(): Unit {
+        let name = this.subInput.trimAscii()
+        if (name.size == 0) {
+            return
+        }
+        let kind = if (this.subPatternMode) { SUB_PATTERN } else { SUB_EXACT }
+        if (this.subscriptions.add(kind, name)) {
+            let problem = this.pubsub.subscribe(kind, name)
+            this.subStatus = if (problem.size > 0) { problem } else { "已订阅 " + name }
+            this.refreshSubLabels()
+            this.ensureTick()
+        }
+        this.subInput = ""
+    }
+
+    private func unsubscribeAt(index: Int64): Unit {
+        if (index < 0 || index >= this.subNames.size) {
+            return
+        }
+        let kind = this.subKinds[index]
+        let name = this.subNames[index]
+        this.subscriptions.remove(kind, name)
+        this.pubsub.unsubscribe(kind, name)
+        this.refreshSubLabels()
+        this.subStatus = "已取消订阅 " + name
+    }
+
+    private func toggleSubPause(): Unit {
+        this.subPaused = !this.subPaused
+        if (!this.subPaused) {
+            this.subPausedCount = 0
+            this.rebuildSubMessages()
+        }
+    }
+
+    private func switchPubTab(tab: String): Unit {
+        this.pubTab = tab
+        if (tab == "stream" && this.streamKeyLabels.size == 0) {
+            this.loadStreamKeys()
+        }
+    }
+
+    private func loadStreamKeys(): Unit {
+        if (!this.conn.connected) {
+            this.streamStatus = "未连接"
+            return
+        }
+        this.submitTask("stream:keys", { =>
+            this.pendingStreamStats = this.conn.streamKeyStats(100)
+            return "OK"
+        })
+    }
+
+    private func applyStreamKeys(): Unit {
+        let labels = ArrayList<String>()
+        let names = ArrayList<String>()
+        for (stat in this.pendingStreamStats) {
+            labels.add(stat.name + "  · len " + stat.len.toString() + "  · groups " + stat.groups.toString())
+            names.add(stat.name)
+        }
+        this.streamKeyLabels = labels
+        this.streamNames = names
+        this.streamStatus = "共 ${this.pendingStreamStats.size} 个 stream"
+    }
+
+    private func selectStreamAt(index: Int64): Unit {
+        if (index < 0 || index >= this.streamNames.size) {
+            return
+        }
+        this.streamSelected = this.streamNames[index]
+        this.streamKeyInput = this.streamSelected
+        this.streamRaw = ArrayList<StreamEntry>()
+        this.streamLastId = ""
+        this.loadStreamPage(false)
+    }
+
+    private func loadStreamPage(more: Bool): Unit {
+        let key = this.streamSelected
+        if (key.size == 0) {
+            return
+        }
+        let start = if (more && this.streamLastId.size > 0) { this.streamLastId } else { "-" }
+        this.submitTask("stream:entries", { =>
+            this.pendingStreamEntries = this.conn.streamEntries(key, start, "+", 50)
+            this.pendingStreamMore = more
+            return "OK"
+        })
+    }
+
+    private func applyStreamEntries(): Unit {
+        let incoming = this.pendingStreamEntries
+        let merged = if (this.pendingStreamMore) {
+            mergeNewEntries(this.streamRaw.toArray(), incoming)
+        } else {
+            incoming
+        }
+        this.streamRaw = ArrayList<StreamEntry>()
+        for (entry in merged) {
+            this.streamRaw.add(entry)
+        }
+        if (incoming.size > 0) {
+            this.streamLastId = incoming[incoming.size - 1].id
+        }
+        this.streamCanMore = incoming.size >= 50
+        this.rebuildStreamLines()
+    }
+
+    private func rebuildStreamLines(): Unit {
+        let lines = ArrayList<String>()
+        for (entry in this.streamRaw) {
+            var fields = ""
+            for (pair in entry.fields) {
+                if (pair.size >= 2) {
+                    if (fields.size > 0) {
+                        fields = fields + "  "
+                    }
+                    fields = fields + pair[0] + "=" + pair[1]
+                }
+            }
+            lines.add(entry.id + "  " + fields)
+        }
+        this.streamEntries = lines
+    }
+
+    private func parseStreamFields(text: String): Array<FieldPair> {
+        let pairs = ArrayList<FieldPair>()
+        for (token in text.split(" ")) {
+            let part = token.trimAscii()
+            if (part.size == 0) {
+                continue
+            }
+            let eq = part.toRuneArray()
+            var pos: Int64 = -1
+            var i: Int64 = 0
+            while (i < eq.size) {
+                if (eq[i] == r'=') {
+                    pos = i
+                    break
+                }
+                i += 1
+            }
+            if (pos <= 0) {
+                continue
+            }
+            let fieldBuilder = StringBuilder()
+            var k: Int64 = 0
+            while (k < pos) {
+                fieldBuilder.append(eq[k])
+                k += 1
+            }
+            let valueBuilder = StringBuilder()
+            k = pos + 1
+            while (k < eq.size) {
+                valueBuilder.append(eq[k])
+                k += 1
+            }
+            pairs.add(FieldPair(fieldBuilder.toString(), valueBuilder.toString()))
+        }
+        return pairs.toArray()
+    }
+
+    private func xaddStream(): Unit {
+        let key = if (this.streamKeyInput.trimAscii().size > 0) { this.streamKeyInput.trimAscii() } else { this.streamSelected }
+        let fields = this.parseStreamFields(this.streamFields)
+        let problem = validateXadd(key, fieldPairsToArgs(fields))
+        if (problem.size > 0) {
+            this.streamStatus = problem
+            return
+        }
+        let command = xaddCommand(key, fieldPairsToArgs(fields))
+        this.submitTask("stream:xadd", { =>
+            this.pendingStreamStatus = this.conn.executeArrayCommand(command)
+            return "OK"
+        })
+    }
+
+    private func applyStreamXadd(): Unit {
+        let reply = this.pendingStreamStatus
+        if (reply.startsWith("ERR")) {
+            this.streamStatus = reply
+            return
+        }
+        this.streamStatus = "已追加 " + reply
+        this.streamFields = ""
+        if (this.streamSelected.size > 0) {
+            this.loadStreamPage(false)
+        } else {
+            this.loadStreamKeys()
+        }
+    }
+
+    private func publishMessage(): Unit {
+        let channel = this.pubChannel.trimAscii()
+        let payload = this.pubPayload
+        let problem = validatePublish(channel, payload)
+        if (problem.size > 0) {
+            this.subStatus = problem
+            return
+        }
+        this.pendingPublishChannel = channel
+        this.pendingPublishPayload = payload
+        this.submitTask("pubsub:publish", { =>
+            let args = ArrayList<String>()
+            args.add(channel)
+            args.add(payload)
+            let reply = this.conn.run("PUBLISH", args)
+            if (reply.startsWith("ERR")) {
+                return "ERR|" + reply
+            }
+            return "OK|" + reply
+        })
+    }
+
+    private func applyPublish(value: String): Unit {
+        if (value.startsWith("ERR|")) {
+            this.subStatus = value["ERR|".size..]
+            return
+        }
+        let receivers = parseCount(value["OK|".size..])
+        let receipt = PublishReceipt(this.pendingPublishChannel, this.pendingPublishPayload, receivers, this.timeText())
+        let next = rememberPublish(this.publishLog.toArray(), receipt, 5)
+        this.publishLog = ArrayList<PublishReceipt>()
+        for (item in next) {
+            this.publishLog.add(item)
+        }
+        let lines = ArrayList<String>()
+        for (item in this.publishLog) {
+            lines.add(item.summary() + " · " + item.detail())
+        }
+        this.pubReceipts = lines
+        this.subStatus = "已发布到 " + this.pendingPublishChannel + "，${receivers} 个订阅端"
+        this.pubPayload = ""
+        this.logEvent("I", "data", this.subStatus)
+    }
+
+    private func runCommand(): Unit {
+        let line = this.cmdText.trimAscii()
+        if (line.size == 0) {
+            return
+        }
+        this.cmdText = ""
+        this.suggestions = ArrayList<String>()
+        let split = splitCommand(line)
+        if (split.error.size == 0 && this.dangerConfirm != "off" &&
+            needsConfirm(split.args, this.dangerConfirm, false)) {
+            if (this.pendingDangerCommand != line) {
+                this.pendingDangerCommand = line
+                this.appendConsole(ConsoleLine("> " + line, "cmd", 0))
+                this.appendConsole(ConsoleLine("危险操作：再次执行同一条命令以确认", "warn", 0))
+                return
+            }
+            this.pendingDangerCommand = ""
+        } else {
+            this.pendingDangerCommand = ""
+        }
+        if (!this.conn.connected) {
+            this.appendConsole(ConsoleLine("> " + line, "cmd", 0))
+            this.appendConsole(ConsoleLine("未连接", "err", 0))
+            return
+        }
+        this.submitTask("console:run", { =>
+            let execution = consoleRun(line, { args => ConnCommandExecutor(this.conn).execute(args) }, this.readOnly)
+            this.pendingConsole = Some(execution)
+            this.pendingConsoleLine = line
+            return "OK"
+        })
+    }
+
+    private func applyConsoleRun(): Unit {
+        match (this.pendingConsole) {
+            case Some(execution) =>
+                var hasCommand = false
+                for (item in execution.lines) {
+                    if (item.kind == "cmd") {
+                        hasCommand = true
+                    }
+                }
+                if (!hasCommand) {
+                    this.appendConsole(ConsoleLine("> " + this.pendingConsoleLine, "cmd", 0))
+                }
+                for (item in execution.lines) {
+                    this.appendConsole(item)
+                }
+                this.appendConsole(ConsoleLine("耗时 ${execution.elapsedMs} ms", "note", 0))
+                if (execution.ok) {
+                    this.recordCommand(this.pendingConsoleLine)
+                }
+            case None => ()
+        }
+        this.history = pushHistory(this.history, this.pendingConsoleLine)
+        this.persistSetting(KEY_CONSOLE_HISTORY, encodeHistory(this.history))
+    }
+
+    private func appendConsole(item: ConsoleLine): Unit {
+        let next = ArrayList<ConsoleLine>()
+        let start = if (this.consoleLines.size > 500) { this.consoleLines.size - 500 } else { 0 }
+        var i = start
+        while (i < this.consoleLines.size) {
+            next.add(this.consoleLines[i])
+            i += 1
+        }
+        next.add(item)
+        this.consoleLines = next
+    }
+
+    private func reuseHistory(line: String): Unit {
+        this.cmdText = line
+        this.refreshSuggestions(line)
+    }
+
+    private func selectKey(key: String): Unit {
+        this.selectedKey = key
+        this.previewType = ""
+        this.previewSize = ""
+        this.previewBody = ""
+        this.previewNote = ""
+        this.previewFormat = ""
+        this.previewFormatIds = ArrayList<String>()
+        this.previewFormatLabels = ArrayList<String>()
+        this.previewCanLoadAll = false
+        this.previewEditable = false
+        this.previewRawType = ""
+        this.editText = ""
+        this.submitTask("keys:preview", { =>
+            let rawType = keyType(this.conn, key)
+            let state = this.viewer.open(this.conn, key)
+            this.pendingRawType = rawType
+            this.pendingState = Some(state)
+            return "OK"
+        })
+    }
+
+    private func applyPreview(): Unit {
+        match (this.pendingState) {
+            case Some(state) => this.applyPreviewState(state)
+            case None => ()
+        }
+    }
+
+    private func applyPreviewState(state: FormatState): Unit {
+        this.previewType = valueSummary(state)
+        this.previewSize = ""
+        this.previewBody = valueBody(state)
+        this.previewNote = valueNote(state)
+        this.previewFormat = state.format
+        this.previewFormatIds = valueFormatIds(state)
+        this.previewFormatLabels = valueFormatLabels(state)
+        this.previewCanLoadAll = state.canLoadAll
+        this.previewRawType = this.pendingRawType
+        this.previewEditable = this.pendingRawType == "string" && state.format == F_TEXT && !state.truncated
+        this.editText = if (this.previewEditable) { state.text } else { "" }
+    }
+
+    private func toggleReadOnly(): Unit {
+        this.readOnly = !this.readOnly
+        this.stateText = if (this.readOnly) { "只读模式" } else { "可写模式" }
+        if (this.conn.connected) {
+            this.conn.setReadOnly(this.readOnly)
+        }
+    }
+
+    private func saveEditedValue(): Unit {
+        if (!this.previewEditable || this.selectedKey.size == 0) {
+            return
+        }
+        let key = this.selectedKey
+        let value = this.editText
+        let readOnly = this.readOnly
+        this.submitTask("keys:preview:save", { =>
+            let problem = writeStringValue(this.conn, key, value, readOnly)
+            if (problem.size > 0) {
+                return problem
+            }
+            return "OK"
+        })
+    }
+
+    /** 视图切换只重渲染已加载字节，不发任何服务端命令。 */
+    private func switchPreviewFormat(formatId: String): Unit {
+        if (this.selectedKey.size == 0) {
+            return
+        }
+        this.applyPreviewState(this.viewer.switchTo(formatId))
+    }
+
+    private func loadAllPreview(): Unit {
+        if (this.selectedKey.size == 0) {
+            return
+        }
+        this.submitTask("keys:preview:loadall", { =>
+            let state = this.viewer.loadAll()
+            this.pendingState = Some(state)
+            return "OK"
+        })
+    }
+
+    private func dropProfile(profile: ConnProfile): Unit {
+        removeCredential(credentialRef(profile))
+        this.profiles = removeProfile(this.profiles, profile)
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+    }
+
+    /** 把连接档案映射成展示标签，供 ConnPane 子组件按下标回调。 */
+    private func refreshProfileLabels(): Unit {
+        let labels = ArrayList<String>()
+        for (profile in this.profiles) {
+            labels.add(profile.label())
+        }
+        this.profileLabels = labels
+        this.refreshConnRows()
+    }
+
+    private func refreshConnRows(): Unit {
+        let labels = ArrayList<String>()
+        let groups = ArrayList<String>()
+        for (profile in this.profiles) {
+            labels.add(profile.label())
+            groups.add(profile.group)
+        }
+        this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups)
+        // 行列表只含展开分组里的条目；头部计数要显示档案总数，否则折叠后会出现「连接 0」。
+        this.connProfileTotal = this.profiles.size
+    }
+
+    private func createFolder(): Unit {
+        this.folders.add("文件夹 " + (this.folders.size + 1).toString())
+        saveFolders(this.folders)
+        this.refreshConnRows()
+    }
+
+    private func beginRename(name: String): Unit {
+        this.renamingFolder = name
+        this.renameText = name
+    }
+
+    private func commitRename(): Unit {
+        let oldName = this.renamingFolder
+        let trimmed = this.renameText.trimAscii()
+        this.renamingFolder = ""
+        if (oldName.size == 0 || trimmed.size == 0 || trimmed == oldName) {
+            return
+        }
+        for (folder in this.folders) {
+            if (folder == trimmed) {
+                return
+            }
+        }
+        let next = ArrayList<String>()
+        for (folder in this.folders) {
+            if (folder == oldName) {
+                next.add(trimmed)
+            } else {
+                next.add(folder)
+            }
+        }
+        this.folders = next
+        saveFolders(this.folders)
+        for (profile in this.profiles) {
+            if (profile.group == oldName) {
+                profile.group = trimmed
+            }
+        }
+        saveProfiles(this.profiles)
+        let collapsed = ArrayList<String>()
+        for (item in this.collapsedGroups) {
+            if (item == oldName) {
+                collapsed.add(trimmed)
+            } else {
+                collapsed.add(item)
+            }
+        }
+        this.collapsedGroups = collapsed
+        saveCollapsed(this.collapsedGroups)
+        this.refreshConnRows()
+    }
+
+    private func deleteFolder(name: String): Unit {
+        let next = ArrayList<String>()
+        for (folder in this.folders) {
+            if (folder != name) {
+                next.add(folder)
+            }
+        }
+        this.folders = next
+        saveFolders(this.folders)
+        for (profile in this.profiles) {
+            if (profile.group == name) {
+                profile.group = ""
+            }
+        }
+        saveProfiles(this.profiles)
+        let cols = ArrayList<String>()
+        for (item in this.collapsedGroups) {
+            if (item != name) {
+                cols.add(item)
+            }
+        }
+        this.collapsedGroups = cols
+        saveCollapsed(this.collapsedGroups)
+        this.refreshConnRows()
+    }
+
+    private func toggleFolder(name: String): Unit {
+        let next = ArrayList<String>()
+        var found = false
+        for (item in this.collapsedGroups) {
+            if (item == name) {
+                found = true
+            } else {
+                next.add(item)
+            }
+        }
+        if (!found) {
+            next.add(name)
+        }
+        this.collapsedGroups = next
+        saveCollapsed(this.collapsedGroups)
+        this.refreshConnRows()
+    }
+
+    private func cycleGroup(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        let options = ArrayList<String>()
+        options.add("")
+        for (folder in this.folders) {
+            options.add(folder)
+        }
+        let current = this.profiles[index].group
+        var pos: Int64 = 0
+        var i: Int64 = 0
+        while (i < options.size) {
+            if (options[i] == current) {
+                pos = i
+            }
+            i += 1
+        }
+        let next = options[(pos + 1) % options.size]
+        this.profiles[index].group = next
+        saveProfiles(this.profiles)
+        this.refreshConnRows()
+    }
+
+    private func moveEntry(index: Int64, dir: Int64): Unit {
+        let target = index + dir
+        if (index < 0 || target < 0 || index >= this.profiles.size || target >= this.profiles.size) {
+            return
+        }
+        if (this.profiles[index].group != this.profiles[target].group) {
+            return
+        }
+        let next = ArrayList<ConnProfile>()
+        var i: Int64 = 0
+        while (i < this.profiles.size) {
+            if (i == index) {
+                next.add(this.profiles[target])
+            } else if (i == target) {
+                next.add(this.profiles[index])
+            } else {
+                next.add(this.profiles[i])
+            }
+            i += 1
+        }
+        this.profiles = next
+        saveProfiles(this.profiles)
+        this.refreshConnRows()
+    }
+
+    private func exportProfiles(): Unit {
+        saveProfiles(this.profiles)
+        let result = exportProfilesToFile()
+        if (result.startsWith("ERR")) {
+            this.stateText = result
+        } else {
+            this.stateText = "已导出：" + result
+        }
+    }
+
+    private func importProfiles(): Unit {
+        let result = importProfilesFromFile()
+        if (result.startsWith("ERR")) {
+            this.stateText = result
+            return
+        }
+        this.folders = loadFolders()
+        this.collapsedGroups = loadCollapsed()
+        this.profiles = loadProfiles()
+        this.refreshProfileLabels()
+        this.connNotice = if (lastProfileProblem.size > 0) { "连接配置损坏，已使用默认配置 · " + lastProfileProblem } else { "" }
+        this.stateText = "已导入"
+    }
+
+    /** 当前导航对应的引擎屏幕标识，用于断点布局决策。 */
+    private func shellScreen(): String {
+        if (this.nav == NAV_KEYS) {
+            return SCREEN_KEYS
+        }
+        if (this.nav == NAV_PUBSUB) {
+            return SCREEN_PUBSUB
+        }
+        if (this.nav == NAV_CONSOLE) {
+            return SCREEN_KEYS
+        }
+        return SCREEN_CONNS
+    }
+
+    /** 是否进入宽屏（双/三栏），由引擎 planFor 统一判定，选中状态不因宽度变化而重置。 */
+    private func applyWidth(width: Float64): Unit {
+        this.widthVp = width
+        let plan = planFor(width, this.shellScreen())
+        this.wideFlag = plan.columns > 1
+        this.threeCol = plan.columns >= 3
+        this.phoneDock = width < 600.0
+    }
+
+    private func selectNav(key: String): Unit {
+        this.nav = key
+        let plan = planFor(this.widthVp, this.shellScreen())
+        this.wideFlag = plan.columns > 1
+        this.threeCol = plan.columns >= 3
+    }
+
+    /** 按需启动 vsync 滴答（Animator onFrame，仅在有事在途时运行，空闲即停，降低功耗）。 */
+    private func ensureTick(): Unit {
+        match (this.animator) {
+            case Some(_) => return
+            case None =>
+                let opts = AnimatorOptions(duration: 16, easing: "linear", delay: 0,
+                    fill: AnimatorFill.Forwards, direction: AnimatorDirection.Normal, iterations: -1,
+                    begin: 0.0, end: 1.0)
+                let anim = getUIContext().createAnimator(opts)
+                anim.onFrame = { v => this.drainTasks() }
+                anim.play()
+                this.animator = Some(anim)
+        }
+    }
+
+    private func stopTick(): Unit {
+        match (this.animator) {
+            case Some(anim) =>
+                try {
+                    anim.cancel()
+                } catch (err: Exception) {
+                    ()
+                }
+                this.animator = None
+            case None => ()
+        }
+    }
+
+    /** 提交后台任务并确保滴答在运行。 */
+    private func submitTask(scope: String, work: () -> String): Unit {
+        this.tasks.submit(scope, work)
+        this.ensureTick()
+    }
+
+    /** 主题/字号版本 key：变化时整棵 UI 树按最新 token 重建。 */
+    private func themeKeyItems(): ArrayList<Int64> {
+        let items = ArrayList<Int64>()
+        items.add(this.themeVersion)
+        return items
+    }
+
+    private func expandedList(): ArrayList<String> {
+        let out = ArrayList<String>()
+        for (path in this.expandedPaths) {
+            out.add(path)
+        }
+        return out
+    }
+
+    @Builder
+    func keyPaneView() {
+        KeyPane(
+            themeVersion: this.themeVersion,
+            keys: this.keys,
+            treeItems: this.treeItems,
+            expanded: this.expandedList(),
+            keyMode: this.keyMode,
+            scanPattern: this.scanPattern,
+            selectedKey: this.selectedKey,
+            previewType: this.previewType,
+            previewSize: this.previewSize,
+            previewBody: this.previewBody,
+            previewNote: this.previewNote,
+            previewFormat: this.previewFormat,
+            formatIds: this.previewFormatIds,
+            formatLabels: this.previewFormatLabels,
+            previewCanLoadAll: this.previewCanLoadAll,
+            previewEditable: this.previewEditable,
+            editText: this.editText,
+            readOnly: this.readOnly,
+            hasMore: this.hasMoreKeys,
+            wide: this.wideFlag,
+            onPatternChange: { value =>
+                this.scanPattern = value
+                this.rebuildKeyViews()
+            },
+            onScan: { => this.scanFirst() },
+            onLoadMore: { => this.scanMore() },
+            onSelect: { item => this.selectKey(item) },
+            onToggleMode: { => this.toggleKeyMode() },
+            onTogglePath: { path => this.toggleKeyPath(path) },
+            onSwitchFormat: { formatId => this.switchPreviewFormat(formatId) },
+            onLoadAll: { => this.loadAllPreview() },
+            onEditChange: { value => this.editText = value },
+            onSaveEdit: { => this.saveEditedValue() },
+            onToggleReadOnly: { => this.toggleReadOnly() },
+            onBack: { => this.selectNav(NAV_CONN) })
+    }
+
+    @Builder
+    func topBar() {
+        Row() {
+            Image(BRAND_MARK_URI)
+                .width(18)
+                .height(18)
+                .fillColor(UI_TOKENS.accent)
+            Text(navTitle(this.nav))
+                .fontSize(fsz(12))
+                .lineHeight(18)
+                .fontColor(UI_TOKENS.textSecondary)
+                .maxLines(1)
+                .textOverflow(TextOverflow.Ellipsis)
+                .margin(left: 8)
+                .layoutWeight(1)
+            Row() {
+                Row() {
+                    Circle()
+                        .width(6)
+                        .height(6)
+                        .fill(connStatusColor(this.stateText))
+                    Text(this.stateText)
+                        .fontSize(fsz(11))
+                        .fontColor(connStatusColor(this.stateText))
+                        .maxLines(1)
+                        .textOverflow(TextOverflow.Ellipsis)
+                        .margin(left: 4)
+                }
+                .height(24)
+                .padding(left: 8, right: 8)
+                .borderRadius(8)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                .alignItems(VerticalAlign.Center)
+                .constraintSize(maxWidth: 200)
+
+                Row() {
+                    Text(this.themeGlyph())
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                    if (!this.phoneDock) {
+                        Text(this.themeModeLabel())
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .margin(left: 4)
+                    }
+                }
+                .height(24)
+                .padding(left: 8, right: 8)
+                .borderRadius(8)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                .alignItems(VerticalAlign.Center)
+                .margin(left: 6)
+                .onClick({ _ => this.cycleTheme() })
+            }
+            .alignItems(VerticalAlign.Center)
+        }
+        .width(100.percent)
+        .height(48)
+        .padding(left: 12, right: 12)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .alignItems(VerticalAlign.Center)
+        .borderWidth(EdgeWidths(bottom: 1))
+        .borderColor(UI_TOKENS.border)
+    }
+
+    @Builder
+    func dockItem(key: String, icon: String, label: String) {
+        Column() {
+            Text(icon)
+                .fontSize(fsz(16))
+                .fontColor(if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            Text(label)
+                .fontSize(fsz(10))
+                .fontColor(if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                .margin(top: 2)
+        }
+        .layoutWeight(1)
+        .height(52)
+        .justifyContent(FlexAlign.Center)
+        .onClick({ _ => this.selectNav(key) })
+    }
+
+    @Builder
+    func dockBar() {
+        Row() {
+            this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
+            this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
+            this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
+            this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+        }
+        .width(100.percent)
+        .height(64)
+        .margin(top: 6, right: 12, bottom: 8 + this.insetBottom, left: 12)
+        .padding(top: 6, right: 4, bottom: 6, left: 4)
+        .borderRadius(32)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .clip(true)
+    }
+
+    func build() {
+        Column() {
+            // 主题/字号切换时 themeVersion 变化，用 key 重建整棵 UI 树，
+            // 让所有面板按最新 UI_TOKENS 重新求值（全局 token 不是响应式状态）。
+            ForEach(this.themeKeyItems(),
+                itemGenerator: { v: Int64, idx: Int64 =>
+                    Column() {
+            // 全屏布局：状态栏区域由这里补底色，顶栏从状态栏下方开始。
+            // 高度在构建时读取窗口避让值（窗口回调写不进可观察状态）。
+            Row()
+                .width(100.percent)
+                .height(currentInsetTop())
+                .backgroundColor(UI_TOKENS.bgSurface)
+            this.topBar()
+
+            Row() {
+                // ---- 左侧导航轨（宽屏） ----
+                if (!this.phoneDock) {
+                    NavRail(themeVersion: this.themeVersion, nav: this.nav, onSelect: { key => this.selectNav(key) }, wide: this.wideFlag)
+                }
+
+                // ---- 右侧主区 ----
+                Column() {
+                    if (this.nav == NAV_CONN) {
+                    ConnPane(
+                        themeVersion: this.themeVersion,
+                        stateText: this.stateText,
+                        notice: this.connNotice,
+                        detailText: this.detailText,
+                        host: this.host,
+                        port: this.port,
+                        dbText: this.dbText,
+                        password: this.password,
+                        rows: this.connRowsList,
+                        profileTotal: this.connProfileTotal,
+                        folders: this.folders,
+                        onHost: { value => this.host = value },
+                        onPort: { value => this.port = value },
+                        onDb: { value => this.dbText = value },
+                        onPassword: { value => this.password = value },
+                        onConnect: { => this.doConnect() },
+                        onDisconnect: { => this.doDisconnect() },
+                        onApplyDb: { => this.doSelectDb(parseCount(this.dbText)) },
+                        onToggleFolder: { name => this.toggleFolder(name) },
+                        onCreateFolder: { => this.createFolder() },
+                        onDeleteFolder: { name => this.deleteFolder(name) },
+                        onConnectEntry: { index => this.loadAndConnect(this.profiles[index]) },
+                        onDeleteEntry: { index => this.dropProfile(this.profiles[index]) },
+                        onCycleGroup: { index => this.cycleGroup(index) },
+                        onMoveEntry: { index, dir => this.moveEntry(index, dir) },
+                        onExport: { => this.exportProfiles() },
+                        onImport: { => this.importProfiles() },
+                        renamingFolder: this.renamingFolder,
+                        renameText: this.renameText,
+                        onBeginRename: { name => this.beginRename(name) },
+                        onRenameText: { value => this.renameText = value },
+                        onCommitRename: { => this.commitRename() },
+                        mode: this.connMode,
+                        masterName: this.masterName,
+                        onMode: { value => this.connMode = value },
+                        onMasterName: { value => this.masterName = value },
+                        tlsEnabled: this.tlsEnabled,
+                        tlsVerifyName: this.tlsVerifyName,
+                        tlsCa: this.tlsCa,
+                        caStatus: this.caStatus,
+                        onPickCa: { => this.pickCaFile() },
+                        onTls: { value => this.tlsEnabled = value },
+                        onTlsVerifyName: { value => this.tlsVerifyName = value },
+                        onTlsCa: { value => this.updateTlsCa(value) },
+                        serverLines: this.serverLines,
+                        serverTrend: this.serverTrend,
+                        onRefreshServer: { => this.loadServerInfo() },
+                        composing: this.composingForm,
+                        onCompose: { => this.composingForm = true },
+                        onCancelCompose: { => this.composingForm = false },
+                        onOpenKeys: { => this.selectNav(NAV_KEYS) })
+                } else if (this.nav == NAV_CONSOLE) {
+                    ConsolePane(
+                        themeVersion: this.themeVersion,
+                        lines: this.consoleLines,
+                        history: this.history,
+                        cmdText: this.cmdText,
+                        suggestions: this.suggestions,
+                        shortcutHints: this.shortcutHints,
+                        onCmdChange: { value =>
+                            this.cmdText = value
+                            this.refreshSuggestions(value)
+                        },
+                        onRun: { => this.runCommand() },
+                        onHistory: { item => this.reuseHistory(item) },
+                        onSuggest: { item => this.applySuggestion(item) })
+                } else if (this.nav == NAV_KEYS) {
+                    if (this.threeCol) {
+                        Row() {
+                            Column() {
+                                ConnSidebar(themeVersion: this.themeVersion, labels: this.profileLabels,
+                                    onConnect: { index => this.loadAndConnect(this.profiles[index]) })
+                            }
+                            .width(220)
+                            .height(100.percent)
+                            this.keyPaneView()
+                        }
+                        .width(100.percent)
+                        .layoutWeight(1)
+                    } else {
+                        this.keyPaneView()
+                    }
+                } else if (this.nav == NAV_PUBSUB) {
+                    PubSubPane(
+                        themeVersion: this.themeVersion,
+                        tab: this.pubTab,
+                        labels: this.subLabels,
+                        messages: this.subMessages,
+                        channelInput: this.subInput,
+                        filterInput: this.subFilter,
+                        patternMode: this.subPatternMode,
+                        paused: this.subPaused,
+                        pausedCount: this.subPausedCount,
+                        status: this.subStatus,
+                        streamKeyLabels: this.streamKeyLabels,
+                        streamKeyInput: this.streamKeyInput,
+                        streamSelected: this.streamSelected,
+                        streamEntries: this.streamEntries,
+                        streamFields: this.streamFields,
+                        streamStatus: this.streamStatus,
+                        streamCanMore: this.streamCanMore,
+                        pubChannel: this.pubChannel,
+                        pubPayload: this.pubPayload,
+                        pubReceipts: this.pubReceipts,
+                        onTab: { tab => this.switchPubTab(tab) },
+                        onInput: { value => this.subInput = value },
+                        onToggleMode: { => this.subPatternMode = !this.subPatternMode },
+                        onSubscribe: { => this.subscribeChannel() },
+                        onUnsubscribe: { index => this.unsubscribeAt(index) },
+                        onFilter: { value =>
+                            this.subFilter = value
+                            this.rebuildSubMessages()
+                        },
+                        onTogglePause: { => this.toggleSubPause() },
+                        onStreamKeyInput: { value => this.streamKeyInput = value },
+                        onLoadStreamKeys: { => this.loadStreamKeys() },
+                        onSelectStream: { index => this.selectStreamAt(index) },
+                        onStreamFields: { value => this.streamFields = value },
+                        onXadd: { => this.xaddStream() },
+                        onLoadMoreStream: { => this.loadStreamPage(true) },
+                        onPubChannel: { value => this.pubChannel = value },
+                        onPubPayload: { value => this.pubPayload = value },
+                        onPublish: { => this.publishMessage() })
+                } else if (this.nav == NAV_SETTINGS) {
+                    SettingsPane(
+                        themeVersion: this.themeVersion,
+                        themeMode: this.themeMode,
+                        monoFont: this.monoFont,
+                        timeDisplay: this.timeDisplay,
+                        binaryDisplay: this.binaryDisplay,
+                        dangerConfirm: this.dangerConfirm,
+                        refreshInterval: this.refreshIntervalText,
+                        logLimit: this.logLimitText,
+                        readOnly: this.readOnly,
+                        status: this.settingsStatus,
+                        diagLines: this.diagLines,
+                        diagStatus: this.diagStatus,
+                        logLines: this.logLines,
+                        logCount: this.logCount,
+                        feedbackInput: this.feedbackInput,
+                        feedbackStatus: this.feedbackStatus,
+                        feedbackLines: this.feedbackLines,
+                        onSet: { key, value => this.applySettingValue(key, value) },
+                        onRefreshInterval: { value => this.setRefreshInterval(value) },
+                        onLogLimit: { value => this.setLogLimit(value) },
+                        onToggleReadOnly: { => this.toggleReadOnly() },
+                        onResetAppearance: { => this.resetAppearanceSettings() },
+                        onRunDiag: { => this.runSelfCheck() },
+                        onClearLog: { => this.clearLog() },
+                        onFeedbackInput: { value => this.setFeedbackInput(value) },
+                        onLoadFeedback: { => this.loadFeedback() })
+                } else {
+                    PlaceholderPane(title: navTitle(this.nav), hint: navHint(this.nav))
+                }
+                }
+                .layoutWeight(1)
+                .height(100.percent)
+                .backgroundColor(UI_TOKENS.bgPage)
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+
+            // 多栏布局没有底部胶囊，单独补手势条留白，保证列表能滚到底
+            // （同样用属性而非 if 分支，保证 ForEach 复用条目时也能生效）
+            Row()
+                .width(100.percent)
+                .height(if (this.phoneDock) { 0 } else { this.insetBottom })
+                .backgroundColor(UI_TOKENS.bgPage)
+
+            // 键盘弹起时收起底部胶囊：窗口已随键盘收缩，胶囊留着只会压在键盘上
+            if (this.phoneDock) {
+                this.dockBar()
+            }
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    // 底色与安全区扩展挂在随主题重建的节点上：外层 Column 只在首帧
+                    // 求值一次 UI_TOKENS，深色主题下会残留浅色底（底部露白条）。
+                    .backgroundColor(UI_TOKENS.bgPage)
+                    .expandSafeArea(types: [SafeAreaType.System, SafeAreaType.Cutout],
+                        edges: [SafeAreaEdge.Top, SafeAreaEdge.Bottom])
+                },
+                keyGenerator: { v: Int64, idx: Int64 => v.toString() })
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .onAreaChange({ oldArea, area => this.applyWidth(area.width.value) })
+        .onAppear({ =>
+            // 冷启动基线打点：与 "Cangjie runtime started" 的时间差即首帧耗时（8.4）。
+            Hilog.info(1, "ReddyCJ", "first frame")
+            this.folders = loadFolders()
+            this.collapsedGroups = loadCollapsed()
+            this.profiles = loadProfiles()
+            this.refreshProfileLabels()
+            this.loadSettings()
+            this.reloadHistory()
+            this.reloadShortcuts()
+            this.refreshLogView()
+            if (lastProfileProblem.size > 0) {
+                this.stateText = "连接配置损坏，已使用默认配置"
+                this.connNotice = "连接配置损坏，已使用默认配置 · " + lastProfileProblem
+                this.logEvent("E", "conn", lastProfileProblem)
+            }
+            if (this.settingsStatus.size > 0) {
+                this.logEvent("E", "ui", this.settingsStatus)
+            }
+        })
+    }
+}
+
