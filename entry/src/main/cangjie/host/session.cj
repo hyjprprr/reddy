@@ -934,6 +934,24 @@ public func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64):
     return result.toArray()
 }
 
+/** 只取 TYPE 的批量版本：扫描页列表着色用，省掉 TTL 的一次往返。 */
+public func keyTypesOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<String> {
+    let client = requireClient(id)
+    let executor = client.getCommandExecutor()
+    if (timeoutMs > 0) {
+        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+    }
+    let out = ArrayList<String>()
+    for (key in keys) {
+        let reply = executor.executeCommand(RedisCommand(CommandType.TYPE, singleArg(key)))
+        match (reply) {
+            case err: ErrorRedisMessage => out.add("")
+            case _ => out.add(reply.toString())
+        }
+    }
+    return out.toArray()
+}
+
 /** 原始字节读取结果：Bulk String 不再经过 UTF-8 解码，二进制值可完整参与探测。 */
 public class RawRead {
     public let bytes: Array<UInt8>

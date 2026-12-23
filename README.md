@@ -1,8 +1,8 @@
 # Reddy
 
-Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里。界面由 ArkTS / ArkUI 实现；连接、键浏览、值读写、终端、发布订阅与服务器概览等后端能力由仓颉（Cangjie）引擎承担，基于 `redis-sdk`，TLS 由仓颉 `stdx` + OpenSSL 提供。ArkTS 侧仅保留 UI 与纯展示逻辑，不存在数据路径回退实现。
+Reddy 是一款基于 **HarmonyOS NEXT** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里。界面与业务逻辑均由仓颉（Cangjie）实现，UI 通过仓颉 ArkUI 绑定直接渲染；连接、键浏览、值读写、终端、发布订阅与服务器概览等能力基于 `redis-sdk`，TLS 由仓颉 `stdx` + OpenSSL 提供。包内不含 ArkTS 页面与 `.abc`，ArkTS 源码仅作为迁移参照归档在 `docs/reference/arkts-source/`。
 
-> 当前版本：`1.0.2`（release） · 许可证：MIT License
+> 当前版本：`2.0.0`（release） · 许可证：MIT License
 
 ## 功能特性
 
@@ -22,9 +22,9 @@ Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，
 
 | 层面 | 技术 |
 | --- | --- |
-| 应用语言 | ArkTS（`.ets`，`entry`）+ Cangjie（`.cj`，`cjapp` 原生 UI） |
+| 应用语言 | Cangjie（`.cj`，仓颉 ArkUI 绑定） |
 | 仓颉核心 | Cangjie 1.2.0-beta.rc3 + `redis-sdk` 3.0.0 + `stdx` 1.2.0.1 |
-| 原生 UI | `cjapp` 用仓颉 ArkUI 绑定直接渲染，独立 HAP，不含 ArkTS 页面与 `.abc` |
+| 原生 UI | `entry` 用仓颉 ArkUI 绑定直接渲染，单一 HAP，不含 ArkTS 页面与 `.abc` |
 | 目标 API | API 26（HarmonyOS NEXT），兼容 SDK 6.1.1(24) |
 | 设备类型 | phone / tablet / 2in1 |
 | 构建体系 | DevEco Studio + hvigor + ohpm + cjpm |
@@ -39,27 +39,16 @@ Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，
 ```
 reddy/
 ├── AppScope/                 应用级配置与资源（app.json5、应用名）
-├── entry/
-│   ├── src/main/ets/
-│   │   ├── pages/            页面入口与导航编排
-│   │   ├── view/             UI 组件（连接、键、值、设置、控制台、诊断等）
-│   │   ├── service/          连接、数据、设置与反馈服务
-│   │   ├── cj/               仓颉互操作桥接
-│   │   ├── data/             值/键元信息 DTO 与数据层适配
-│   │   ├── format/           展示层格式渲染（探测与解码逻辑在仓颉引擎）
-│   │   ├── storage/          连接配置、偏好与本地存储
-│   │   ├── theme/ shell/     主题、断点与快捷键
-│   │   └── common/           日志等公共能力
-│   ├── src/main/cangjie/     仓颉核心（redis-sdk 接入、TLS、互操作导出）
-│   ├── src/main/resources/   字符串、颜色、媒体与页面配置
-│   ├── src/test/             hypium 单元测试
+├── entry/                    唯一应用模块（单一 HAP）
+│   ├── src/main/cangjie/     仓颉 UI 与应用入口（Ability、页面、面板、宿主层）
+│   ├── logic/                纯逻辑子模块（host_core / uicore 与其单测）
+│   ├── src/main/resources/   字符串、颜色、媒体与构建信息
+│   ├── cjpm.toml             模块依赖（engine 与 entry/logic）
 │   └── oh-package.json5      模块级依赖
-├── cjapp/                    原生仓颉 UI 应用（独立 HAP，自带 core/theme 与 docs/）
-├── hostkit/                  共享宿主层（连接/订阅生命周期、看门狗、平台适配）
 ├── engine/src/               仓颉纯逻辑引擎（连接、格式化、数据、外壳与宿主端口）
 ├── third_party/              redis-sdk / hyperion 源码与 stdx 预编译件
 ├── tools/                    构建部署脚本、mock Redis、stdx 拉取与验证脚本
-├── design/                   开发过程截图（本地参考，不入库）
+├── docs/reference/           ArkTS 迁移参照源码与对齐截图基线（不参与构建）
 ├── oh-package.json5          应用级依赖（ohpm）
 ├── build-profile.json5       产品与模块构建配置
 ├── .gitattributes            Git 属性与开发语言声明
@@ -123,31 +112,26 @@ powershell -File tools/build-abi.ps1 -Abi x86_64   # 仅模拟器开发
 - `x86_64` 仅用于模拟器开发，不具备真机运行能力；发布与分发只取 `arm64-v8a`。
 - CI 的 `cangjie-hap` 任务按 `arm64-v8a` / `x86_64` 矩阵分别产出并上传归档。
 
-## 原生仓颉 UI（cjapp）
+## 原生仓颉 UI（entry）
 
-`cjapp` 是与 ArkTS `entry` 并行的**独立 HAP**：界面由仓颉 ArkUI 绑定直接渲染，
-包内不含 ArkTS 页面、`.abc` 或 `ets/` 目录；连接、键值、终端、订阅与设置等能力
-复用 `engine/` 与 `hostkit/`。它有自己的应用入口（`EntryAbility`）与签名配置，
-构建、安装都不经过 `entry`：
+`entry` 是仓库唯一的应用模块与 HAP：界面由仓颉 ArkUI 绑定直接渲染，包内不含 ArkTS
+页面、`.abc` 或 `ets/` 目录；连接、键值、终端、订阅与设置等能力由 `engine/` 与
+`entry/logic` 承担。构建、安装与运行统一走 `entry`：
 
 ```bash
-powershell -File cjapp/tools/build.ps1 -Abi arm64        # 发布/真机
-powershell -File cjapp/tools/build.ps1 -Abi x86_64       # 仅模拟器开发
-powershell -File cjapp/tools/build.ps1 -Abi all          # 双架构，仅开发用
-powershell -File cjapp/tools/build.ps1 -Abi x86_64 -Install -Device 127.0.0.1:5555
+powershell -File tools/build-abi.ps1 -Abi arm64-v8a   # 发布/真机
+powershell -File tools/build-abi.ps1 -Abi x86_64      # 仅模拟器开发
+devecocli run --skip-build                             # 已安装后直接启动
 ```
 
-- 产物归档到 `cjapp/build/out/<abi>/entry-default-signed.hap`，脚本会打印 SHA-256。
-- 发布与分发只取 `arm64`；`x86_64` 仅用于模拟器；`all` 只用于开发期双架构调试。
-- 签名材料从 `cjapp/local.properties` 的 `signing.*` 注入，缺失时脚本直接报错并给出指引。
-- 已安装后可跳过构建直接启动：`devecocli run --skip-build --device <serial>`。
-- TLS 运行库随包提供：构建脚本从仓根 `entry/libs/<abi>` 同步 `libssl_openssl.z.so`/`libcrypto*.so` 到 `cjapp/entry/libs/<abi>`（该目录不入库）。自签证书连接时，「TLS 服务器名」请填证书 SAN 中的域名（如 `localhost`），填 IP 会触发 `bad certificate`。
+- 发布与分发只取 `arm64-v8a`；`x86_64` 仅用于模拟器。
+- TLS 运行库随包提供：`entry/libs/<abi>` 由构建流程同步 `libssl_openssl.z.so`/`libcrypto*.so`（该目录不入库）。自签证书连接时，「TLS 服务器名」请填证书 SAN 中的域名（如 `localhost`），填 IP 会触发 `bad certificate`。
 - 自定义 CA：「选择文件」直接拉起系统文件选择器（纯仓颉经 `ohos.ark_interop` 调用 `file.picker` 的 `DocumentViewPicker`，再按返回 URI 用 `FileIo` 读取），选中后显示张数、DER 大小与 SHA-256 指纹；也可在「高级」里粘贴 PEM。格式无效会阻止连接。
 
 ## 仓颉后端
 
-除 ArkUI 界面与纯展示逻辑外，连接相关的后端能力全部由仓颉引擎承担（ArkTS 侧不再保留
-RESP 协议栈、TCP/TLS 传输与连接管理实现）：
+连接相关的后端能力全部由仓颉引擎承担，不存在 ArkTS 侧 RESP 协议栈、
+TCP/TLS 传输或连接管理实现：
 
 - 连接与会话：Standalone / Sentinel / Cluster，状态机与状态变迁事件
 - 终端命令（含 RESP 类型标注、错误码、SELECT 切库镜像）
@@ -220,7 +204,7 @@ UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必�
 | `@ohos/hypium` | 1.0.25 | Apache-2.0 | 单元测试框架，仅开发期使用 |
 | `@ohos/hamock` | 1.0.0 | Apache-2.0 | 测试 mock 能力，仅开发期使用 |
 
-`@kit.*` 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。仓颉引擎通过 `redis-sdk` 承担连接与会话、键列表、值读写、终端、概览与订阅等全部后端能力；ArkTS 侧仅保留 UI 与纯展示逻辑，不存在 ArkTS 回退实现。`redis-sdk`、`hyperion` 源码位于 `third_party/`，`stdx` 预编译件随仓库提供（可用 `tools/fetch-stdx.ps1` 更新）。关于页的「第三方依赖」栏目与本表保持一致。
+`@kit.*` 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。仓颉引擎通过 `redis-sdk` 承担连接与会话、键列表、值读写、终端、概览与订阅等全部后端能力；界面与展示逻辑同样由仓颉实现，不存在 ArkTS 回退实现。`redis-sdk`、`hyperion` 源码位于 `third_party/`，`stdx` 预编译件随仓库提供（可用 `tools/fetch-stdx.ps1` 更新）。关于页的「第三方依赖」栏目与本表保持一致。
 
 ## 许可
 

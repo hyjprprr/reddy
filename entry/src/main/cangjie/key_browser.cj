@@ -71,13 +71,21 @@ func scanKeysLoop(conn: RedisConn, pattern: String, cursor: String, count: Int64
     return KeyPage(next, collected)
 }
 
-/** SCAN 只返回键名；类型/规模由预览或后续 key_meta 阶段补齐，列表阶段先留空。 */
-func toKeyRows(keys: ArrayList<String>): Array<KeyRow> {
+/** SCAN 只返回键名；类型由 `fetchKeyTypes` 补一批 TYPE，列表按类型着色。 */
+func toKeyRows(keys: ArrayList<String>, types: ArrayList<String>): Array<KeyRow> {
     let rows = ArrayList<KeyRow>()
+    var index: Int64 = 0
     for (key in keys) {
-        rows.add(KeyRow(key, "", -1, 0))
+        let typeId = if (index < types.size) { types[index] } else { "" }
+        rows.add(KeyRow(key, typeId, -1, 0))
+        index += 1
     }
     return rows.toArray()
+}
+
+/** 为当前扫描页补类型；失败或未连接时返回空表，列表仍可展示键名。 */
+func fetchKeyTypes(conn: RedisConn, keys: ArrayList<String>): ArrayList<String> {
+    return conn.keyTypes(keys.toArray())
 }
 
 func keyType(conn: RedisConn, key: String): String {

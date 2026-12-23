@@ -5,7 +5,7 @@ import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 
 /**
- * 设置面板：主题/字体缩放/时间与二进制显示/危险确认/刷新间隔/只读。
+ * 设置面板：左侧竖排分区栏（常规/诊断/日志/反馈/关于）+ 右侧卡片分组。
  * 选项与校验由 `engine/settings_model` 决定，面板只负责展示与回调。
  */
 @Component
@@ -45,6 +45,14 @@ public class SettingsPane {
     @Prop
     var feedbackLines: ArrayList<String>
     @Prop
+    var appVersion: String
+    @Prop
+    var buildTime: String
+    @Prop
+    var buildId: String
+    @Prop
+    var targetApi: String
+    @Prop
     var onSet: (String, String) -> Unit
     @Prop
     var onRefreshInterval: (String) -> Unit
@@ -62,6 +70,12 @@ public class SettingsPane {
     var onFeedbackInput: (String) -> Unit
     @Prop
     var onLoadFeedback: () -> Unit
+
+    @State
+    var section: String = "general"
+
+    @State
+    var pressedSection: String = ""
 
     @Builder
     func optionRow(title: String, key: String, current: String, options: ArrayList<String>, labels: ArrayList<String>) {
@@ -91,7 +105,90 @@ public class SettingsPane {
         .margin(top: 6)
     }
 
-    func build() {
+    @Builder
+    func infoRow(title: String, value: String) {
+        Row() {
+            Text(title)
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textSecondary)
+                .layoutWeight(1)
+            Text(if (value.size > 0) { value } else { "未注入" })
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textPrimary)
+        }
+        .width(100.percent)
+        .margin(top: 8)
+        .alignItems(VerticalAlign.Center)
+    }
+
+    @Builder
+    func sectionItem(label: String, key: String) {
+        Row() {
+            Text(label)
+                .fontSize(fsz(12))
+                .fontColor(if (this.section == key) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                .layoutWeight(1)
+        }
+        .width(100.percent)
+        .height(36)
+        .margin(top: 6)
+        .padding(left: 14, right: 10)
+        .borderRadius(8)
+        .backgroundColor(if (this.section == key) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
+        .alignItems(VerticalAlign.Center)
+        .scale(x: if (this.pressedSection == key) { 0.96 } else { 1.0 },
+            y: if (this.pressedSection == key) { 0.96 } else { 1.0 })
+        .onTouch({ event =>
+            if (event.eventType == TouchType.Down) {
+                this.pressedSection = key
+            } else if (event.eventType == TouchType.Up || event.eventType == TouchType.Cancel) {
+                this.pressedSection = ""
+            }
+        })
+        .onClick({ _ => this.section = key })
+    }
+
+    @Builder
+    func navColumn() {
+        Column() {
+            Column() {
+                Image(BRAND_MARK_URI)
+                    .width(26)
+                    .height(26)
+                    .fillColor(UI_TOKENS.textTertiary)
+                    .opacity(0.30)
+                ForEach(arrayToList(["R", "E", "D", "D", "Y"]),
+                    itemGenerator: { ch: String, index: Int64 =>
+                        Text(ch)
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .opacity(0.38)
+                            .margin(top: 2)
+                    },
+                    keyGenerator: { ch: String, index: Int64 => "wm-${index}-${ch}" })
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .justifyContent(FlexAlign.Center)
+
+            Column() {
+                this.sectionItem("常规", "general")
+                this.sectionItem("诊断", "diag")
+                this.sectionItem("日志", "logs")
+                this.sectionItem("反馈", "feedback")
+                this.sectionItem("关于", "about")
+            }
+            .width(100.percent)
+        }
+        .width(120)
+        .height(100.percent)
+        .padding(top: 18, right: 8, bottom: 18, left: 8)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .alignItems(HorizontalAlign.Center)
+    }
+
+    @Builder
+    func generalSection() {
         Scroll() {
             Column() {
                 Text("外观")
@@ -174,10 +271,29 @@ public class SettingsPane {
                     .borderRadius(8)
                     .onClick({ _ => this.onResetAppearance() })
 
+                if (this.status.size > 0) {
+                    Text(this.status)
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .margin(top: 12)
+                }
+            }
+            .width(100.percent)
+            .padding(top: 24, right: 20, bottom: 24, left: 20)
+            .alignItems(HorizontalAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .align(Alignment.TopStart)
+    }
+
+    @Builder
+    func diagSection() {
+        Scroll() {
+            Column() {
                 Text("诊断")
                     .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
-                    .margin(top: 18)
                 Row() {
                     Text(this.diagStatus)
                         .fontSize(fsz(11))
@@ -192,7 +308,7 @@ public class SettingsPane {
                         .onClick({ _ => this.onRunDiag() })
                 }
                 .width(100.percent)
-                .margin(top: 6)
+                .margin(top: 8)
                 .alignItems(VerticalAlign.Center)
 
                 ForEach(this.diagLines,
@@ -204,7 +320,23 @@ public class SettingsPane {
                             .margin(top: 4)
                     },
                     keyGenerator: { item: String, index: Int64 => "diag-${index}-${item}" })
+            }
+            .width(100.percent)
+            .padding(top: 24, right: 20, bottom: 24, left: 20)
+            .alignItems(HorizontalAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .align(Alignment.TopStart)
+    }
 
+    @Builder
+    func logsSection() {
+        Scroll() {
+            Column() {
+                Text("日志")
+                    .fontSize(fsz(13))
+                    .fontColor(UI_TOKENS.textPrimary)
                 Text("日志保留条数（1–5000）")
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textSecondary)
@@ -257,20 +389,23 @@ public class SettingsPane {
                             .margin(top: 3)
                     },
                     keyGenerator: { item: String, index: Int64 => "log-${index}-${item}" })
+            }
+            .width(100.percent)
+            .padding(top: 24, right: 20, bottom: 24, left: 20)
+            .alignItems(HorizontalAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .align(Alignment.TopStart)
+    }
 
-                Text("反馈与关于")
+    @Builder
+    func feedbackSection() {
+        Scroll() {
+            Column() {
+                Text("反馈")
                     .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
-                    .margin(top: 18)
-                Text("Reddy 2.0.0-m0 · 原生仓颉 UI · MIT License")
-                    .fontSize(fsz(11))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 4)
-                Text("原生仓颉 UI · 独立 HAP · 发布用 arm64，x86_64 仅供模拟器。")
-                    .fontSize(fsz(10))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 4)
-
                 Row() {
                     TextInput(placeholder: "按标题过滤 issue", text: this.feedbackInput)
                         .fontSize(fsz(11))
@@ -309,21 +444,83 @@ public class SettingsPane {
                             .margin(top: 3)
                     },
                     keyGenerator: { item: String, index: Int64 => "fb-${index}-${item}" })
-
-                if (this.status.size > 0) {
-                    Text(this.status)
-                        .fontSize(fsz(11))
-                        .fontColor(UI_TOKENS.textTertiary)
-                        .margin(top: 12)
-                }
             }
             .width(100.percent)
             .padding(top: 24, right: 20, bottom: 24, left: 20)
             .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)
-        .layoutWeight(1)
+        .height(100.percent)
         .align(Alignment.TopStart)
+    }
+
+    @Builder
+    func aboutSection() {
+        Scroll() {
+            Column() {
+                Text("应用")
+                    .fontSize(fsz(13))
+                    .fontColor(UI_TOKENS.textPrimary)
+                Text("Reddy · 原生仓颉 UI · MIT License")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(top: 4)
+                this.infoRow("版本", this.appVersion)
+                this.infoRow("构建时间", this.buildTime)
+                this.infoRow("构建标识", this.buildId)
+                this.infoRow("目标 API", this.targetApi)
+
+                Text("授权说明")
+                    .fontSize(fsz(13))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .margin(top: 18)
+                Text("本项目以 MIT License 发布；第三方依赖分别按其各自许可证授权。")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(top: 4)
+
+                Text("第三方依赖")
+                    .fontSize(fsz(13))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .margin(top: 18)
+                Text("redis-sdk · hyperion · cangjie-stdx · OpenSSL（详见 README）")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(top: 4)
+            }
+            .width(100.percent)
+            .padding(top: 24, right: 20, bottom: 24, left: 20)
+            .alignItems(HorizontalAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .align(Alignment.TopStart)
+    }
+
+    func build() {
+        Row() {
+            this.navColumn()
+
+            Column() {
+                if (this.section == "diag") {
+                    this.diagSection()
+                } else if (this.section == "logs") {
+                    this.logsSection()
+                } else if (this.section == "feedback") {
+                    this.feedbackSection()
+                } else if (this.section == "about") {
+                    this.aboutSection()
+                } else {
+                    this.generalSection()
+                }
+            }
+            .layoutWeight(1)
+            .height(100.percent)
+            .backgroundColor(UI_TOKENS.bgPage)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .backgroundColor(UI_TOKENS.bgPage)
     }
 }
 
@@ -334,4 +531,3 @@ func arrayToList(items: Array<String>): ArrayList<String> {
     }
     return out
 }
-
