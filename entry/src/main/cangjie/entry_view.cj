@@ -9,6 +9,7 @@ import ohos_app_cangjie_entry.ui.ConnSidebar
 import ohos_app_cangjie_entry.ui.ConsolePane
 import ohos_app_cangjie_entry.ui.KeyPane
 import ohos_app_cangjie_entry.ui.NavItem
+import ohos_app_cangjie_entry.ui.NavGlyph
 import ohos_app_cangjie_entry.ui.NavRail
 import ohos_app_cangjie_entry.ui.PlaceholderPane
 import ohos_app_cangjie_entry.ui.PubSubPane
@@ -71,6 +72,16 @@ func navHint(nav: String): String {
         return "主题、显示偏好与握姿开关。"
     }
     return "连接列表、库切换与实例概览。"
+}
+
+/** 主导航切换过渡：200ms 淡入淡出，避免整页硬切白闪。 */
+func paneTransition(): TransitionEffect {
+    return TransitionEffect.opacity(0.0).animation(AnimateParam(duration: 200, curve: Curve.Friction))
+}
+
+/** dock 玻璃近似：保留主题 surface 色相，90% 不透明；Cangjie 绑定未暴露 backgroundBlurStyle。 */
+func dockSurfaceColor(): Int64 {
+    return (UI_TOKENS.bgSurface & 0x00FFFFFF) | 0xE6000000
 }
 
 func consoleLineColor(line: String): Int64 {
@@ -179,6 +190,9 @@ class EntryView {
 
     @State
     var keys: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var keyTypes: ArrayList<String> = ArrayList<String>()
 
     @State
     var keyMode: String = "list"
@@ -351,6 +365,10 @@ class EntryView {
     @State
     var phoneDock: Bool = true
 
+    /** 底部导航按压态：驱动单项轻微缩放，避免整条 dock 重绘。 */
+    @State
+    var pressedDock: String = ""
+
     /** 连接页当前是否处于「新建/编辑连接」表单态。 */
     @State
     var composingForm: Bool = false
@@ -385,6 +403,7 @@ class EntryView {
     private let conn: RedisConn = RedisConn()
     private let tasks: UiTaskRunner = UiTaskRunner()
     private let viewer: ValueViewer = ValueViewer()
+    private let buildInfo = loadBuildInfo()
     private var shortcuts: ConsoleShortcuts = ConsoleShortcuts()
     private let pubsub: PubSubController = PubSubController()
     private let subscriptions: SubscriptionSet = SubscriptionSet()
@@ -422,6 +441,7 @@ class EntryView {
     private var pendingExact: String = ""
     private var pendingCursor: String = ""
     private var pendingKeys: ArrayList<String> = ArrayList<String>()
+    private var pendingKeyTypes: ArrayList<String> = ArrayList<String>()
     private var pendingPreviewType: String = ""
     private var pendingPreviewSize: String = ""
     private var pendingPreviewBody: String = ""
@@ -665,6 +685,7 @@ class EntryView {
             this.pendingKind = "page"
             this.pendingCursor = page.cursor
             this.pendingKeys = page.keys
+            this.pendingKeyTypes = fetchKeyTypes(this.conn, page.keys)
             return "OK"
         })
     }
@@ -684,13 +705,14 @@ class EntryView {
             this.pendingKind = "more"
             this.pendingCursor = page.cursor
             this.pendingKeys = page.keys
+            this.pendingKeyTypes = fetchKeyTypes(this.conn, page.keys)
             return "OK"
         })
     }
 
     private func applyScanFirst(): Unit {
         this.keyModel.reset()
-        this.keyModel.append(toKeyRows(this.pendingKeys), this.pendingCursor, this.pendingCursor == "0")
+        this.keyModel.append(toKeyRows(this.pendingKeys, this.pendingKeyTypes), this.pendingCursor, this.pendingCursor == "0")
         this.scanCursor = this.pendingCursor
         this.hasMoreKeys = this.pendingCursor != "0"
         this.rebuildKeyViews()
@@ -702,7 +724,7 @@ class EntryView {
     }
 
     private func applyScanMore(): Unit {
-        this.keyModel.append(toKeyRows(this.pendingKeys), this.pendingCursor, this.pendingCursor == "0")
+        this.keyModel.append(toKeyRows(this.pendingKeys, this.pendingKeyTypes), this.pendingCursor, this.pendingCursor == "0")
         this.scanCursor = this.pendingCursor
         this.hasMoreKeys = this.pendingCursor != "0"
         this.rebuildKeyViews()
@@ -712,10 +734,13 @@ class EntryView {
     private func rebuildKeyViews(): Unit {
         let rows = this.currentKeyRows()
         let flat = ArrayList<String>()
+        let types = ArrayList<String>()
         for (row in rows) {
             flat.add(row.key)
+            types.add(row.typeId)
         }
         this.keys = flat
+        this.keyTypes = types
         this.treeItems = treeItemList(flattenIndex(buildKeyIndex(rows), this.expandedPaths))
     }
 
@@ -1872,6 +1897,7 @@ class EntryView {
         KeyPane(
             themeVersion: this.themeVersion,
             keys: this.keys,
+            keyTypes: this.keyTypes,
             treeItems: this.treeItems,
             expanded: this.expandedList(),
             keyMode: this.keyMode,
@@ -1907,6 +1933,14 @@ class EntryView {
             onBack: { => this.selectNav(NAV_CONN) })
     }
 
+    /** 顶栏状态：没有连接档案且未连接时显示「无连接」，与 ArkTS 顶栏一致。 */
+    private func topStatusText(): String {
+        if (this.stateText == "未连接" && this.connProfileTotal == 0) {
+            return "无连接"
+        }
+        return this.stateText
+    }
+
     @Builder
     func topBar() {
         Row() {
@@ -1927,10 +1961,10 @@ class EntryView {
                     Circle()
                         .width(6)
                         .height(6)
-                        .fill(connStatusColor(this.stateText))
-                    Text(this.stateText)
+                        .fill(connStatusColor(this.topStatusText()))
+                    Text(this.topStatusText())
                         .fontSize(fsz(11))
-                        .fontColor(connStatusColor(this.stateText))
+                        .fontColor(connStatusColor(this.topStatusText()))
                         .maxLines(1)
                         .textOverflow(TextOverflow.Ellipsis)
                         .margin(left: 4)
@@ -1975,9 +2009,17 @@ class EntryView {
     @Builder
     func dockItem(key: String, icon: String, label: String) {
         Column() {
-            Text(icon)
-                .fontSize(fsz(16))
-                .fontColor(if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            if (key == NAV_PUBSUB) {
+                NavGlyph(kind: "pubsub", size: 18,
+                    color: if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            } else if (key == NAV_SETTINGS) {
+                NavGlyph(kind: "settings", size: 18,
+                    color: if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            } else {
+                Text(icon)
+                    .fontSize(fsz(16))
+                    .fontColor(if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            }
             Text(label)
                 .fontSize(fsz(10))
                 .fontColor(if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
@@ -1986,24 +2028,37 @@ class EntryView {
         .layoutWeight(1)
         .height(52)
         .justifyContent(FlexAlign.Center)
+        .scale(x: if (this.pressedDock == key) { 0.94 } else { 1.0 },
+            y: if (this.pressedDock == key) { 0.94 } else { 1.0 })
+        .onTouch({ event =>
+            if (event.eventType == TouchType.Down) {
+                this.pressedDock = key
+            } else if (event.eventType == TouchType.Up || event.eventType == TouchType.Cancel) {
+                this.pressedDock = ""
+            }
+        })
         .onClick({ _ => this.selectNav(key) })
     }
 
     @Builder
     func dockBar() {
-        Row() {
-            this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
-            this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
-            this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
-            this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+        Column() {
+            Row() {
+                this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
+                this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
+                this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
+                this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+            }
+            .width(75.percent)
+            .height(60)
+            .padding(left: 6, right: 6)
+            .borderRadius(30)
+            .backgroundColor(dockSurfaceColor())
+            .shadow(radius: 22.0, color: 0x33000000, offsetX: 0.0, offsetY: 8.0)
         }
         .width(100.percent)
-        .height(64)
-        .margin(top: 6, right: 12, bottom: 8 + this.insetBottom, left: 12)
-        .padding(top: 6, right: 4, bottom: 6, left: 4)
-        .borderRadius(32)
-        .backgroundColor(UI_TOKENS.bgSurface)
-        .clip(true)
+        .padding(bottom: 10 + this.insetBottom)
+        .alignItems(HorizontalAlign.Center)
     }
 
     func build() {
@@ -2030,6 +2085,7 @@ class EntryView {
                 // ---- 右侧主区 ----
                 Column() {
                     if (this.nav == NAV_CONN) {
+                    Column() {
                     ConnPane(
                         themeVersion: this.themeVersion,
                         stateText: this.stateText,
@@ -2082,7 +2138,12 @@ class EntryView {
                         onCompose: { => this.composingForm = true },
                         onCancelCompose: { => this.composingForm = false },
                         onOpenKeys: { => this.selectNav(NAV_KEYS) })
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .transition(paneTransition())
                 } else if (this.nav == NAV_CONSOLE) {
+                    Column() {
                     ConsolePane(
                         themeVersion: this.themeVersion,
                         lines: this.consoleLines,
@@ -2097,7 +2158,12 @@ class EntryView {
                         onRun: { => this.runCommand() },
                         onHistory: { item => this.reuseHistory(item) },
                         onSuggest: { item => this.applySuggestion(item) })
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .transition(paneTransition())
                 } else if (this.nav == NAV_KEYS) {
+                    Column() {
                     if (this.threeCol) {
                         Row() {
                             Column() {
@@ -2113,7 +2179,12 @@ class EntryView {
                     } else {
                         this.keyPaneView()
                     }
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .transition(paneTransition())
                 } else if (this.nav == NAV_PUBSUB) {
+                    Column() {
                     PubSubPane(
                         themeVersion: this.themeVersion,
                         tab: this.pubTab,
@@ -2154,7 +2225,12 @@ class EntryView {
                         onPubChannel: { value => this.pubChannel = value },
                         onPubPayload: { value => this.pubPayload = value },
                         onPublish: { => this.publishMessage() })
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .transition(paneTransition())
                 } else if (this.nav == NAV_SETTINGS) {
+                    Column() {
                     SettingsPane(
                         themeVersion: this.themeVersion,
                         themeMode: this.themeMode,
@@ -2173,6 +2249,10 @@ class EntryView {
                         feedbackInput: this.feedbackInput,
                         feedbackStatus: this.feedbackStatus,
                         feedbackLines: this.feedbackLines,
+                        appVersion: this.buildInfo.version,
+                        buildTime: this.buildInfo.buildTime,
+                        buildId: this.buildInfo.buildId,
+                        targetApi: this.buildInfo.targetApi,
                         onSet: { key, value => this.applySettingValue(key, value) },
                         onRefreshInterval: { value => this.setRefreshInterval(value) },
                         onLogLimit: { value => this.setLogLimit(value) },
@@ -2182,8 +2262,17 @@ class EntryView {
                         onClearLog: { => this.clearLog() },
                         onFeedbackInput: { value => this.setFeedbackInput(value) },
                         onLoadFeedback: { => this.loadFeedback() })
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .transition(paneTransition())
                 } else {
+                    Column() {
                     PlaceholderPane(title: navTitle(this.nav), hint: navHint(this.nav))
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .transition(paneTransition())
                 }
                 }
                 .layoutWeight(1)

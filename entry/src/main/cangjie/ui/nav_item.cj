@@ -19,6 +19,9 @@ public class NavItem {
     @Prop
     var onSelect: () -> Unit
 
+    @State
+    var pressed: Bool = false
+
     func build() {
         Text(this.label)
             .fontSize(fsz(12))
@@ -28,6 +31,14 @@ public class NavItem {
             .textAlign(TextAlign.Center)
             .backgroundColor(if (this.active) { UI_TOKENS.accentWash } else { UI_TOKENS.bgRail })
             .borderRadius(12)
+            .scale(x: if (this.pressed) { 0.94 } else { 1.0 }, y: if (this.pressed) { 0.94 } else { 1.0 })
+            .onTouch({ event =>
+                if (event.eventType == TouchType.Down) {
+                    this.pressed = true
+                } else if (event.eventType == TouchType.Up || event.eventType == TouchType.Cancel) {
+                    this.pressed = false
+                }
+            })
             .onClick({ _ => this.onSelect() })
     }
 }

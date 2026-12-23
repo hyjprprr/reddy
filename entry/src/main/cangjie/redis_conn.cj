@@ -81,6 +81,22 @@ class RedisConn {
         }
     }
 
+    /** 扫描页的类型着色数据：只取 TYPE，失败时该键留空。 */
+    func keyTypes(keys: Array<String>): ArrayList<String> {
+        let out = ArrayList<String>()
+        if (!this.connected) {
+            return out
+        }
+        try {
+            for (item in keyTypesOnSession(this.sessionId, keys, this.timeoutMs)) {
+                out.add(item)
+            }
+        } catch (err: Exception) {
+            this.lostConnection = true
+        }
+        return out
+    }
+
     func dbsize(): Int64 {
         let text = this.run("DBSIZE", ArrayList<String>())
         return parseCount(text)

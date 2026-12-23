@@ -89,6 +89,37 @@ func keyTreeLabel(item: KeyTreeRow): String {
     return item.label
 }
 
+/** 列表行的类型标签；分页与过滤后 keys/keyTypes 同步重建，越界时留空。 */
+func keyTypeAt(types: ArrayList<String>, index: Int64): String {
+    if (index >= 0 && index < types.size) {
+        return types[index]
+    }
+    return ""
+}
+
+/** 与 ArkTS KeyPane 的类型着色同一意图：用现有 token 区分 string/hash/list/set/zset/stream。 */
+func keyTypeColor(kind: String): Int64 {
+    if (kind == "string") {
+        return UI_TOKENS.accent
+    }
+    if (kind == "hash") {
+        return UI_TOKENS.success
+    }
+    if (kind == "list") {
+        return UI_TOKENS.warn
+    }
+    if (kind == "set") {
+        return UI_TOKENS.danger
+    }
+    if (kind == "zset") {
+        return UI_TOKENS.accent
+    }
+    if (kind == "stream") {
+        return UI_TOKENS.textSecondary
+    }
+    return UI_TOKENS.textTertiary
+}
+
 @Component
 public class KeyPane {
     @Prop
@@ -96,6 +127,8 @@ public class KeyPane {
     @Prop
     @Watch[onKeysChanged]
     var keys: ArrayList<String>
+    @Prop
+    var keyTypes: ArrayList<String>
     @Prop
     @Watch[onTreeChanged]
     var treeItems: ArrayList<KeyTreeRow>
@@ -213,15 +246,25 @@ public class KeyPane {
             LazyForEach(this.keySource,
                 itemGenerator: { item: String, index: Int64 =>
                     ListItem() {
-                        Text(item)
-                            .fontSize(fsz(12))
-                            .fontColor(UI_TOKENS.textPrimary)
-                            .width(100.percent)
-                            .height(40)
-                            .textAlign(TextAlign.Start)
-                            .padding(top: 0, right: 10, bottom: 0, left: 10)
-                            .borderRadius(8)
-                            .backgroundColor(if (item == this.selectedKey) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
+                        Row() {
+                            Text(keyTypeAt(this.keyTypes, index))
+                                .fontSize(fsz(9))
+                                .fontColor(keyTypeColor(keyTypeAt(this.keyTypes, index)))
+                                .width(42)
+                            Text(item)
+                                .fontSize(fsz(12))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .layoutWeight(1)
+                                .height(40)
+                                .textAlign(TextAlign.Start)
+                                .padding(top: 0, right: 10, bottom: 0, left: 0)
+                        }
+                        .width(100.percent)
+                        .height(40)
+                        .padding(left: 10)
+                        .borderRadius(8)
+                        .backgroundColor(if (item == this.selectedKey) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
+                        .alignItems(VerticalAlign.Center)
                     }
                     .margin(bottom: 6)
                     .onClick({ _ => this.onSelect(item) })

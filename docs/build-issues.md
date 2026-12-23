@@ -70,3 +70,11 @@ cjc -p <包目录> --scan-dependency --cfg 'APILevel_level=24,product=default,ta
   后 `hdc shell bm install -p /data/local/tmp/x.hap`；**先 `bm uninstall -n com.nyaquqi.reddy`**，
   否则覆盖安装会卡在启动页（进程起不来、无 faultlog），卸载后重装即正常。
 - 脚本必须存为 UTF-8 **带 BOM**：PowerShell 5.1 读无 BOM 的中文注释会解析报 `Unexpected token`。
+
+## 2026-12-23：再次踩到编码导致的 cjpm 卡死
+
+- 用 `(Get-Content -Raw).Replace(...) | Set-Content -Encoding UTF8` 改 `ui/nav_glyph.cj` 后，构建再次长时间无输出。
+- 判别方法：`cjpm.exe` 在跑但 `cjc.exe` 的 CPU 只有 0.0~0.1 秒（正常编译时 15 秒以上），即卡在依赖扫描。
+- 原因是 PowerShell 5.1 的 `Get-Content` 按 ANSI 解码 UTF-8 中文，`Set-Content` 再写回，造成乱码/坏字节。
+- 修复：用编辑工具或 `[IO.File]::ReadAllText/WriteAllText + UTF8Encoding($false)` 重写该文件；
+  同时检查全仓 `.cj` 无 `U+FFFD`、无 BOM。修复后单架构构建约 35～70 秒。
