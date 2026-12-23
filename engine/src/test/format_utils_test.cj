@@ -123,6 +123,21 @@ func testTimeDisplay(): Unit {
 }
 
 @Test
+func testEpochDescribe(): Unit {
+    @Expect(parseEpochText("1731600000").getOrThrow(), 1731600000000)
+    @Expect(parseEpochText("1731600000000").getOrThrow(), 1731600000000)
+    @Expect(parseEpochText("1731600000000000").getOrThrow(), 1731600000000)
+    @Expect(parseEpochText("1731600000000000000").getOrThrow(), 1731600000000)
+    @Expect(parseEpochText("2024-11-14").isNone(), true)
+    @Expect(parseEpochText("  ").isNone(), true)
+    @Expect(describeEpoch("1731600000", TIME_UTC, 0, 0), "2024-11-14 16:00:00 UTC")
+    @Expect(describeEpoch("1731600000000", TIME_LOCAL, -480, 0), "2024-11-15 00:00:00 本地")
+    @Expect(describeEpoch("1731600000", TIME_RELATIVE, -480, 1731600060000), "1 分钟前")
+    @Expect(describeEpoch("1731599940", TIME_RELATIVE, -480, 1731600000000), "1 分钟前")
+    @Expect(describeEpoch("not-a-number", TIME_UTC, 0, 0), "")
+}
+
+@Test
 func testTextUtils(): Unit {
     @Expect(trimText("  中文 \t\n"), "中文")
     @Expect(runeCount("中A"), 2)

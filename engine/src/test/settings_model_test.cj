@@ -12,7 +12,7 @@ func sessionList(): ArrayList<SettingValue> {
 @Test
 func testSettingsDefaultsComplete(): Unit {
     let defs = settingDefs()
-    @Expect(defs.size, 11)
+    @Expect(defs.size, 14)
     @Expect(settingsDefaultValue(KEY_THEME), "system")
     @Expect(settingsDefaultValue(KEY_PROBE_BYTES), "4096")
     @Expect(settingsDefaultValue(KEY_VIEW_BYTES), "65536")
@@ -118,8 +118,7 @@ func testSettingsMigrationAndDamage(): Unit {
     @Expect(v1.doc.schemaVersion, 3)
     @Expect(resolveSettingValue(v1.doc, KEY_THEME, "", sessionList()), "dark")
     @Expect(resolveSettingValue(v1.doc, KEY_MONO_FONT, "", sessionList()), "large")
-    let v2 = parseSettingsDocument("{\"schemaVersion\":2," +
-        "\"app\":[{\"key\":\"theme.mode\",\"value\":\"light\"}]}")
+    let v2 = parseSettingsDocument("{\"schemaVersion\":2," + "\"app\":[{\"key\":\"theme.mode\",\"value\":\"light\"}]}")
     @Expect(v2.doc.schemaVersion, 3)
     @Expect(resolveSettingValue(v2.doc, KEY_THEME, "", sessionList()), "light")
     @Expect(v2.doc.connections.size, 0)
@@ -162,4 +161,23 @@ func testSettingsSerializationRoundTrip(): Unit {
     @Expect(parsed.damaged, false)
     @Expect(resolveSettingValue(parsed.doc, KEY_TIME_DISPLAY, "", sessionList()), "utc")
     @Expect(resolveSettingValue(parsed.doc, KEY_READ_ONLY, "c1", sessionList()), "true")
+}
+
+@Test
+func testLogLimitAndConsoleState(): Unit {
+    let doc = emptySettingsDocument()
+    let session = sessionList()
+    @Expect(validateSetting(doc, KEY_LOG_LIMIT, "0", "", session).ok, false)
+    @Expect(validateSetting(doc, KEY_LOG_LIMIT, "99999", "", session).ok, false)
+    @Expect(validateSetting(doc, KEY_LOG_LIMIT, "800", "", session).ok, true)
+    @Expect(applySettingUpdate(doc, KEY_LOG_LIMIT, "800", "", session), true)
+    @Expect(parseLogLimit(resolveSettingValue(doc, KEY_LOG_LIMIT, "", session)), 800)
+    @Expect(parseLogLimit("bad"), LOG_LIMIT_DEFAULT)
+    @Expect(applySettingUpdate(doc, KEY_CONSOLE_HISTORY, "PING" + "\n" + "INFO", "", session), true)
+    @Expect(applySettingUpdate(doc, KEY_CONSOLE_SHORTCUTS, "v1|PING:2:1", "", session), true)
+    let parsed = parseSettingsDocument(serializeSettings(doc))
+    @Expect(parsed.damaged, false)
+    @Expect(resolveSettingValue(parsed.doc, KEY_CONSOLE_HISTORY, "", sessionList()),
+        "PING" + "\n" + "INFO")
+    @Expect(resolveSettingValue(parsed.doc, KEY_CONSOLE_SHORTCUTS, "", sessionList()), "v1|PING:2:1")
 }

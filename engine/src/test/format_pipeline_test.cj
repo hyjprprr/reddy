@@ -29,7 +29,11 @@ class MemoryFormatSource <: FormatSource {
                 if (offset >= bytes.size) {
                     return chunk
                 }
-                let end = if (offset + length > bytes.size) { bytes.size } else { offset + length }
+                let end = if (offset + length > bytes.size) {
+                    bytes.size
+                } else {
+                    offset + length
+                }
                 let out = ArrayList<UInt8>()
                 var i = offset
                 while (i < end) {
@@ -58,7 +62,8 @@ func appendByte(bytes: Array<UInt8>, value: UInt8): Array<UInt8> {
 
 @Test
 func testDecodeChainBase64GzipJson(): Unit {
-    let body = textBytes("H4sIAAAAAAAACqtWyi1OV7JSykjNyclXSCvKz1VIr8osUNJRylOyMtdRys9WsiopKk3VUcrJLC5Rsoo21DHSMY6tBQDpeHArOAAAAA==")
+    let body = textBytes(
+        "H4sIAAAAAAAACqtWyi1OV7JSykjNyclXSCvKz1VIr8osUNJRylOyMtdRys9WsiopKk3VUcrJLC5Rsoo21DHSMY6tBQDpeHArOAAAAA==")
     let chain = DecodeChain(3, 16 * 1024 * 1024).run(body)
     @Expect(chain.steps.size, 3)
     @Expect(chain.steps[1].id, F_BASE64)
@@ -93,6 +98,34 @@ func testPrefixOfKey(): Unit {
     @Expect(prefixOfKey("cache:page:home"), "cache:page:")
     @Expect(prefixOfKey("user/1001"), "user/")
     @Expect(prefixOfKey("simple"), "")
+}
+
+@Test
+func testDisplayPreferencesAffectRendering(): Unit {
+    let source = MemoryFormatSource()
+    source.entries["bin"] = appendByte(textBytes("A"), UInt8(1))
+    source.entries["ts"] = textBytes("1731600000")
+    let controller = FormatController(source, FormatLimits.defaults(), ViewPreferences())
+    controller.open("bin", "")
+    let hex = controller.switchTo(F_BINARY)
+    @Expect(hex.text.contains("01000001"), true)
+    let printablePrefs = DisplayPreferences()
+    printablePrefs.binaryMode = BINARY_PRINTABLE
+    let printable = controller.setDisplay(printablePrefs)
+    @Expect(printable.text.contains("A."), true)
+
+    controller.open("ts", "")
+    controller.switchTo(F_TIMESTAMP)
+    let utcPrefs = DisplayPreferences()
+    utcPrefs.timeMode = TIME_UTC
+    utcPrefs.nowMs = 0
+    let stamp = controller.setDisplay(utcPrefs)
+    @Expect(stamp.note.contains("2024-11-14 16:00:00 UTC"), true)
+    let relativePrefs = DisplayPreferences()
+    relativePrefs.timeMode = TIME_RELATIVE
+    relativePrefs.nowMs = 1731600060000
+    let relative = controller.setDisplay(relativePrefs)
+    @Expect(relative.note.contains("1 分钟前"), true)
 }
 
 @Test
@@ -254,7 +287,8 @@ func ArrayListBuilder(size: Int64): Array<UInt8> {
 @Test
 func testFormatterCompressedChain(): Unit {
     let source = MemoryFormatSource()
-    source.entries["chain"] = textBytes("H4sIAAAAAAAACqtWyi1OV7JSykjNyclXSCvKz1VIr8osUNJRylOyMtdRys9WsiopKk3VUcrJLC5Rsoo21DHSMY6tBQDpeHArOAAAAA==")
+    source.entries["chain"] = textBytes(
+        "H4sIAAAAAAAACqtWyi1OV7JSykjNyclXSCvKz1VIr8osUNJRylOyMtdRys9WsiopKk3VUcrJLC5Rsoo21DHSMY6tBQDpeHArOAAAAA==")
     let controller = FormatController(source, FormatLimits.defaults(), ViewPreferences())
     let state = controller.open("chain", "")
     @Expect(state.steps.size, 3)
@@ -281,6 +315,7 @@ func testFormatSelfCheckOffline(): Unit {
         }
     }
 }
+
 func perfNowNanos(): Int64 {
     return DateTime.now().toUnixTimeStamp().toNanoseconds()
 }
@@ -358,14 +393,16 @@ func testFormatPipelinePerfBaseline(): Unit {
     let items = runFormatSelfCheck()
     let selfMs = perfElapsedMs(selfStart)
 
-    println("PERF 1MB JSON bytes=" + jsonText.size.toString() + " open(ms)=" + jsonOpenMs.toString() +
-        " switchJson(ms)=" + jsonSwitchMs.toString() + " switchText(ms)=" + textSwitchMs.toString() +
-        " switchHex(ms)=" + hexSwitchMs.toString() + " rows=" + jsonOpen.rows.size.toString() +
-        " jsonRows=" + jsonView.rows.size.toString() + " textRows=" + textView.rows.size.toString() +
-        " hexRows=" + hexView.rows.size.toString())
-    println("PERF 100k lines bytes=" + textPayload.size.toString() + " open(ms)=" + linesOpenMs.toString() +
-        " loadAll20k(ms)=" + loadAllMs.toString() + " bytes=" + loadPayload.size.toString() +
-        " loadedRows=" + loaded.rows.size.toString())
+    println(
+        "PERF 1MB JSON bytes=" + jsonText.size.toString() + " open(ms)=" + jsonOpenMs.toString() + " switchJson(ms)=" +
+            jsonSwitchMs.toString() + " switchText(ms)=" + textSwitchMs.toString() + " switchHex(ms)=" +
+            hexSwitchMs.toString() + " rows=" + jsonOpen.rows.size.toString() + " jsonRows=" +
+            jsonView.rows.size.toString() + " textRows=" + textView.rows.size.toString() + " hexRows=" +
+            hexView.rows.size.toString())
+    println(
+        "PERF 100k lines bytes=" + textPayload.size.toString() + " open(ms)=" + linesOpenMs.toString() +
+            " loadAll20k(ms)=" + loadAllMs.toString() + " bytes=" + loadPayload.size.toString() + " loadedRows=" +
+            loaded.rows.size.toString())
     println("PERF selfcheck items=" + items.size.toString() + " ms=" + selfMs.toString())
 
     @Expect(textView.text.size > 0, true)

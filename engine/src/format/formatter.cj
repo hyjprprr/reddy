@@ -12,7 +12,6 @@ import reddy_engine.text.utf8Decode
  * 另一点是**探测只取 4 KB，展示取 64 KB**：两个上限各管一件事，
  * 前者决定「我认为它是什么」，后者决定「给你看多少」。
  */
-
 public func isKnownFormat(id: String): Bool {
     for (known in KNOWN_FORMATS) {
         if (known == id) {
@@ -100,6 +99,8 @@ public class FormatController {
     private var key: String = ""
     /** 打开/加载时算出的基础提示（判定、截断、解码失败），每次渲染从这里重新拼。 */
     private var baseNote: String = ""
+    /** 全局显示偏好：时间格式与二进制渲染方式；切换后只本地重渲染。 */
+    private var display: DisplayPreferences = DisplayPreferences()
 
     public init(source: FormatSource, limits: FormatLimits, prefs: ViewPreferences) {
         this.reader = ValueSourceReader(source, limits)
@@ -196,8 +197,7 @@ public class FormatController {
         state.note = joinStrings(notes.toArray(), "\n")
         state.verdict = verdict
         // 顶部类型 chip：只认最后一层字节的结论，且只接受结构化类型
-        let typeBest = bestCandidate(
-            this.pipeline.probe(state.steps[state.steps.size - 1].bytes, false))
+        let typeBest = bestCandidate(this.pipeline.probe(state.steps[state.steps.size - 1].bytes, false))
         state.detectedType = if (typeBest.confident() && typeBest.kind == KIND_STRUCT) {
             typeBest.id
         } else {
@@ -210,10 +210,17 @@ public class FormatController {
         // 初始视图要按「链路最后一层的字节」决定
         let lastBytes = state.steps[state.steps.size - 1].bytes
         let lastCandidates = this.pipeline.probe(lastBytes, false)
-        let remembered = if (runeCount(override) > 0) { override } else { this.prefs.resolve(key) }
-        let chosen = runeCount(remembered) > 0 && isKnownFormat(remembered) &&
-            this.suitable(remembered, lastCandidates)
-        var initial = if (chosen) { remembered } else { this.pickFormat("", lastCandidates) }
+        let remembered = if (runeCount(override) > 0) {
+            override
+        } else {
+            this.prefs.resolve(key)
+        }
+        let chosen = runeCount(remembered) > 0 && isKnownFormat(remembered) && this.suitable(remembered, lastCandidates)
+        var initial = if (chosen) {
+            remembered
+        } else {
+            this.pickFormat("", lastCandidates)
+        }
         // 原始字节本身就是 JSON 时，识别只用来「挂徽章 + 给一个 JSON 入口」，默认仍显示原文
         if (!chosen && initial == F_JSON && state.steps.size == 1) {
             initial = F_TEXT
@@ -224,6 +231,12 @@ public class FormatController {
     /** 用户切换格式：只改本地渲染，不发命令。 */
     public func switchTo(formatId: String): FormatState {
         return this.render(formatId, this.state.layer)
+    }
+
+    /** 更新显示偏好（时间/二进制），并立即按当前格式重渲染。 */
+    public func setDisplay(prefs: DisplayPreferences): FormatState {
+        this.display = prefs
+        return this.render(this.state.format, this.state.layer)
     }
 
     /** 用户切到链路某一层：同样只读本地字节。 */
@@ -313,8 +326,7 @@ public class FormatController {
             notes.add(depthHint(this.limits.maxDecodeDepth))
         }
         state.note = joinStrings(notes.toArray(), "\n")
-        let typeBest = bestCandidate(
-            this.pipeline.probe(state.steps[state.steps.size - 1].bytes, false))
+        let typeBest = bestCandidate(this.pipeline.probe(state.steps[state.steps.size - 1].bytes, false))
         state.detectedType = if (typeBest.confident() && typeBest.kind == KIND_STRUCT) {
             typeBest.id
         } else {
@@ -343,7 +355,11 @@ public class FormatController {
         let parts = ArrayList<String>()
         var i: Int64 = 0
         while (i < steps.size) {
-            parts.add(if (i == 0) { "文本" } else { stepShortName(steps[i].id) })
+            parts.add(if (i == 0) {
+                "文本"
+            } else {
+                stepShortName(steps[i].id)
+            })
             i += 1
         }
         if (steps.size > 0) {
@@ -364,7 +380,11 @@ public class FormatController {
             return F_TEXT
         }
         if (!best.confident()) {
-            return if (best.id == F_BINARY) { F_HEX } else { F_TEXT }
+            return if (best.id == F_BINARY) {
+                F_HEX
+            } else {
+                F_TEXT
+            }
         }
         return best.id
     }
@@ -386,7 +406,11 @@ public class FormatController {
         let step = state.steps[safeLayer]
         this.layerBytes = step.bytes
         state.layer = safeLayer
-        state.format = if (isKnownFormat(formatId)) { formatId } else { F_HEX }
+        state.format = if (isKnownFormat(formatId)) {
+            formatId
+        } else {
+            F_HEX
+        }
         state.text = ""
         state.rows = Array<FormatRow>()
         state.lines = Array<RichLine>()
@@ -395,8 +419,7 @@ public class FormatController {
         let viewLimit = this.limits.viewBytes
         let limited = limitedBytes(step.bytes, viewLimit)
 
-        if (state.format == F_HEX ||
-            state.format == F_PNG || state.format == F_JPEG || state.format == F_PDF ||
+        if (state.format == F_HEX || state.format == F_PNG || state.format == F_JPEG || state.format == F_PDF ||
             state.format == F_GZIP || state.format == F_ZLIB) {
             state.text = hexDump(limited, viewLimit)
             if (state.format == F_PNG || state.format == F_JPEG || state.format == F_PDF) {
@@ -406,7 +429,11 @@ public class FormatController {
         }
 
         if (state.format == F_BINARY) {
-            state.text = binaryDump(limited, viewLimit)
+            state.text = if (this.display.printableBinary()) {
+                printableDump(limited, viewLimit)
+            } else {
+                binaryDump(limited, viewLimit)
+            }
             return state
         }
 
@@ -440,13 +467,22 @@ public class FormatController {
                 state.lines = jsonRichLines(parsed.node, 2000)
                 let yamlConverted = !textIsJson
                 state.note = appendNote(state.note,
-                    (if (unwrapped.isSome()) { "JSON 字符串解包，" } else { "" }) +
-                    (if (yamlConverted) { "YAML 已转换为 JSON，" } else { "" }) +
-                    "JSON 树共 " + parsed.node.size().toString() + " 个顶层成员")
+                    (if (unwrapped.isSome()) {
+                        "JSON 字符串解包，"
+                    } else {
+                        ""
+                    }) + (if (yamlConverted) {
+                        "YAML 已转换为 JSON，"
+                    } else {
+                        ""
+                    }) + "JSON 树共 " + parsed.node.size().toString() + " 个顶层成员")
             } else {
                 state.text = text
-                state.note = appendNote(state.note, "无法按 JSON 展示：" +
-                    (if (parsed.ok) { "顶层不是对象或数组" } else { parsed.error }))
+                state.note = appendNote(state.note, "无法按 JSON 展示：" + (if (parsed.ok) {
+                    "顶层不是对象或数组"
+                } else {
+                    parsed.error
+                }))
             }
             return state
         }
@@ -469,6 +505,16 @@ public class FormatController {
         if (state.format == F_URL) {
             state.note = appendNote(state.note, "单行链接，点击可复制")
         } else if (state.format == F_TIMESTAMP) {
+            let stamp = describeEpoch(utf8Decode(limited), this.display.timeMode, this.display.localOffsetMinutes,
+                this.display.nowMs)
+            if (runeCount(stamp) > 0) {
+                state.note = appendNote(state.note,
+                    "时间：" + stamp + (if (this.display.timeMode == TIME_RELATIVE) {
+                        ""
+                    } else {
+                        "（" + this.display.timeMode + "）"
+                    }))
+            }
             if (best.id == F_TIMESTAMP) {
                 state.note = appendNote(state.note, best.note)
             }

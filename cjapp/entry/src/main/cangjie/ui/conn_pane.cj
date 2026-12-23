@@ -24,6 +24,9 @@ public func connStatusColor(state: String): Int64 {
 public class ConnPane {
     @Prop
     var themeVersion: Int64
+
+    @State
+    var caExpanded: Bool = false
     @Prop
     var stateText: String
     @Prop
@@ -100,6 +103,10 @@ public class ConnPane {
     var tlsVerifyName: String
     @Prop
     var tlsCa: String
+    @Prop
+    var caStatus: String
+    @Prop
+    var onPickCa: () -> Unit
     @Prop
     var onTls: (Bool) -> Unit
     @Prop
@@ -382,19 +389,41 @@ public class ConnPane {
                     .width(100.percent)
                     .margin(top: 6)
                     .onChange({ value => this.onTlsVerifyName(value) })
-                Text("CA 证书 PEM")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 10)
-                TextInput(placeholder: "-----BEGIN CERTIFICATE-----", text: this.tlsCa)
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .borderRadius(10)
-                    .height(80)
-                    .width(100.percent)
-                    .margin(top: 6)
-                    .onChange({ value => this.onTlsCa(value) })
+                Row() {
+                    Text("CA 证书（高级，可选）")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .layoutWeight(1)
+                        .onClick({ _ => this.caExpanded = !this.caExpanded })
+                    Text("选择文件")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.accent)
+                        .onClick({ _ => this.onPickCa() })
+                }
+                .width(100.percent)
+                .margin(top: 10)
+                .alignItems(VerticalAlign.Center)
+                if (this.caStatus.size > 0) {
+                    Text(this.caStatus)
+                        .fontSize(fsz(11))
+                        .fontColor(if (this.caStatus.startsWith("证书已识别")) {
+                            UI_TOKENS.success
+                        } else {
+                            UI_TOKENS.danger
+                        })
+                        .margin(top: 4)
+                }
+                if (this.caExpanded) {
+                    TextInput(placeholder: "-----BEGIN CERTIFICATE-----", text: this.tlsCa)
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .backgroundColor(UI_TOKENS.bgSurface)
+                        .borderRadius(10)
+                        .height(80)
+                        .width(100.percent)
+                        .margin(top: 6)
+                        .onChange({ value => this.onTlsCa(value) })
+                }
             }
 
             Row() {

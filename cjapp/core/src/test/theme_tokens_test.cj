@@ -28,3 +28,29 @@ func testDarkAndLightDiffer(): Unit {
     @Expect(darkTokens().textPrimary != lightTokens().textPrimary, true)
     @Expect(darkTokens().accent != lightTokens().accent, true)
 }
+
+@Test
+func testMetricsSharedAcrossThemes(): Unit {
+    let dark = resolveMetrics("dark", true)
+    let light = resolveMetrics("light", false)
+    @Expect(dark.topBarHeight, light.topBarHeight)
+    @Expect(dark.dockHeight, light.dockHeight)
+    @Expect(dark.dockRadius, light.dockRadius)
+    @Expect(dark.cardRadius, light.cardRadius)
+    @Expect(dark.cardPadding, light.cardPadding)
+    @Expect(dark.titleFont, light.titleFont)
+    @Expect(dark.lineHeightBody, light.lineHeightBody)
+    @Expect(dark.topBarHeight, 52)
+    @Expect(dark.dockHeight, 64)
+}
+
+@Test
+func testMotionTokens(): Unit {
+    let m = motion()
+    @Expect(m.navMs >= 200 && m.navMs <= 250, true)
+    @Expect(m.quickMs > 0 && m.quickMs < m.normalMs, true)
+    @Expect(m.normalMs <= m.themeMs, true)
+    @Expect(m.curveStandard.size > 0, true)
+    @Expect(m.curveEmphasized.size > 0, true)
+    @Expect(m.pressScale < 1.0 && m.pressScale > 0.9, true)
+}

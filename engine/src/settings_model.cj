@@ -13,12 +13,10 @@ import reddy_engine.format.J_STRING
  * 设置中心的纯逻辑层：默认值、三层解析、写入校验、schema 迁移链。
  * 不引用偏好存储与 UI，让「改了默认值会不会推走连接覆盖」这类问题能在单测里断言。
  */
-
 public let SETTINGS_SCHEMA_VERSION: Int64 = 3
 public let SCOPE_APP: String = "app"
 public let SCOPE_CONNECTION: String = "connection"
 public let SCOPE_SESSION: String = "session"
-
 public let KEY_THEME: String = "theme.mode"
 public let KEY_MONO_FONT: String = "display.monoFont"
 public let KEY_TIME_DISPLAY: String = "display.time"
@@ -30,7 +28,14 @@ public let KEY_VIEW_BYTES: String = "limit.viewBytes"
 public let KEY_HARD_BYTES: String = "limit.hardBytes"
 public let KEY_READ_ONLY: String = "connection.readOnly"
 public let KEY_SESSION_EXEMPT: String = "session.confirmExempt"
-
+/** 日志缓冲保留条数上限。 */
+public let KEY_LOG_LIMIT: String = "log.limit"
+/** 终端历史（分隔符编码），与其它设置同存 settings.v1。 */
+public let KEY_CONSOLE_HISTORY: String = "console.history"
+/** 终端命令使用统计（补全/快捷提示的持久化来源）。 */
+public let KEY_CONSOLE_SHORTCUTS: String = "console.shortcuts"
+public let LOG_LIMIT_DEFAULT: Int64 = 400
+public let LOG_LIMIT_MAX: Int64 = 5000
 public let REFRESH_PRESETS: Array<Int64> = [0, 1, 3, 5, 10]
 public let REFRESH_MAX_SECONDS: Int64 = 3600
 
@@ -106,7 +111,10 @@ public func settingDefs(): Array<SettingDef> {
         SettingDef(KEY_VIEW_BYTES, SCOPE_APP, "65536", Array<String>()),
         SettingDef(KEY_HARD_BYTES, SCOPE_APP, "67108864", Array<String>()),
         SettingDef(KEY_READ_ONLY, SCOPE_CONNECTION, "false", ["true", "false"]),
-        SettingDef(KEY_SESSION_EXEMPT, SCOPE_SESSION, "false", ["true", "false"])
+        SettingDef(KEY_SESSION_EXEMPT, SCOPE_SESSION, "false", ["true", "false"]),
+        SettingDef(KEY_LOG_LIMIT, SCOPE_APP, LOG_LIMIT_DEFAULT.toString(), Array<String>()),
+        SettingDef(KEY_CONSOLE_HISTORY, SCOPE_APP, "", Array<String>()),
+        SettingDef(KEY_CONSOLE_SHORTCUTS, SCOPE_APP, "", Array<String>())
     ]
 }
 
@@ -178,8 +186,7 @@ func settingsFindConnValues(doc: SettingsDocument, connId: String): ArrayList<Se
 }
 
 /** 三层解析：会话 > 连接覆盖 > 应用 > 内置默认。 */
-public func resolveSettingValue(doc: SettingsDocument, key: String, connId: String,
-    session: ArrayList<SettingValue>): String {
+public func resolveSettingValue(doc: SettingsDocument, key: String, connId: String, session: ArrayList<SettingValue>): String {
     match (settingsValueOf(session, key)) {
         case Some(value) => return value
         case None => ()
@@ -229,6 +236,22 @@ public func parseRefreshSeconds(raw: String): Int64 {
     return seconds
 }
 
+/** 解析日志保留条数；非法值回落默认，越界按上限截断。 */
+public func parseLogLimit(raw: String): Int64 {
+    match (settingsParsePositive(raw)) {
+        case Some(num) =>
+            if (num <= 0) {
+                return LOG_LIMIT_DEFAULT
+            }
+            return if (num > LOG_LIMIT_MAX) {
+                LOG_LIMIT_MAX
+            } else {
+                num
+            }
+        case None => return LOG_LIMIT_DEFAULT
+    }
+}
+
 public func refreshLabel(seconds: Int64): String {
     if (seconds <= 0) {
         return "关闭"
@@ -247,11 +270,15 @@ public func countdownText(seconds: Int64, left: Int64, paused: Bool): String {
     if (paused) {
         return "暂停"
     }
-    return (if (left < 0) { 0 } else { left }).toString() + "s"
+    return (if (left < 0) {
+        0
+    } else {
+        left
+    }).toString() + "s"
 }
 
-func settingsResolveOverridden(doc: SettingsDocument, key: String, pending: String,
-    pendingKey: String, connId: String, session: ArrayList<SettingValue>): String {
+func settingsResolveOverridden(doc: SettingsDocument, key: String, pending: String, pendingKey: String, connId: String,
+    session: ArrayList<SettingValue>): String {
     if (key == pendingKey) {
         return pending
     }
@@ -298,8 +325,18 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
             }
         }
         if (seconds < 0 || seconds > REFRESH_MAX_SECONDS || trimmed.size == 0) {
-            return SettingsUpdate(false,
-                "刷新间隔需为 0（关闭）或 1–" + REFRESH_MAX_SECONDS.toString() + " 秒的整数", value)
+            return SettingsUpdate(false, "刷新间隔需为 0（关闭）或 1–" + REFRESH_MAX_SECONDS.toString() + " 秒的整数",
+                value)
+        }
+    }
+    if (key == KEY_LOG_LIMIT) {
+        match (settingsParsePositive(value)) {
+            case Some(num) =>
+                if (num <= 0 || num > LOG_LIMIT_MAX) {
+                    return SettingsUpdate(false, "日志保留条数需为 1–" + LOG_LIMIT_MAX.toString() + " 的整数", value)
+                }
+            case None => return SettingsUpdate(false, "日志保留条数需为 1–" + LOG_LIMIT_MAX.toString() + " 的整数",
+                value)
         }
     }
     if (key == KEY_PROBE_BYTES || key == KEY_VIEW_BYTES || key == KEY_HARD_BYTES) {
@@ -381,22 +418,22 @@ public func resetSettingGroup(doc: SettingsDocument, keys: Array<String>): Unit 
 public func serializeSettings(doc: SettingsDocument): String {
     let appParts = ArrayList<String>()
     for (item in doc.app) {
-        appParts.add("{\"key\":\"" + escapeProfileJson(item.key) + "\",\"value\":\"" +
-            escapeProfileJson(item.value) + "\"}")
+        appParts.add(
+            "{\"key\":\"" + escapeProfileJson(item.key) + "\",\"value\":\"" + escapeProfileJson(item.value) + "\"}")
     }
     let connParts = ArrayList<String>()
     for (conn in doc.connections) {
         let valueParts = ArrayList<String>()
         for (item in conn.values) {
-            valueParts.add("{\"key\":\"" + escapeProfileJson(item.key) + "\",\"value\":\"" +
-                escapeProfileJson(item.value) + "\"}")
+            valueParts.add(
+                "{\"key\":\"" + escapeProfileJson(item.key) + "\",\"value\":\"" + escapeProfileJson(item.value) + "\"}")
         }
-        connParts.add("{\"connId\":\"" + escapeProfileJson(conn.connId) + "\",\"values\":[" +
-            joinText(valueParts.toArray(), ",") + "]}")
+        connParts.add(
+            "{\"connId\":\"" + escapeProfileJson(conn.connId) + "\",\"values\":[" + joinText(valueParts.toArray(), ",") +
+                "]}")
     }
-    return "{\"schemaVersion\":" + SETTINGS_SCHEMA_VERSION.toString() + ",\"app\":[" +
-        joinText(appParts.toArray(), ",") + "],\"connections\":[" +
-        joinText(connParts.toArray(), ",") + "]}"
+    return "{\"schemaVersion\":" + SETTINGS_SCHEMA_VERSION.toString() + ",\"app\":[" + joinText(appParts.toArray(), ",") +
+        "],\"connections\":[" + joinText(connParts.toArray(), ",") + "]}"
 }
 
 func settingsLegacyDocument(root: JsonNode): SettingsDocument {

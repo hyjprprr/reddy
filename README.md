@@ -22,8 +22,9 @@ Reddy 是一款基于 **HarmonyOS NEXT / ArkTS** 的 Redis 图形化客户端，
 
 | 层面 | 技术 |
 | --- | --- |
-| 应用语言 | ArkTS（`.ets`），ArkUI 声明式开发 |
+| 应用语言 | ArkTS（`.ets`，`entry`）+ Cangjie（`.cj`，`cjapp` 原生 UI） |
 | 仓颉核心 | Cangjie 1.2.0-beta.rc3 + `redis-sdk` 3.0.0 + `stdx` 1.2.0.1 |
+| 原生 UI | `cjapp` 用仓颉 ArkUI 绑定直接渲染，独立 HAP，不含 ArkTS 页面与 `.abc` |
 | 目标 API | API 26（HarmonyOS NEXT），兼容 SDK 6.1.1(24) |
 | 设备类型 | phone / tablet / 2in1 |
 | 构建体系 | DevEco Studio + hvigor + ohpm + cjpm |
@@ -53,6 +54,8 @@ reddy/
 │   ├── src/main/resources/   字符串、颜色、媒体与页面配置
 │   ├── src/test/             hypium 单元测试
 │   └── oh-package.json5      模块级依赖
+├── cjapp/                    原生仓颉 UI 应用（独立 HAP，自带 core/theme 与 docs/）
+├── hostkit/                  共享宿主层（连接/订阅生命周期、看门狗、平台适配）
 ├── engine/src/               仓颉纯逻辑引擎（连接、格式化、数据、外壳与宿主端口）
 ├── third_party/              redis-sdk / hyperion 源码与 stdx 预编译件
 ├── tools/                    构建部署脚本、mock Redis、stdx 拉取与验证脚本
@@ -120,6 +123,27 @@ powershell -File tools/build-abi.ps1 -Abi x86_64   # 仅模拟器开发
 - `x86_64` 仅用于模拟器开发，不具备真机运行能力；发布与分发只取 `arm64-v8a`。
 - CI 的 `cangjie-hap` 任务按 `arm64-v8a` / `x86_64` 矩阵分别产出并上传归档。
 
+## 原生仓颉 UI（cjapp）
+
+`cjapp` 是与 ArkTS `entry` 并行的**独立 HAP**：界面由仓颉 ArkUI 绑定直接渲染，
+包内不含 ArkTS 页面、`.abc` 或 `ets/` 目录；连接、键值、终端、订阅与设置等能力
+复用 `engine/` 与 `hostkit/`。它有自己的应用入口（`EntryAbility`）与签名配置，
+构建、安装都不经过 `entry`：
+
+```bash
+powershell -File cjapp/tools/build.ps1 -Abi arm64        # 发布/真机
+powershell -File cjapp/tools/build.ps1 -Abi x86_64       # 仅模拟器开发
+powershell -File cjapp/tools/build.ps1 -Abi all          # 双架构，仅开发用
+powershell -File cjapp/tools/build.ps1 -Abi x86_64 -Install -Device 127.0.0.1:5555
+```
+
+- 产物归档到 `cjapp/build/out/<abi>/entry-default-signed.hap`，脚本会打印 SHA-256。
+- 发布与分发只取 `arm64`；`x86_64` 仅用于模拟器；`all` 只用于开发期双架构调试。
+- 签名材料从 `cjapp/local.properties` 的 `signing.*` 注入，缺失时脚本直接报错并给出指引。
+- 已安装后可跳过构建直接启动：`devecocli run --skip-build --device <serial>`。
+- TLS 运行库随包提供：构建脚本从仓根 `entry/libs/<abi>` 同步 `libssl_openssl.z.so`/`libcrypto*.so` 到 `cjapp/entry/libs/<abi>`（该目录不入库）。自签证书连接时，「TLS 服务器名」请填证书 SAN 中的域名（如 `localhost`），填 IP 会触发 `bad certificate`。
+- 自定义 CA：「选择文件」直接拉起系统文件选择器（纯仓颉经 `ohos.ark_interop` 调用 `file.picker` 的 `DocumentViewPicker`，再按返回 URI 用 `FileIo` 读取），选中后显示张数、DER 大小与 SHA-256 指纹；也可在「高级」里粘贴 PEM。格式无效会阻止连接。
+
 ## 仓颉后端
 
 除 ArkUI 界面与纯展示逻辑外，连接相关的后端能力全部由仓颉引擎承担（ArkTS 侧不再保留
@@ -134,7 +158,7 @@ RESP 协议栈、TCP/TLS 传输与连接管理实现）：
 
 设置中不再提供「使用仓颉引擎」开关：所有连接固定走仓颉后端，不存在 ArkTS 回退实现。
 
-TLS 连接使用系统信任链；连接表单开启 TLS 后可粘贴自定义 CA（PEM，单行会自动折行）。
+TLS 连接使用系统信任链；连接表单开启 TLS 后可「选择文件」载入自定义 CA（也支持在「高级」里粘贴 PEM，单行会自动折行）。
 诊断页的仓颉自检（PING/DBSIZE/SCAN/readValue/只读/超时/跨界类型/订阅推送）可在
 「设置 › 诊断 › 自检命令」查看结果。
 

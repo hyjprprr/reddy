@@ -148,3 +148,7 @@ desktop.ini
 /cjapp/local.properties
 /cjapp/.sign/
 
+
+# cjapp 构建期从仓根 entry/libs 同步的 OpenSSL 运行库（不入库）
+/cjapp/entry/libs/
+

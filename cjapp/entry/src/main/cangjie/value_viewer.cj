@@ -59,6 +59,7 @@ class SessionFormatSource <: FormatSource {
 public class ValueViewer {
     private let source: SessionFormatSource
     private var controller: FormatController
+    private var display: DisplayPreferences = DisplayPreferences()
 
     init() {
         this.source = SessionFormatSource()
@@ -75,11 +76,25 @@ public class ValueViewer {
         limits.viewBytes = view
         limits.hardBytes = hard
         this.controller = FormatController(this.source, limits, ViewPreferences())
+        this.controller.setDisplay(this.display)
+    }
+
+    /**
+     * 时间/二进制偏好真正参与值渲染：切换设置后，下一次打开或切换视图即按新规则显示。
+     * `nowMs` 每次刷新，保证「相对时间」不是首次打开时的快照。
+     */
+    func setDisplay(timeMode: String, binaryMode: String, nowMs: Int64): Unit {
+        this.display.timeMode = timeMode
+        this.display.binaryMode = binaryMode
+        this.display.nowMs = nowMs
+        this.controller.setDisplay(this.display)
     }
 
     func open(conn: RedisConn, key: String): FormatState {
         this.source.attach(conn)
-        return this.controller.open(key, "")
+        let state = this.controller.open(key, "")
+        this.controller.setDisplay(this.display)
+        return state
     }
 
     func switchTo(formatId: String): FormatState {
@@ -138,7 +153,7 @@ public func valueSummary(state: FormatState): String {
     let kind = if (state.detectedType.size > 0) { state.detectedType } else { state.format }
     var summary = kind + " · " + formatBytes(state.total)
     if (state.truncated) {
-        summary = summary + " · 已截断"
+        summary = summary + " · 已截断 · 已载 " + formatBytes(state.loaded) + " / 共 " + formatBytes(state.total)
     }
     return summary
 }

@@ -23,8 +23,7 @@ func testRedactArgsByCommand(): Unit {
     @Expect(acl[4], "#" + REDACTED)
     @Expect(acl[5], "<" + REDACTED)
     @Expect(acl[6], "~*")
-    let migrate = redactArgs(["MIGRATE", "h", "6379", "k", "0", "5000", "AUTH", "pass",
-        "AUTH2", "u", "pass2"])
+    let migrate = redactArgs(["MIGRATE", "h", "6379", "k", "0", "5000", "AUTH", "pass", "AUTH2", "u", "pass2"])
     @Expect(migrate[7], REDACTED)
     @Expect(migrate[9], "u")
     @Expect(migrate[10], REDACTED)
@@ -62,6 +61,26 @@ func testLogBufferEvictsOldest(): Unit {
     @Expect(buffer.entries()[buffer.size() - 1].category, "app")
     buffer.clear()
     @Expect(buffer.size(), 0)
+}
+
+@Test
+func testLogBufferConfigurableLimit(): Unit {
+    let buffer = LogBuffer()
+    buffer.setLimit(5)
+    @Expect(buffer.capacity(), 5)
+    var i: Int64 = 0
+    while (i < 8) {
+        buffer.record("I", "app", "m" + i.toString(), i)
+        i += 1
+    }
+    @Expect(buffer.size(), 5)
+    @Expect(buffer.entries()[0].message, "m3")
+    buffer.setLimit(3)
+    @Expect(buffer.size(), 3)
+    @Expect(buffer.entries()[0].message, "m5")
+    // 非法上限（<=0）被忽略，保持上一次的有效值
+    buffer.setLimit(0)
+    @Expect(buffer.capacity(), 3)
 }
 
 @Test

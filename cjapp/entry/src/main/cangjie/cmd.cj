@@ -22,7 +22,8 @@ class CmdResult {
 let HISTORY_STORE: String = "reddy_ui"
 let HISTORY_KEY: String = "cmd.history"
 let HISTORY_LIMIT: Int64 = 40
-let HISTORY_SEP: String = "\u{1F}"
+let HISTORY_SEP: String = "\n"
+let LEGACY_HISTORY_SEP: String = "\u{1F}"
 
 func parseCommandLine(line: String): ArrayList<String> {
     let tokens = ArrayList<String>()
@@ -76,44 +77,41 @@ func executeCommandLine(conn: RedisConn, line: String): CmdResult {
     return CmdResult(reply, false)
 }
 
-func loadHistory(context: UIAbilityContext): ArrayList<String> {
+func decodeHistory(text: String): ArrayList<String> {
     let result = ArrayList<String>()
-    try {
-        let preferences = Preferences.getPreferences(context, HISTORY_STORE)
-        let value = preferences.get(HISTORY_KEY, StringData(""))
-        var text = ""
-        match (value) {
-            case StringData(raw) => text = raw
-            case _ => text = ""
+    if (text.size == 0) {
+        return result
+    }
+    for (part in text.replace(LEGACY_HISTORY_SEP, HISTORY_SEP).split(HISTORY_SEP)) {
+        if (part.size > 0) {
+            result.add(part)
         }
-        if (text.size == 0) {
-            return result
-        }
-        for (part in text.split(HISTORY_SEP)) {
-            if (part.size > 0) {
-                result.add(part)
-            }
-        }
-    } catch (err: Exception) {
-        ()
     }
     return result
 }
 
-func saveHistory(context: UIAbilityContext, items: ArrayList<String>): Unit {
-    try {
-        var text = ""
-        for (item in items) {
-            if (text.size > 0) {
-                text = text + HISTORY_SEP
-            }
-            text = text + item
+func encodeHistory(items: ArrayList<String>): String {
+    var text = ""
+    for (item in items) {
+        if (text.size > 0) {
+            text = text + HISTORY_SEP
         }
+        text = text + item
+    }
+    return text
+}
+
+/** 旧版历史（reddy_ui/cmd.history）：只读一次用于迁移到 settings.v1。 */
+func loadLegacyHistory(context: UIAbilityContext): ArrayList<String> {
+    try {
         let preferences = Preferences.getPreferences(context, HISTORY_STORE)
-        preferences.put(HISTORY_KEY, StringData(text))
-        preferences.flush()
+        let value = preferences.get(HISTORY_KEY, StringData(""))
+        match (value) {
+            case StringData(raw) => return decodeHistory(raw)
+            case _ => return ArrayList<String>()
+        }
     } catch (err: Exception) {
-        ()
+        return ArrayList<String>()
     }
 }
 
@@ -171,8 +169,4 @@ func arrayToList(items: Array<String>): ArrayList<String> {
 
 func loadShortcutStats(): ConsoleShortcuts {
     return ConsoleShortcuts.fromJson(readPreference(SHORTCUT_STORE, SHORTCUT_KEY))
-}
-
-func saveShortcutStats(stats: ConsoleShortcuts): Unit {
-    writePreference(SHORTCUT_STORE, SHORTCUT_KEY, stats.toJson())
 }
