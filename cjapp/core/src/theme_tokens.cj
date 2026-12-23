@@ -59,3 +59,96 @@ public func resolveTokens(mode: String, systemDark: Bool): ThemeTokens {
     }
     return lightTokens()
 }
+
+/*
+ * 尺寸 token：圆角、间距、字号、行高、顶栏/导航高度、卡片内边距。
+ * 尺寸与主题无关，深浅两套共用同一张表，避免两处各写一套数值而逐渐漂移。
+ */
+public class Metrics {
+    public let brandMarkSize: Int64
+    public let brandMarkRadius: Int64
+    public let topBarHeight: Int64
+    public let dockHeight: Int64
+    public let dockRadius: Int64
+    public let dockItemHeight: Int64
+    public let pillRadius: Int64
+    public let pillHeight: Int64
+    public let iconButtonWidth: Int64
+    public let iconButtonHeight: Int64
+    public let cardRadius: Int64
+    public let cardPadding: Int64
+    public let cardGap: Int64
+    public let sectionGap: Int64
+    public let titleFont: Int64
+    public let bodyFont: Int64
+    public let captionFont: Int64
+    public let microFont: Int64
+    public let lineHeightBody: Int64
+
+    public init(brandMarkSize: Int64, brandMarkRadius: Int64, topBarHeight: Int64, dockHeight: Int64,
+        dockRadius: Int64, dockItemHeight: Int64, pillRadius: Int64, pillHeight: Int64,
+        iconButtonWidth: Int64, iconButtonHeight: Int64, cardRadius: Int64, cardPadding: Int64,
+        cardGap: Int64, sectionGap: Int64, titleFont: Int64, bodyFont: Int64, captionFont: Int64,
+        microFont: Int64, lineHeightBody: Int64) {
+        this.brandMarkSize = brandMarkSize
+        this.brandMarkRadius = brandMarkRadius
+        this.topBarHeight = topBarHeight
+        this.dockHeight = dockHeight
+        this.dockRadius = dockRadius
+        this.dockItemHeight = dockItemHeight
+        this.pillRadius = pillRadius
+        this.pillHeight = pillHeight
+        this.iconButtonWidth = iconButtonWidth
+        this.iconButtonHeight = iconButtonHeight
+        this.cardRadius = cardRadius
+        this.cardPadding = cardPadding
+        this.cardGap = cardGap
+        this.sectionGap = sectionGap
+        this.titleFont = titleFont
+        this.bodyFont = bodyFont
+        this.captionFont = captionFont
+        this.microFont = microFont
+        this.lineHeightBody = lineHeightBody
+    }
+}
+
+public func metrics(): Metrics {
+    return Metrics(28, 8, 52, 64, 32, 52, 13, 26, 32, 26, 12, 12, 10, 18, 15, 13, 11, 10, 20)
+}
+
+/** 尺寸与主题无关：深浅两套返回同一组数值。 */
+public func resolveMetrics(mode: String, systemDark: Bool): Metrics {
+    return metrics()
+}
+
+/*
+ * 动效 token：时长（毫秒）与曲线名。曲线字符串由 UI 侧映射到系统 Curve，
+ * 这里只存语义名，便于单测断言与后续统一替换。
+ */
+public class Motion {
+    public let quickMs: Int64
+    public let normalMs: Int64
+    public let navMs: Int64
+    public let themeMs: Int64
+    public let curveStandard: String
+    public let curveEmphasized: String
+    public let pressScale: Float64
+    public let pressOpacity: Float64
+
+    public init(quickMs: Int64, normalMs: Int64, navMs: Int64, themeMs: Int64, curveStandard: String,
+        curveEmphasized: String, pressScale: Float64, pressOpacity: Float64) {
+        this.quickMs = quickMs
+        this.normalMs = normalMs
+        this.navMs = navMs
+        this.themeMs = themeMs
+        this.curveStandard = curveStandard
+        this.curveEmphasized = curveEmphasized
+        this.pressScale = pressScale
+        this.pressOpacity = pressOpacity
+    }
+}
+
+public func motion(): Motion {
+    return Motion(120, 200, 220, 260, "ease-out", "friction", 0.97, 0.85)
+}
+

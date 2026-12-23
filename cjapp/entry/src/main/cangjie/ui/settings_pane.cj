@@ -25,6 +25,8 @@ public class SettingsPane {
     @Prop
     var refreshInterval: String
     @Prop
+    var logLimit: String
+    @Prop
     var readOnly: Bool
     @Prop
     var status: String
@@ -46,6 +48,8 @@ public class SettingsPane {
     var onSet: (String, String) -> Unit
     @Prop
     var onRefreshInterval: (String) -> Unit
+    @Prop
+    var onLogLimit: (String) -> Unit
     @Prop
     var onToggleReadOnly: () -> Unit
     @Prop
@@ -201,8 +205,34 @@ public class SettingsPane {
                     },
                     keyGenerator: { item: String, index: Int64 => "diag-${index}-${item}" })
 
+                Text("日志保留条数（1–5000）")
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .margin(top: 12)
                 Row() {
-                    Text("日志 · ${this.logCount} 条（上限 400）")
+                    TextInput(placeholder: "400", text: this.logLimit)
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurface)
+                        .borderRadius(8)
+                        .onChange({ value => this.onLogLimit(value) })
+                    Button("应用")
+                        .fontSize(fsz(11))
+                        .height(34)
+                        .width(64)
+                        .margin(left: 8)
+                        .backgroundColor(UI_TOKENS.accent)
+                        .fontColor(0xFFFFFFFF)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onSet("log.limit", this.logLimit) })
+                }
+                .width(100.percent)
+                .margin(top: 6)
+                .alignItems(VerticalAlign.Center)
+
+                Row() {
+                    Text("日志 · ${this.logCount} 条（上限 ${this.logLimit}）")
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                         .layoutWeight(1)
@@ -236,7 +266,7 @@ public class SettingsPane {
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.textTertiary)
                     .margin(top: 4)
-                Text("连接、键值、终端、订阅与服务器能力由仓颉引擎与宿主层提供，ArkTS 仅保留 UI 宿主。")
+                Text("原生仓颉 UI · 独立 HAP · 发布用 arm64，x86_64 仅供模拟器。")
                     .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.textTertiary)
                     .margin(top: 4)

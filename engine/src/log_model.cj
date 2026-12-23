@@ -12,15 +12,19 @@ import reddy_engine.format.J_OBJECT
  * 只要连接配置、命令与错误消息进入日志，就有把密码写进磁盘的风险；
  * 宁可多遮一处，也不要少遮一处。落盘与 hilog 仍由宿主负责。
  */
-
 public let REDACTED: String = "<redacted>"
 public let MAX_LOG_BUFFER: Int64 = 400
 public let MAX_LOG_FILE_BYTES: Int64 = 256 * 1024
-
 let SENSITIVE_FIELDS: Array<String> = [
-    "password", "passwd", "pwd", "token", "secret", "requirepass", "masterauth", "authorization"
+    "password",
+    "passwd",
+    "pwd",
+    "token",
+    "secret",
+    "requirepass",
+    "masterauth",
+    "authorization"
 ]
-
 public let LOG_CATEGORIES: Array<String> = ["app", "conn", "data", "ui"]
 
 func runeLower(value: Rune): Rune {
@@ -65,8 +69,7 @@ func runeIsSpace(value: Rune): Bool {
 }
 
 func runeIsValueEnd(value: Rune): Bool {
-    return value == r'"' || runeIsSpace(value) || value == r',' || value == r';' ||
-        value == r'}' || value == r']'
+    return value == r'"' || runeIsSpace(value) || value == r',' || value == r';' || value == r'}' || value == r']'
 }
 
 func appendRunes(builder: StringBuilder, runes: Array<Rune>, from: Int64, to: Int64): Unit {
@@ -204,7 +207,11 @@ func redactRedisUrls(text: String): String {
     var i: Int64 = 0
     while (i < runes.size) {
         if (runesEqual(runes, i, "redis://") || runesEqual(runes, i, "rediss://")) {
-            let prefixLength = if (runesEqual(runes, i, "rediss://")) { 9 } else { 8 }
+            let prefixLength = if (runesEqual(runes, i, "rediss://")) {
+                9
+            } else {
+                8
+            }
             var cursor = i + prefixLength
             var authEnd: Int64 = -1
             while (cursor < runes.size && !runeIsSpace(runes[cursor]) && runes[cursor] != r'/') {
@@ -284,9 +291,8 @@ public class LogEntry {
 }
 
 public func serializeLogEntry(entry: LogEntry): String {
-    return "{\"time\":" + entry.time.toString() + ",\"level\":\"" + escapeLogJson(entry.level) +
-        "\",\"category\":\"" + escapeLogJson(entry.category) + "\",\"message\":\"" +
-        escapeLogJson(entry.message) + "\"}"
+    return "{\"time\":" + entry.time.toString() + ",\"level\":\"" + escapeLogJson(entry.level) + "\",\"category\":\"" +
+        escapeLogJson(entry.category) + "\",\"message\":\"" + escapeLogJson(entry.message) + "\"}"
 }
 
 func escapeLogJson(text: String): String {
@@ -348,7 +354,7 @@ public func parseLogLine(line: String): ?LogEntry {
         case Some(node) => node.text
         case None => ""
     }
-    let entry = LogEntry(time, textOfNode(fieldOf(root, "level")), 
+    let entry = LogEntry(time, textOfNode(fieldOf(root, "level")),
         normalizeLogCategory(textOfNode(fieldOf(root, "category"))), message)
     if (entry.level.size == 0) {
         entry.level = "I"
@@ -359,8 +365,22 @@ public func parseLogLine(line: String): ?LogEntry {
 /** 内存环形缓冲：达到上限淘汰最旧记录；供设置页日志栏即时查看。 */
 public class LogBuffer {
     private let buffer = ArrayList<LogEntry>()
+    private var limit: Int64 = MAX_LOG_BUFFER
 
     public init() {}
+
+    /** 调整保留上限：立即按新上限淘汰最旧记录。 */
+    public func setLimit(value: Int64): Unit {
+        if (value <= 0) {
+            return
+        }
+        this.limit = value
+        this.trim()
+    }
+
+    public func capacity(): Int64 {
+        return this.limit
+    }
 
     public func record(level: String, category: String, message: String, time: Int64): Unit {
         this.buffer.add(LogEntry(time, level, normalizeLogCategory(category), message))
@@ -395,7 +415,7 @@ public class LogBuffer {
     }
 
     func trim(): Unit {
-        while (this.buffer.size > MAX_LOG_BUFFER) {
+        while (this.buffer.size > this.limit) {
             this.buffer.remove(at: 0)
         }
     }

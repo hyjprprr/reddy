@@ -65,6 +65,28 @@ $abiDir = switch ($Abi) {
   default { 'all' }
 }
 
+# ---------------------------------------------------------------------------
+# 同步 OpenSSL 运行库：cjapp 的 TLS 走 stdx + OpenSSL，HAP 必须自带
+# libssl/libcrypto（真机与模拟器系统库不提供）。库文件在仓根 `entry/libs/<abi>`，
+# 这里按架构拷到 `cjapp/entry/libs/<abi>`；该目录不入库，构建前自动生成。
+# ---------------------------------------------------------------------------
+$repoRoot = Split-Path -Parent $project
+$opensslLibs = @('libcrypto.so', 'libcrypto_openssl.z.so', 'libssl_openssl.z.so')
+foreach ($dir in $abiFilters) {
+  $srcDir = Join-Path $repoRoot (Join-Path 'entry/libs' $dir)
+  if (-not (Test-Path $srcDir)) {
+    continue
+  }
+  $dstDir = Join-Path $project (Join-Path 'entry/libs' $dir)
+  New-Item -ItemType Directory -Path $dstDir -Force | Out-Null
+  foreach ($lib in $opensslLibs) {
+    $from = Join-Path $srcDir $lib
+    if (Test-Path $from) {
+      Copy-Item -Path $from -Destination (Join-Path $dstDir $lib) -Force
+    }
+  }
+}
+
 $profilePath = Join-Path $project 'entry\build-profile.json5'
 $profileText = [IO.File]::ReadAllText($profilePath)
 $abiJson = ($abiFilters | ForEach-Object { '        "{0}"' -f $_ }) -join ",`n"

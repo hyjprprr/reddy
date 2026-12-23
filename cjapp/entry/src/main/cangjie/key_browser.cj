@@ -48,6 +48,29 @@ func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): K
     return KeyPage(next, keys)
 }
 
+/**
+ * 带 MATCH 的 SCAN 可能连续多页都为空（10 万键里找一个具体键就是这样），
+ * 单页扫描会让「过滤后扫描」看起来像坏了。这里在空页时继续翻，直到命中或回卷。
+ */
+func scanKeysLoop(conn: RedisConn, pattern: String, cursor: String, count: Int64,
+    maxPages: Int64): KeyPage {
+    let collected = ArrayList<String>()
+    var next = cursor
+    var pages: Int64 = 0
+    while (pages < maxPages) {
+        let page = scanKeys(conn, pattern, next, count)
+        for (key in page.keys) {
+            collected.add(key)
+        }
+        next = page.cursor
+        pages += 1
+        if (collected.size > 0 || next == "0") {
+            break
+        }
+    }
+    return KeyPage(next, collected)
+}
+
 /** SCAN 只返回键名；类型/规模由预览或后续 key_meta 阶段补齐，列表阶段先留空。 */
 func toKeyRows(keys: ArrayList<String>): Array<KeyRow> {
     let rows = ArrayList<KeyRow>()

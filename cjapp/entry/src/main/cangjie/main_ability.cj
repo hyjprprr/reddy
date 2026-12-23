@@ -2,9 +2,12 @@
 
 import kit.AbilityKit.Want
 import kit.AbilityKit.UIAbility
+import kit.AbilityKit.UIAbilityContext
 import kit.AbilityKit.LaunchParam
 import kit.ArkUI.WindowStage
 import kit.PerformanceAnalysisKit.Hilog
+import ohos.ark_interop.JSRuntime
+import ohos.arkui.state_management.AppStorage
 
 /**
  * 应用级 UIAbility（仓颉版）。
@@ -20,11 +23,13 @@ class MainAbility <: UIAbility {
 
     public override func onCreate(want: Want, launchParam: LaunchParam): Unit {
         setAppContext(this.context)
+        AppStorage.setOrCreate<UIAbilityContext>("abilityContext", this.context)
         Hilog.info(1, "ReddyCJ", "MainAbility onCreate ${want.abilityName}")
     }
 
     public override func onWindowStageCreate(windowStage: WindowStage): Unit {
         Hilog.info(1, "ReddyCJ", "MainAbility onWindowStageCreate")
+        AppStorage.setOrCreate<JSRuntime>("jsRuntime", JSRuntime())
         setupWindowAvoid()
         try {
             windowStage.loadContent("EntryView")

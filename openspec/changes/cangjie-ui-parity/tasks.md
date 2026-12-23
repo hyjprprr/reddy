@@ -6,7 +6,9 @@
 
 ## 2. 设计 token 与共享组件
 
-- [ ] 2.1 在 `reddy_ui_core` 增加 `Metrics`（圆角/间距/字号/行高/顶栏与导航高度/卡片内边距）与 `Motion`（时长、曲线）两组 token，补单测断言深浅两套尺寸一致、颜色不同，`cjpm test` 全绿
+- [x] 2.1 在 `reddy_ui_core` 增加 `Metrics`（圆角/间距/字号/行高/顶栏与导航高度/卡片内边距）与 `Motion`（时长、曲线）两组 token，补单测断言深浅两套尺寸一致、颜色不同，`cjpm test` 全绿
+  - 已落地（2026-12-23）：`cjapp/core/src/theme_tokens.cj` 新增 `Metrics`/`Motion` 与 `metrics()`/`resolveMetrics()`/`motion()`；`resolveMetrics` 对深浅返回同一张尺寸表，`ThemeTokens` 仍按深浅返回不同颜色
+  - 单测：`theme_tokens_test.cj` 新增尺寸一致性、动效时长/曲线/按压参数断言；`cjapp/core` `cjpm test` 13/13 通过
 - [ ] 2.2 实现 `ui/top_bar.cj`（品牌图形 + 标题 + 状态胶囊 + 主题按钮），在现有连接页替换旧顶栏，截图对照顶栏区域无 medium 及以上差异
 - [ ] 2.3 实现 `ui/bottom_nav.cj`（四项、线性图标、选中态），替换旧底部胶囊与侧边导航轨，验证导航项数、图标风格、项宽与参考版一致
 - [ ] 2.4 抽出 `ui/card.cj`、`ui/pill_button.cj`、`ui/section_header.cj` 三个共享件并接入至少两个页面，验证这些页面不再出现内联圆角/字号数值

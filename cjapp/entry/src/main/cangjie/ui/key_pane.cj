@@ -3,7 +3,71 @@ package ohos_app_cangjie_entry.ui
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
+import ohos.arkui.component.lazy_for_each.*
 import reddy_engine.{KEY_TREE_ROW_GROUP, KeyTreeRow, isExpanded}
+
+/** 懒加载数据源：只按索引取当前可见行，避免十万键一次性展开全部子节点。 */
+class KeyListSource <: IDataSource<String> {
+    private var items: ArrayList<String>
+    private let listeners = ArrayList<DataChangeListener>()
+
+    init(items: ArrayList<String>) {
+        this.items = items
+    }
+
+    func update(items: ArrayList<String>): Unit {
+        this.items = items
+        for (listener in this.listeners) {
+            listener.onDataReloaded()
+        }
+    }
+
+    public func totalCount(): Int64 {
+        return this.items.size
+    }
+
+    public func getData(index: Int64): String {
+        return this.items[index]
+    }
+
+    public func registerDataChangeListener(listener: DataChangeListener): Unit {
+        this.listeners.add(listener)
+    }
+
+    public func unregisterDataChangeListener(listener: DataChangeListener): Unit {
+    }
+}
+
+class KeyTreeSource <: IDataSource<KeyTreeRow> {
+    private var items: ArrayList<KeyTreeRow>
+    private let listeners = ArrayList<DataChangeListener>()
+
+    init(items: ArrayList<KeyTreeRow>) {
+        this.items = items
+    }
+
+    func update(items: ArrayList<KeyTreeRow>): Unit {
+        this.items = items
+        for (listener in this.listeners) {
+            listener.onDataReloaded()
+        }
+    }
+
+    public func totalCount(): Int64 {
+        return this.items.size
+    }
+
+    public func getData(index: Int64): KeyTreeRow {
+        return this.items[index]
+    }
+
+    public func registerDataChangeListener(listener: DataChangeListener): Unit {
+        this.listeners.add(listener)
+    }
+
+    public func unregisterDataChangeListener(listener: DataChangeListener): Unit {
+    }
+}
 
 /**
  * 键面板：SCAN 输入、列表 / 树两种模式、过滤、键列表、值预览。
@@ -30,8 +94,10 @@ public class KeyPane {
     @Prop
     var themeVersion: Int64
     @Prop
+    @Watch[onKeysChanged]
     var keys: ArrayList<String>
     @Prop
+    @Watch[onTreeChanged]
     var treeItems: ArrayList<KeyTreeRow>
     @Prop
     var expanded: ArrayList<String>
@@ -90,6 +156,22 @@ public class KeyPane {
     @Prop
     var onToggleReadOnly: () -> Unit
 
+    private let keySource: KeyListSource = KeyListSource(ArrayList<String>())
+    private let treeSource: KeyTreeSource = KeyTreeSource(ArrayList<KeyTreeRow>())
+
+    func onKeysChanged(): Unit {
+        this.keySource.update(this.keys)
+    }
+
+    func onTreeChanged(): Unit {
+        this.treeSource.update(this.treeItems)
+    }
+
+    public func aboutToAppear(): Unit {
+        this.keySource.update(this.keys)
+        this.treeSource.update(this.treeItems)
+    }
+
     @Builder
     func keyToolbar() {
         Row() {
@@ -126,7 +208,7 @@ public class KeyPane {
     @Builder
     func flatKeyList() {
         List() {
-            ForEach(this.keys,
+            LazyForEach(this.keySource,
                 itemGenerator: { item: String, index: Int64 =>
                     ListItem() {
                         Text(item)
@@ -138,9 +220,9 @@ public class KeyPane {
                             .padding(top: 0, right: 10, bottom: 0, left: 10)
                             .borderRadius(8)
                             .backgroundColor(if (item == this.selectedKey) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                            .onClick({ _ => this.onSelect(item) })
                     }
                     .margin(bottom: 6)
+                    .onClick({ _ => this.onSelect(item) })
                 },
                 keyGenerator: { item: String, index: Int64 => item })
             if (this.hasMore) {
@@ -165,7 +247,7 @@ public class KeyPane {
     @Builder
     func treeKeyList() {
         List() {
-            ForEach(this.treeItems,
+            LazyForEach(this.treeSource,
                 itemGenerator: { item: KeyTreeRow, index: Int64 =>
                     ListItem() {
                         Row() {

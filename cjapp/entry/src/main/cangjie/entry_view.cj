@@ -123,6 +123,9 @@ class EntryView {
     var tlsCa: String = ""
 
     @State
+    var caStatus: String = ""
+
+    @State
     var dbText: String = "0"
 
     @State
@@ -364,6 +367,9 @@ class EntryView {
     var logCount: Int64 = 0
 
     @State
+    var logLimitText: String = "400"
+
+    @State
     var feedbackInput: String = ""
 
     @State
@@ -437,6 +443,28 @@ class EntryView {
         }
     }
 
+    private func updateTlsCa(value: String): Unit {
+        this.tlsCa = value
+        if (value.trimAscii().size == 0) {
+            this.caStatus = ""
+            return
+        }
+        let info = inspectCertificatePem(value)
+        if (info.ok) {
+            this.caStatus = "证书已识别（${info.certCount} 张，${info.derBytes} B）· SHA-256 ${info.sha256[0..16]}…"
+        } else {
+            this.caStatus = "证书无效：" + info.error
+        }
+    }
+
+    private func pickCaFile(): Unit {
+        this.caStatus = "正在打开文件选择器…"
+        pickCertificateFile(
+            { text => this.updateTlsCa(text) },
+            { message => this.caStatus = message }
+        )
+    }
+
     private func doConnect(): Unit {
         let port = parsePortText(this.port)
         if (port == 0) {
@@ -445,6 +473,15 @@ class EntryView {
             return
         }
         let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
+        if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
+            let info = inspectCertificatePem(this.tlsCa)
+            if (!info.ok) {
+                this.caStatus = "证书无效：" + info.error
+                this.stateText = "连接失败：CA 证书格式无效"
+                this.detailText = info.error
+                return
+            }
+        }
         this.stateText = "连接中…"
         this.detailText = ""
         // 连接 + INFO + DBSIZE 放到后台线程，UI 线程只负责提交与展示。
@@ -623,7 +660,7 @@ class EntryView {
         }
         let pattern = scanMatch(this.scanPattern.trimAscii())
         this.submitTask("keys:scan:first", { =>
-            let page = scanKeys(this.conn, pattern, "0", 200)
+            let page = scanKeysLoop(this.conn, pattern, "0", 200, 1000)
             this.pendingKind = "page"
             this.pendingCursor = page.cursor
             this.pendingKeys = page.keys
@@ -642,7 +679,7 @@ class EntryView {
         let cursor = this.scanCursor
         let pattern = scanMatch(this.scanPattern.trimAscii())
         this.submitTask("keys:scan:more", { =>
-            let page = scanKeys(this.conn, pattern, cursor, 200)
+            let page = scanKeysLoop(this.conn, pattern, cursor, 200, 1000)
             this.pendingKind = "more"
             this.pendingCursor = page.cursor
             this.pendingKeys = page.keys
@@ -705,15 +742,44 @@ class EntryView {
     }
 
     private func reloadHistory(): Unit {
+        let stored = this.settingsValue(KEY_CONSOLE_HISTORY)
+        if (stored.size > 0) {
+            this.history = decodeHistory(stored)
+            return
+        }
+        var legacy = ArrayList<String>()
         match (appContext) {
-            case Some(ctx) => this.history = loadHistory(ctx)
+            case Some(ctx) => legacy = loadLegacyHistory(ctx)
             case None => ()
+        }
+        this.history = legacy
+        if (legacy.size > 0) {
+            // 老版本历史只读迁移一次：迁移后 settings.v1 就是唯一来源。
+            this.persistSetting(KEY_CONSOLE_HISTORY, encodeHistory(legacy))
         }
     }
 
     private func reloadShortcuts(): Unit {
-        this.shortcuts = loadShortcutStats()
+        let stored = this.settingsValue(KEY_CONSOLE_SHORTCUTS)
+        if (stored.size > 0) {
+            this.shortcuts = ConsoleShortcuts.fromJson(stored)
+        } else {
+            this.shortcuts = loadShortcutStats()
+            if (this.shortcuts.top(1).size > 0) {
+                this.persistSetting(KEY_CONSOLE_SHORTCUTS, this.shortcuts.toJson())
+            }
+        }
         this.shortcutHints = arrayToList(this.shortcuts.top(5))
+    }
+
+    /** 写入一条设置并落盘，不打扰设置页状态文案。 */
+    private func persistSetting(key: String, value: String): Unit {
+        let outcome = validateSetting(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
+        if (!outcome.ok) {
+            return
+        }
+        applySettingUpdate(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
+        this.saveSettings()
     }
 
     private func refreshSuggestions(value: String): Unit {
@@ -727,7 +793,7 @@ class EntryView {
 
     private func recordCommand(line: String): Unit {
         this.shortcuts.record(line, DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000)
-        saveShortcutStats(this.shortcuts)
+        this.persistSetting(KEY_CONSOLE_SHORTCUTS, this.shortcuts.toJson())
         this.shortcutHints = arrayToList(this.shortcuts.top(5))
     }
 
@@ -888,9 +954,14 @@ class EntryView {
         applyFontScale(this.monoFont)
         this.viewer.setLimits(parseCount(this.settingsValue(KEY_PROBE_BYTES)),
             parseCount(this.settingsValue(KEY_VIEW_BYTES)), parseCount(this.settingsValue(KEY_HARD_BYTES)))
-        this.refreshTheme()
         this.timeDisplay = this.settingsValue(KEY_TIME_DISPLAY)
         this.binaryDisplay = this.settingsValue(KEY_BINARY_DISPLAY)
+        this.viewer.setDisplay(this.timeDisplay, this.binaryDisplay,
+            DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000)
+        this.logBuffer.setLimit(parseLogLimit(this.settingsValue(KEY_LOG_LIMIT)))
+        this.logLimitText = this.logBuffer.capacity().toString()
+        this.refreshLogView()
+        this.refreshTheme()
         this.dangerConfirm = this.settingsValue(KEY_DANGER_CONFIRM)
         this.refreshSeconds = parseRefreshSeconds(this.settingsValue(KEY_REFRESH_INTERVAL))
         this.refreshIntervalText = this.refreshSeconds.toString()
@@ -923,6 +994,10 @@ class EntryView {
 
     private func setRefreshInterval(raw: String): Unit {
         this.refreshIntervalText = raw
+    }
+
+    private func setLogLimit(raw: String): Unit {
+        this.logLimitText = raw
     }
 
     private func resetAppearanceSettings(): Unit {
@@ -963,7 +1038,9 @@ class EntryView {
     private func refreshLogView(): Unit {
         let entries = this.logBuffer.entries()
         let lines = ArrayList<String>()
-        let start = if (entries.size > 200) { entries.size - 200 } else { 0 }
+        // 界面一次最多铺 500 行，但计数与淘汰严格按设置的保留条数执行。
+        let window = if (this.logBuffer.capacity() > 500) { 500 } else { this.logBuffer.capacity() }
+        let start = if (entries.size > window) { entries.size - window } else { 0 }
         var i = start
         while (i < entries.size) {
             let entry = entries[i]
@@ -1388,10 +1465,7 @@ class EntryView {
             case None => ()
         }
         this.history = pushHistory(this.history, this.pendingConsoleLine)
-        match (appContext) {
-            case Some(ctx) => saveHistory(ctx, this.history)
-            case None => ()
-        }
+        this.persistSetting(KEY_CONSOLE_HISTORY, encodeHistory(this.history))
     }
 
     private func appendConsole(item: ConsoleLine): Unit {
@@ -1961,9 +2035,11 @@ class EntryView {
                         tlsEnabled: this.tlsEnabled,
                         tlsVerifyName: this.tlsVerifyName,
                         tlsCa: this.tlsCa,
+                        caStatus: this.caStatus,
+                        onPickCa: { => this.pickCaFile() },
                         onTls: { value => this.tlsEnabled = value },
                         onTlsVerifyName: { value => this.tlsVerifyName = value },
-                        onTlsCa: { value => this.tlsCa = value },
+                        onTlsCa: { value => this.updateTlsCa(value) },
                         serverLines: this.serverLines,
                         serverTrend: this.serverTrend,
                         onRefreshServer: { => this.loadServerInfo() },
@@ -2051,6 +2127,7 @@ class EntryView {
                         binaryDisplay: this.binaryDisplay,
                         dangerConfirm: this.dangerConfirm,
                         refreshInterval: this.refreshIntervalText,
+                        logLimit: this.logLimitText,
                         readOnly: this.readOnly,
                         status: this.settingsStatus,
                         diagLines: this.diagLines,
@@ -2062,6 +2139,7 @@ class EntryView {
                         feedbackLines: this.feedbackLines,
                         onSet: { key, value => this.applySettingValue(key, value) },
                         onRefreshInterval: { value => this.setRefreshInterval(value) },
+                        onLogLimit: { value => this.setLogLimit(value) },
                         onToggleReadOnly: { => this.toggleReadOnly() },
                         onResetAppearance: { => this.resetAppearanceSettings() },
                         onRunDiag: { => this.runSelfCheck() },
@@ -2111,9 +2189,9 @@ class EntryView {
             this.collapsedGroups = loadCollapsed()
             this.profiles = loadProfiles()
             this.refreshProfileLabels()
+            this.loadSettings()
             this.reloadHistory()
             this.reloadShortcuts()
-            this.loadSettings()
             this.refreshLogView()
             if (lastProfileProblem.size > 0) {
                 this.stateText = "连接配置损坏，已使用默认配置"
