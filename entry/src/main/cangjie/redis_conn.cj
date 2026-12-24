@@ -16,6 +16,8 @@ class RedisConn {
     private let timeoutMs: Int64 = 5000
     var connected: Bool = false
     var lostConnection: Bool = false
+    /** 最近一次 SCAN 的失败原因；空串表示成功。供 UI 展示可重试的错误态。 */
+    var lastScanError: String = ""
 
     func connect(profile: ConnProfile, mode: String, masterName: String, tlsEnabled: Bool, verifyName: String,
         caPem: String): String {
@@ -105,7 +107,9 @@ class RedisConn {
     /** SCAN 单页：返回 (下一个 cursor, 本页键)。失败时 cursor 为空串。 */
     func scan(cursor: String, count: Int64, pattern: String): (String, ArrayList<String>) {
         let keys = ArrayList<String>()
+        this.lastScanError = ""
         if (!this.connected) {
+            this.lastScanError = "未连接"
             return ("", keys)
         }
         try {
@@ -116,6 +120,7 @@ class RedisConn {
             return (next, keys)
         } catch (err: Exception) {
             this.lostConnection = true
+            this.lastScanError = err.message
             return ("", keys)
         }
     }

@@ -59,6 +59,38 @@ public class ConsolePane {
     var onHistory: (String) -> Unit
     @Prop
     var onSuggest: (String) -> Unit
+    @Prop
+    var dbText: String
+    @Prop
+    var onToggleDbPicker: () -> Unit
+
+    /** 历史导航游标：-1 表示不在历史里（新输入）。历史按「新→旧」存放。 */
+    @State
+    var histIndex: Int64 = -1
+
+    private func stepHistory(up: Bool): Unit {
+        if (this.history.size == 0) {
+            return
+        }
+        if (up) {
+            if (this.histIndex < 0) {
+                this.histIndex = 0
+            } else if (this.histIndex < this.history.size - 1) {
+                this.histIndex += 1
+            }
+        } else {
+            if (this.histIndex > 0) {
+                this.histIndex -= 1
+            } else {
+                this.histIndex = -1
+                this.onHistory("")
+                return
+            }
+        }
+        if (this.histIndex >= 0 && this.histIndex < this.history.size) {
+            this.onHistory(this.history[this.histIndex])
+        }
+    }
 
     @Builder
     func emptyState() {
@@ -109,6 +141,20 @@ public class ConsolePane {
                     .margin(bottom: 1)
                 },
                 keyGenerator: { item: ConsoleLine, index: Int64 => "${index}-${item.kind}-${item.text}" })
+            if (this.lines.size == 0) {
+                ListItem() {
+                    Column() {
+                        Text("输入任意命令开始，比如 PING / INFO / SCAN 0 COUNT 20")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .textAlign(TextAlign.Center)
+                            .width(100.percent)
+                    }
+                    .width(100.percent)
+                    .padding(top: 24, bottom: 24)
+                    .alignItems(HorizontalAlign.Center)
+                }
+            }
         }
         .width(100.percent)
         .layoutWeight(1)
@@ -204,14 +250,37 @@ public class ConsolePane {
     @Builder
     func inputBar() {
         Row() {
+            Text("db${this.dbText.trimAscii()}>")
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.accent)
+                .padding(left: 8, right: 8, top: 4, bottom: 4)
+                .borderRadius(4)
+                .backgroundColor(UI_TOKENS.accentWash)
+                .margin(right: 8)
+                .onClick({ _ => this.onToggleDbPicker() })
             TextInput(placeholder: "输入命令，↑↓ 历史，Tab 补全", text: this.cmdText)
                 .fontSize(fsz(12))
                 .height(36)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
-                .onChange({ value => this.onCmdChange(value) })
-                .onSubmit({ _ => this.onRun() })
+                .onChange({ value =>
+                    this.histIndex = -1
+                    this.onCmdChange(value)
+                })
+                .onSubmit({ _ =>
+                    this.histIndex = -1
+                    this.onRun()
+                })
+                .onKeyEvent({ event =>
+                    if (event.keyType == KeyType.Down) {
+                        if (event.keyCode == 4096) {
+                            this.stepHistory(true)
+                        } else if (event.keyCode == 2048) {
+                            this.stepHistory(false)
+                        }
+                    }
+                })
             Button("执行")
                 .fontSize(fsz(12))
                 .height(36)
