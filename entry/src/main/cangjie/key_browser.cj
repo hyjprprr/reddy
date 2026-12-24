@@ -11,10 +11,13 @@ import reddy_engine.KeyRow
 class KeyPage {
     var cursor: String
     var keys: ArrayList<String>
+    /** SCAN 失败原因；空串表示成功。 */
+    var error: String
 
-    init(cursor: String, keys: ArrayList<String>) {
+    init(cursor: String, keys: ArrayList<String>, error!: String = "") {
         this.cursor = cursor
         this.keys = keys
+        this.error = error
     }
 }
 
@@ -42,6 +45,9 @@ func scanKeys(conn: RedisConn, pattern: String, cursor: String, count: Int64): K
         matchPattern = "*"
     }
     let (next, keys) = conn.scan(cursor, count, matchPattern)
+    if (conn.lastScanError.size > 0) {
+        return KeyPage("0", keys, error: conn.lastScanError)
+    }
     if (next.size == 0) {
         return KeyPage("0", keys)
     }
@@ -57,8 +63,13 @@ func scanKeysLoop(conn: RedisConn, pattern: String, cursor: String, count: Int64
     let collected = ArrayList<String>()
     var next = cursor
     var pages: Int64 = 0
+    var failure = ""
     while (pages < maxPages) {
         let page = scanKeys(conn, pattern, next, count)
+        if (page.error.size > 0) {
+            failure = page.error
+            break
+        }
         for (key in page.keys) {
             collected.add(key)
         }
@@ -68,7 +79,7 @@ func scanKeysLoop(conn: RedisConn, pattern: String, cursor: String, count: Int64
             break
         }
     }
-    return KeyPage(next, collected)
+    return KeyPage(next, collected, error: failure)
 }
 
 /** SCAN 只返回键名；类型由 `fetchKeyTypes` 补一批 TYPE，列表按类型着色。 */

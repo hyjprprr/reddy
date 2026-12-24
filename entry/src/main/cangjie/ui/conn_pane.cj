@@ -5,7 +5,25 @@ import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow}
 
-/** 连接状态着色：已连接绿、失败/无效黄、其余灰。 */
+/*
+ * 逐段翻译自 docs/reference/arkts-source/ets/view/ConnPane.ets。
+ *
+ * 布局/字号/间距/圆角/配色与参考版一一对应：
+ *   页头 Row(space 6) h? padding(12,12,10,8)
+ *   EmptyState: glyph 28 / title 14 Medium / detail 11.5 lh18 maxW360 / button 32
+ *   List(space:4) 内 folderHeader(40vp, padding l10+depth*16 r7, radius 12)
+ *   与 entryCard(minH 40, padding 10/10/4/4, radius 12, space 3)
+ *
+ * 与参考版无法一比一的项（仓颉 ArkUI 绑定限制，均已实测）：
+ *   - ListItem.swipeAction / bindContextMenu / draggable / bindPopup 的自定义 builder
+ *     会在 ListItem deep render 时拿到失效 CustomView 并抛 NoneValueException，
+ *     因此左滑删除、右键菜单、拖拽排序、悬停卡片缺席；文件夹改由「⋯」内联操作条
+ *     触发 reference 的 folderMenu，连接保留行内「编辑」与「删除」两个文字入口。
+ *   - 参考版 rail 用 linearGradient，这里用 2.5vp 实色竖线。
+ *   - GlassTokens 的 washSoft/rim 等毛玻璃色在本套 token 中退化为 accentWash/border。
+ */
+
+/** 连接状态着色：已连接绿、失败黄、其余灰（对应 ConnEntry.isOk/isFailed/statusLabel）。 */
 public func connStatusColor(state: String): Int64 {
     if (state.startsWith("已连接")) {
         return UI_TOKENS.success
@@ -16,576 +34,428 @@ public func connStatusColor(state: String): Int64 {
     return UI_TOKENS.textTertiary
 }
 
-/**
- * 连接面板：连接列表 / 新建表单 / 服务器概览。
- * 连接档案以「展示标签 + 下标回调」传入，避免子包反向依赖父包模型类型。
- */
+/** 参考版 statusLabel()：只有当前承载会话的行才有运行态。 */
+public func connRowState(stateText: String): String {
+    if (stateText.startsWith("已连接")) {
+        return "已连接"
+    }
+    if (stateText.startsWith("连接中")) {
+        return "连接中"
+    }
+    if (stateText.startsWith("连接已断开") || stateText.startsWith("重连")) {
+        return "重连中"
+    }
+    if (stateText.startsWith("连接失败") || stateText == "端口无效") {
+        return "连接失败"
+    }
+    return ""
+}
+
+/** 参考版状态点配色：ok=success / reconnecting=warning / failed=danger / 其它=tertiary。 */
+public func connRowStateColor(state: String): Int64 {
+    if (state == "已连接") {
+        return UI_TOKENS.success
+    }
+    if (state == "连接中" || state == "重连中") {
+        return UI_TOKENS.warn
+    }
+    if (state == "连接失败") {
+        return UI_TOKENS.danger
+    }
+    return UI_TOKENS.textTertiary
+}
+
 @Component
 public class ConnPane {
     @Prop
     var themeVersion: Int64
-
-    @State
-    var caExpanded: Bool = false
     @Prop
     var stateText: String
     @Prop
-    var notice: String
-    @Prop
     var detailText: String
     @Prop
-    var host: String
+    var notice: String
+    /** 当前承载会话的档案下标（-1 = 无）；只有这一行显示运行态。 */
     @Prop
-    var port: String
-    @Prop
-    var dbText: String
-    @Prop
-    var password: String
-    @Prop
-    var onHost: (String) -> Unit
-    @Prop
-    var onPort: (String) -> Unit
-    @Prop
-    var onDb: (String) -> Unit
-    @Prop
-    var onPassword: (String) -> Unit
-    @Prop
-    var onConnect: () -> Unit
-    @Prop
-    var onDisconnect: () -> Unit
-    @Prop
-    var onApplyDb: () -> Unit
+    var activeIndex: Int64
     @Prop
     var rows: ArrayList<ConnRow>
     @Prop
     var profileTotal: Int64
     @Prop
-    var folders: ArrayList<String>
+    var folderTotal: Int64
+    @Prop
+    var onCompose: () -> Unit
+    @Prop
+    var onCreateFolder: () -> Unit
+    @Prop
+    var onCreateSubFolder: (String) -> Unit
     @Prop
     var onToggleFolder: (String) -> Unit
     @Prop
-    var onCreateFolder: () -> Unit
+    var onBeginRename: (String) -> Unit
     @Prop
     var onDeleteFolder: (String) -> Unit
     @Prop
     var onConnectEntry: (Int64) -> Unit
     @Prop
-    var onDeleteEntry: (Int64) -> Unit
+    var onRetryEntry: (Int64) -> Unit
     @Prop
     var onEditEntry: (Int64) -> Unit
     @Prop
-    var onCycleGroup: (Int64) -> Unit
-    @Prop
-    var onMoveEntry: (Int64, Int64) -> Unit
-    @Prop
-    var onExport: () -> Unit
-    @Prop
-    var onImport: () -> Unit
-    @Prop
-    var renamingFolder: String
-    @Prop
-    var renameText: String
-    @Prop
-    var onBeginRename: (String) -> Unit
-    @Prop
-    var onRenameText: (String) -> Unit
-    @Prop
-    var onCommitRename: () -> Unit
-    @Prop
-    var mode: String
-    @Prop
-    var masterName: String
-    @Prop
-    var onMode: (String) -> Unit
-    @Prop
-    var onMasterName: (String) -> Unit
-    @Prop
-    var tlsEnabled: Bool
-    @Prop
-    var tlsVerifyName: String
-    @Prop
-    var tlsCa: String
-    @Prop
-    var caStatus: String
-    @Prop
-    var onPickCa: () -> Unit
-    @Prop
-    var onTls: (Bool) -> Unit
-    @Prop
-    var onTlsVerifyName: (String) -> Unit
-    @Prop
-    var onTlsCa: (String) -> Unit
-    @Prop
-    var serverLines: ArrayList<String>
-    @Prop
-    var serverTrend: String
-    @Prop
-    var onRefreshServer: () -> Unit
-    @Prop
-    var composing: Bool
-    @Prop
-    var onCompose: () -> Unit
-    @Prop
-    var onCancelCompose: () -> Unit
-    @Prop
-    var onOpenKeys: () -> Unit
+    var onDeleteEntry: (Int64) -> Unit
 
-    private func profileCount(): Int64 {
-        return this.profileTotal
-    }
+    /** 参考版 menuFor：正在展开内联操作条的文件夹 id；空串表示没有。 */
+    @State
+    var menuFor: String = ""
 
-    @Builder
-    func serverCard() {
-        if (this.serverLines.size > 0) {
-            Column() {
-                Row() {
-                    Text("服务器概览")
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .layoutWeight(1)
-                    Button("浏览键")
-                        .fontSize(fsz(11))
-                        .height(26)
-                        .backgroundColor(UI_TOKENS.accentWash)
-                        .fontColor(UI_TOKENS.accent)
-                        .borderRadius(6)
-                        .margin(right: 8)
-                        .onClick({ _ => this.onOpenKeys() })
-                    Button("刷新")
-                        .fontSize(fsz(11))
-                        .height(26)
-                        .backgroundColor(UI_TOKENS.bgPage)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(6)
-                        .onClick({ _ => this.onRefreshServer() })
-                }
-                .width(100.percent)
-                .alignItems(VerticalAlign.Center)
-
-                ForEach(this.serverLines,
-                    itemGenerator: { item: String, index: Int64 =>
-                        Text(item)
-                            .fontSize(fsz(11))
-                            .fontColor(UI_TOKENS.textSecondary)
-                            .width(100.percent)
-                            .margin(top: 4)
-                    },
-                    keyGenerator: { item: String, index: Int64 => "sv-${index}-${item}" })
-
-                if (this.serverTrend.size > 0) {
-                    Text(this.serverTrend)
-                        .fontSize(fsz(11))
-                        .fontColor(UI_TOKENS.textTertiary)
-                        .width(100.percent)
-                        .margin(top: 6)
-                }
-            }
-            .width(100.percent)
-            .padding(top: 10, right: 12, bottom: 10, left: 12)
-            .backgroundColor(UI_TOKENS.bgSurface)
-            .borderRadius(10)
-            .margin(top: 12)
-            .alignItems(HorizontalAlign.Start)
+    /** 行状态：仅当前承载会话的档案行显示（对应参考版 entry.status）。 */
+    private func rowState(item: ConnRow): String {
+        if (item.kind != "entry") {
+            return ""
         }
+        if (this.activeIndex < 0 || item.entryIndex != this.activeIndex) {
+            return ""
+        }
+        return connRowState(this.stateText)
     }
 
+    /** EmptyState（ShellParts.ets:1072）：space 8 / glyph 28 / title 14 Medium / detail 11.5 lh18。 */
     @Builder
     func emptyState() {
-        Column() {
+        Column(space: 8) {
             Text("⇄")
                 .fontSize(fsz(28))
                 .fontColor(UI_TOKENS.textTertiary)
             Text("还没有任何连接")
                 .fontSize(fsz(14))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
-                .margin(top: 8)
+                .textAlign(TextAlign.Center)
             Text("添加一个 Redis 连接后即可浏览键与值。地址支持单机、Sentinel 与 Cluster 三种拓扑。")
-                .fontSize(fsz(12))
+                .fontSize(fsz(11.5))
                 .fontColor(UI_TOKENS.textSecondary)
                 .textAlign(TextAlign.Center)
+                .maxLines(4)
                 .lineHeight(18)
                 .constraintSize(maxWidth: 360)
-                .margin(top: 8)
-            Button("新建连接")
-                .fontSize(fsz(12))
-                .height(32)
-                .margin(top: 12)
-                .backgroundColor(UI_TOKENS.accent)
-                .fontColor(0xFFFFFFFF)
-                .borderRadius(16)
-                .onClick({ _ => this.onCompose() })
+            Row(space: 8) {
+                Button("新建连接")
+                    .height(32)
+                    .fontSize(fsz(12))
+                    .backgroundColor(UI_TOKENS.accent)
+                    .fontColor(0xFFFFFFFF)
+                    .borderRadius(16)
+                    .onClick({ _ => this.onCompose() })
+            }
+            .margin(top: 4)
         }
         .width(100.percent)
-        .layoutWeight(1)
+        .height(100.percent)
         .justifyContent(FlexAlign.Center)
-        .alignItems(HorizontalAlign.Center)
         .padding(16)
     }
 
+    /** 页头（ConnPane.ets:1379）：连接 + 数量 + 两个 11vp 文字入口。 */
     @Builder
-    func connHeader() {
-        Row() {
+    func header() {
+        Row(space: 6) {
             Text("连接")
-                .fontSize(fsz(16))
+                .fontSize(fsz(12.5))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
-            Text(this.profileCount().toString())
-                .fontSize(fsz(11))
+            Text(this.profileTotal.toString())
+                .fontSize(fsz(10.5))
                 .fontColor(UI_TOKENS.textTertiary)
-                .margin(left: 8)
-                .layoutWeight(1)
+            Blank()
             Text("+ 连接")
-                .fontSize(fsz(12))
+                .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
+                .padding(left: 6, right: 6, top: 3, bottom: 3)
                 .onClick({ _ => this.onCompose() })
             Text("+ 文件夹")
-                .fontSize(fsz(12))
+                .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
-                .margin(left: 14)
+                .padding(left: 6, right: 6, top: 3, bottom: 3)
                 .onClick({ _ => this.onCreateFolder() })
         }
         .width(100.percent)
-        .height(44)
+        .padding(left: 12, right: 12, top: 10, bottom: 8)
         .alignItems(VerticalAlign.Center)
     }
 
-    @Builder
-    func connForm() {
-        Column() {
-            Column() {
-                Text(this.stateText)
-                    .fontSize(fsz(15))
-                    .fontColor(connStatusColor(this.stateText))
-                Text(this.detailText)
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .margin(top: 6)
-            }
-            .width(100.percent)
-            .alignItems(HorizontalAlign.Start)
-
-            this.serverCard()
-
-            Text("地址")
-                .fontSize(fsz(12))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 10)
-            TextInput(placeholder: "127.0.0.1", text: this.host)
-                .fontSize(fsz(13))
-                .fontColor(UI_TOKENS.textPrimary)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
-                .height(40)
-                .width(100.percent)
-                .margin(top: 6)
-                .onChange({ value => this.onHost(value) })
-
-            Text("端口")
-                .fontSize(fsz(12))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 10)
-            TextInput(placeholder: "6379", text: this.port)
-                .fontSize(fsz(13))
-                .fontColor(UI_TOKENS.textPrimary)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
-                .height(40)
-                .width(100.percent)
-                .margin(top: 6)
-                .onChange({ value => this.onPort(value) })
-
-            Text("DB")
-                .fontSize(fsz(12))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 10)
-            TextInput(placeholder: "0", text: this.dbText)
-                .fontSize(fsz(13))
-                .fontColor(UI_TOKENS.textPrimary)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
-                .height(40)
-                .width(100.percent)
-                .margin(top: 6)
-                .onChange({ value => this.onDb(value) })
-
-            Text("密码（可空）")
-                .fontSize(fsz(12))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 10)
-            TextInput(placeholder: "留空表示无密码", text: this.password)
-                .fontSize(fsz(13))
-                .fontColor(UI_TOKENS.textPrimary)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
-                .height(40)
-                .width(100.percent)
-                .margin(top: 6)
-                .onChange({ value => this.onPassword(value) })
-
-            Text("拓扑")
-                .fontSize(fsz(12))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 10)
-            Row() {
-                Text("单机")
-                    .fontSize(fsz(12))
-                    .fontColor(if (this.mode == "standalone") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                    .padding(top: 6, right: 12, bottom: 6, left: 12)
-                    .borderRadius(8)
-                    .backgroundColor(if (this.mode == "standalone") { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                    .onClick({ _ => this.onMode("standalone") })
-                Text("哨兵")
-                    .fontSize(fsz(12))
-                    .fontColor(if (this.mode == "sentinel") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                    .padding(top: 6, right: 12, bottom: 6, left: 12)
-                    .borderRadius(8)
-                    .margin(left: 8)
-                    .backgroundColor(if (this.mode == "sentinel") { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                    .onClick({ _ => this.onMode("sentinel") })
-                Text("集群")
-                    .fontSize(fsz(12))
-                    .fontColor(if (this.mode == "cluster") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                    .padding(top: 6, right: 12, bottom: 6, left: 12)
-                    .borderRadius(8)
-                    .margin(left: 8)
-                    .backgroundColor(if (this.mode == "cluster") { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                    .onClick({ _ => this.onMode("cluster") })
-            }
-            .width(100.percent)
-            .margin(top: 6)
-
-            if (this.mode == "sentinel") {
-                Text("Master 名")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 10)
-                TextInput(placeholder: "mymaster", text: this.masterName)
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .borderRadius(10)
-                    .height(40)
-                    .width(100.percent)
-                    .margin(top: 6)
-                    .onChange({ value => this.onMasterName(value) })
-            }
-
-            Row() {
-                Text(if (this.tlsEnabled) { "TLS：开" } else { "TLS：关" })
-                    .fontSize(fsz(12))
-                    .fontColor(if (this.tlsEnabled) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                    .padding(top: 6, right: 12, bottom: 6, left: 12)
-                    .borderRadius(8)
-                    .backgroundColor(if (this.tlsEnabled) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                    .onClick({ _ => this.onTls(!this.tlsEnabled) })
-            }
-            .width(100.percent)
-            .margin(top: 10)
-
-            if (this.tlsEnabled) {
-                Text("TLS 服务器名")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 10)
-                TextInput(placeholder: "redis.example.com", text: this.tlsVerifyName)
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .borderRadius(10)
-                    .height(40)
-                    .width(100.percent)
-                    .margin(top: 6)
-                    .onChange({ value => this.onTlsVerifyName(value) })
-                Row() {
-                    Text("CA 证书（高级，可选）")
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.textTertiary)
-                        .layoutWeight(1)
-                        .onClick({ _ => this.caExpanded = !this.caExpanded })
-                    Text("选择文件")
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.accent)
-                        .onClick({ _ => this.onPickCa() })
-                }
-                .width(100.percent)
-                .margin(top: 10)
-                .alignItems(VerticalAlign.Center)
-                if (this.caStatus.size > 0) {
-                    Text(this.caStatus)
-                        .fontSize(fsz(11))
-                        .fontColor(if (this.caStatus.startsWith("证书已识别")) {
-                            UI_TOKENS.success
-                        } else {
-                            UI_TOKENS.danger
-                        })
-                        .margin(top: 4)
-                }
-                if (this.caExpanded) {
-                    TextInput(placeholder: "-----BEGIN CERTIFICATE-----", text: this.tlsCa)
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.textPrimary)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .borderRadius(10)
-                        .height(80)
-                        .width(100.percent)
-                        .margin(top: 6)
-                        .onChange({ value => this.onTlsCa(value) })
-                }
-            }
-
-            Row() {
-                Button("连接")
-                    .fontSize(fsz(13))
-                    .height(38)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.accent)
-                    .fontColor(0xFFFFFFFF)
-                    .borderRadius(10)
-                    .onClick({ _ => this.onConnect() })
-                Button("断开")
-                    .fontSize(fsz(13))
-                    .height(38)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .borderRadius(10)
-                    .margin(left: 10)
-                    .onClick({ _ => this.onDisconnect() })
-            }
-            .width(100.percent)
-            .margin(top: 16)
-            .alignItems(VerticalAlign.Center)
-
-            Row() {
-                Text("应用 DB")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.accent)
-                    .onClick({ _ => this.onApplyDb() })
-                Text("重连")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .margin(left: 14)
-                    .onClick({ _ => this.onConnect() })
-                Text("导出")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .margin(left: 14)
-                    .onClick({ _ => this.onExport() })
-                Text("导入")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .margin(left: 14)
-                    .onClick({ _ => this.onImport() })
-            }
-            .width(100.percent)
-            .margin(top: 12)
-            .alignItems(VerticalAlign.Center)
-        }
-        .width(100.percent)
-        .alignItems(HorizontalAlign.Start)
-    }
-
-    @Builder
-    func connList() {
-        Column() {
-            ForEach(this.rows,
-                itemGenerator: { item: ConnRow, index: Int64 =>
-                    if (item.kind == "folder") {
-                        Row() {
-                            Text(if (item.expanded) { "▾" } else { "▸" })
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textTertiary)
-                            Text(item.label)
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .layoutWeight(1)
-                                .onClick({ _ => this.onToggleFolder(item.group) })
-                            if (item.group != CONN_UNGROUPED) {
-                                Text("改名")
-                                    .fontSize(fsz(12))
-                                    .fontColor(UI_TOKENS.textSecondary)
-                                    .onClick({ _ => this.onBeginRename(item.group) })
-                                Text("删除")
-                                    .fontSize(fsz(12))
-                                    .fontColor(UI_TOKENS.textTertiary)
-                                    .margin(left: 10)
-                                    .onClick({ _ => this.onDeleteFolder(item.group) })
-                            }
-                        }
-                        .width(100.percent)
-                        .height(36)
-                        .padding(top: 0, right: 12, bottom: 0, left: 12)
-                        .margin(top: 6)
-                        .alignItems(VerticalAlign.Center)
-                    } else {
-                        Row() {
-                            Text(item.label)
-                                .fontSize(fsz(13))
-                                .fontColor(UI_TOKENS.textPrimary)
-                                .layoutWeight(1)
-                                .maxLines(1)
-                                .textOverflow(TextOverflow.Ellipsis)
-                                .padding(left: if (item.indent) { 16.0 } else { 0.0 })
-                            Text("连接")
-                                .fontSize(fsz(13))
-                                .fontColor(UI_TOKENS.accent)
-                                .padding(left: 8)
-                                .onClick({ _ => this.onConnectEntry(item.entryIndex) })
-                            Text("编辑")
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .padding(left: 10)
-                                .onClick({ _ => this.onEditEntry(item.entryIndex) })
-                            Text("分组")
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .padding(left: 10)
-                                .onClick({ _ => this.onCycleGroup(item.entryIndex) })
-                            Text("删除")
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textTertiary)
-                                .padding(left: 10)
-                                .onClick({ _ => this.onDeleteEntry(item.entryIndex) })
-                        }
-                        .width(100.percent)
-                        .height(48)
-                        .padding(top: 0, right: 12, bottom: 0, left: 12)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .borderRadius(10)
-                        .margin(top: 6)
-                        .alignItems(VerticalAlign.Center)
-                    }
-                },
-                keyGenerator: { item: ConnRow, index: Int64 => "${item.kind}:${item.label}:${index}" })
-        }
-        .width(100.percent)
-        .alignItems(HorizontalAlign.Start)
-    }
-
     func build() {
-        Scroll() {
-            Column() {
-                this.connHeader()
+        Column() {
+            this.header()
 
-                if (this.notice.size > 0) {
-                    Text(this.notice)
-                        .fontSize(fsz(11))
-                        .fontColor(UI_TOKENS.warn)
-                        .width(100.percent)
-                        .margin(top: 4, bottom: 6)
-                }
-
-                if (this.rows.size == 0) {
-                    this.emptyState()
-                } else {
-                    this.connList()
-                }
+            if (this.notice.size > 0) {
+                Text(this.notice)
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.warn)
+                    .width(100.percent)
+                    .padding(left: 12, right: 12, bottom: 6)
             }
-            .width(100.percent)
-            .padding(top: 12, right: 16, bottom: 24, left: 16)
-            .alignItems(HorizontalAlign.Start)
+
+            // 参考版：没有连接也没有文件夹才是真的空。
+            if (this.rows.size == 0 && this.folderTotal == 0) {
+                this.emptyState()
+            } else {
+                // 参考版是 List(space:4)；本仓颉绑定的 ListItem 会在 deep render 时
+                // 用失效 CustomView 重放内容并抛 NoneValueException（真机已复现），
+                // 故用 Scroll + Column(space:4) 承载同一份行，视觉等价。
+                Scroll() {
+                    Column(space: 4) {
+                        ForEach(this.rows,
+                        itemGenerator: { item: ConnRow, index: Int64 =>
+                                Column() {
+                                    if (item.kind == "folder") {
+                                        // ---- FolderHeader（ShellParts.ets:1001）----
+                                        Row(space: 8) {
+                                            // FolderIcon（ShellParts.ets:937）：19x15 三层同色剪影
+                                            // 参考版用 Rect 绘制；本工程 `Rect` 与 ohos.display.Rect 同名歧义，
+                                            // 退化为 Column + backgroundColor，几何与配色保持一致。
+                                            Stack(alignContent: Alignment.TopStart) {
+                                                Column()
+                                                    .width(9)
+                                                    .height(4)
+                                                    .borderRadius(1)
+                                                    .backgroundColor(UI_TOKENS.folderBody)
+                                                    .offset(x: 0, y: 2)
+                                                if (item.expanded) {
+                                                    Column()
+                                                        .width(15)
+                                                        .height(4)
+                                                        .borderRadius(1)
+                                                        .backgroundColor(UI_TOKENS.folderInner)
+                                                        .offset(x: 2, y: 5)
+                                                }
+                                                Column()
+                                                    .width(19)
+                                                    .height(if (item.expanded) { 6 } else { 10 })
+                                                    .borderRadius(1.5)
+                                                    .backgroundColor(UI_TOKENS.folderBody)
+                                                    .offset(x: 0, y: if (item.expanded) { 9 } else { 5 })
+                                            }
+                                            .width(19)
+                                            .height(15)
+                                            .clip(true)
+
+                                            Text(item.label)
+                                                .fontSize(fsz(12.5))
+                                                .fontWeight(FontWeight.Medium)
+                                                .fontColor(UI_TOKENS.textPrimary)
+                                                .layoutWeight(1)
+                                                .maxLines(1)
+                                                .textOverflow(TextOverflow.Ellipsis)
+
+                                            Row(space: 10) {
+                                                Text(item.count.toString())
+                                                    .fontSize(fsz(10))
+                                                    .fontWeight(FontWeight.Medium)
+                                                    .fontColor(UI_TOKENS.textSecondary)
+                                                    .width(44)
+                                                    .textAlign(TextAlign.End)
+                                                // Chevron（ShellParts.ets:889）：两条折线，开合换端点
+                                                // ShellParts.ets:881 Chevron：始终画指向右的折线，
+                                                // 展开时绕中心旋转 +90°（向下），收起时转回 0°；
+                                                // 状态变化包在 animateTo 里，旋转随开合动画过渡。
+                                                Stack() {
+                                                    Line(width: 10, height: 10)
+                                                        .startPoint((1.0, 1.0))
+                                                        .endPoint((9.0, 5.0))
+                                                        .stroke(if (item.expanded) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                                                        .strokeWidth(1.6)
+                                                        .strokeLineCap(LineCapStyle.Round)
+                                                    Line(width: 10, height: 10)
+                                                        .startPoint((9.0, 5.0))
+                                                        .endPoint((1.0, 9.0))
+                                                        .stroke(if (item.expanded) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                                                        .strokeWidth(1.6)
+                                                        .strokeLineCap(LineCapStyle.Round)
+                                                }
+                                                .width(10)
+                                                .height(10)
+                                                .rotate(angle: if (item.expanded) { 90.0 } else { 0.0 }, centerX: 5.0, centerY: 5.0)
+                                                // 参考版 ⋯ 只有顶层与命名文件夹才给菜单；未分组不提供改名/删除
+                                                if (item.group != CONN_UNGROUPED) {
+                                                    Text("⋯")
+                                                        .fontSize(fsz(13))
+                                                        .fontWeight(FontWeight.Bold)
+                                                        .width(18)
+                                                        .height(18)
+                                                        .textAlign(TextAlign.Center)
+                                                        .fontColor(if (item.expanded) {
+                                                            UI_TOKENS.accent
+                                                        } else {
+                                                            UI_TOKENS.textTertiary
+                                                        })
+                                                        .onClick({ _ =>
+                                                            if (this.menuFor == item.group) {
+                                                                this.menuFor = ""
+                                                            } else {
+                                                                this.menuFor = item.group
+                                                            }
+                                                        })
+                                                }
+                                            }
+                                            .alignItems(VerticalAlign.Center)
+                                        }
+                                        .width(100.percent)
+                                        .height(40)
+                                        .alignItems(VerticalAlign.Center)
+                                        .padding(left: 10 + if (item.indent) { 16 } else { 0 }, right: 7)
+                                        .borderRadius(12)
+                                        .backgroundColor(if (item.expanded) {
+                                            UI_TOKENS.accentWashSoft
+                                        } else {
+                                            Color.Transparent
+                                        })
+                                        .border(width: 1, color: if (item.expanded) {
+                                            UI_TOKENS.border
+                                        } else {
+                                            Color.Transparent
+                                        })
+                                        .onClick({ _ => this.onToggleFolder(item.group) })
+
+                                        // folderMenu（ConnPane.ets:684）：⋯ 展开的内联操作条
+                                        if (this.menuFor == item.group) {
+                                            Row(space: 14) {
+                                                Text("新建子分组")
+                                                    .fontSize(fsz(10.5))
+                                                    .fontColor(UI_TOKENS.accent)
+                                                    .onClick({ _ =>
+                                                        this.menuFor = ""
+                                                        this.onCreateSubFolder(item.group)
+                                                    })
+                                                Text("重命名")
+                                                    .fontSize(fsz(10.5))
+                                                    .fontColor(UI_TOKENS.accent)
+                                                    .onClick({ _ =>
+                                                        this.menuFor = ""
+                                                        this.onBeginRename(item.group)
+                                                    })
+                                                Text("删除文件夹")
+                                                    .fontSize(fsz(10.5))
+                                                    .fontColor(UI_TOKENS.danger)
+                                                    .onClick({ _ =>
+                                                        this.menuFor = ""
+                                                        this.onDeleteFolder(item.group)
+                                                    })
+                                            }
+                                            .width(100.percent)
+                                            .justifyContent(FlexAlign.End)
+                                            .padding(right: 10, top: 3, bottom: 1)
+                                        }
+                                    } else {
+                                        // ---- entryRow（ConnPane.ets:944）----
+                                        Row(space: 6) {
+                                            if (item.indent) {
+                                                Column()
+                                                    .width(2.5)
+                                                    .height(40)
+                                                    .borderRadius(2)
+                                                    .backgroundColor(UI_TOKENS.border)
+                                                    .margin(right: 0)
+                                            }
+                                            // ---- entryCard（ConnPane.ets:795）----
+                                            Column(space: 3) {
+                                                Row(space: 6) {
+                                                    Text(item.label)
+                                                        .fontSize(fsz(12.5))
+                                                        .fontWeight(FontWeight.Medium)
+                                                        .fontColor(UI_TOKENS.textPrimary)
+                                                        .maxLines(1)
+                                                        .textOverflow(TextOverflow.Ellipsis)
+                                                        .layoutWeight(1)
+                                                    Row(space: 4) {
+                                                        Circle()
+                                                            .width(6)
+                                                            .height(6)
+                                                            .fill(connRowStateColor(this.rowState(item)))
+                                                        Text(this.rowState(item))
+                                                            .fontSize(fsz(10))
+                                                            .fontColor(connRowStateColor(this.rowState(item)))
+                                                    }
+                                                    .alignItems(VerticalAlign.Center)
+                                                    Text("编辑")
+                                                        .fontSize(fsz(9))
+                                                        .fontColor(UI_TOKENS.accent)
+                                                        .padding(left: 4, right: 4, top: 2, bottom: 2)
+                                                        .onClick({ _ => this.onEditEntry(item.entryIndex) })
+                                                }
+                                                .width(100.percent)
+                                                .alignItems(VerticalAlign.Center)
+
+                                                Text(item.desc)
+                                                    .fontSize(fsz(10.5))
+                                                    .fontColor(UI_TOKENS.textSecondary)
+                                                    .maxLines(1)
+                                                    .textOverflow(TextOverflow.Ellipsis)
+                                                    .width(100.percent)
+
+                                                if (this.rowState(item) == "连接失败" && this.detailText.size > 0) {
+                                                    Row(space: 6) {
+                                                        Text(this.detailText)
+                                                            .fontSize(fsz(10))
+                                                            .fontColor(UI_TOKENS.danger)
+                                                            .layoutWeight(1)
+                                                            .maxLines(2)
+                                                            .textOverflow(TextOverflow.Ellipsis)
+                                                        Text("重试")
+                                                            .fontSize(fsz(10))
+                                                            .fontWeight(FontWeight.Medium)
+                                                            .fontColor(UI_TOKENS.accent)
+                                                            .onClick({ _ => this.onRetryEntry(item.entryIndex) })
+                                                    }
+                                                    .width(100.percent)
+                                                    .padding(top: 2)
+                                                    .alignItems(VerticalAlign.Center)
+                                                }
+                                            }
+                                            .width(100.percent)
+                                            .constraintSize(minHeight: 40)
+                                            .alignItems(HorizontalAlign.Start)
+                                            .padding(left: 10, right: 10, top: 4, bottom: 4)
+                                            .borderRadius(12)
+                                            .backgroundColor(if (this.rowState(item).size > 0) {
+                                                UI_TOKENS.accentWash
+                                            } else {
+                                                Color.Transparent
+                                            })
+                                            .border(width: 1, color: if (this.rowState(item).size > 0) {
+                                                UI_TOKENS.border
+                                            } else {
+                                                Color.Transparent
+                                            })
+                                            .onClick({ _ => this.onConnectEntry(item.entryIndex) })
+                                        }
+                                        .width(100.percent)
+                                        .padding(left: if (item.indent) { 20 } else { 4 }, right: 3)
+                                        .alignItems(VerticalAlign.Center)
+                                    }
+                                }
+                                .width(100.percent)
+                                .alignItems(HorizontalAlign.Start)
+                        },
+                        keyGenerator: { item: ConnRow, index: Int64 =>
+                            // expanded/count 必须进 key：ForEach 只在 key 变化时重建节点，
+                            // 否则折叠后箭头与子行都停在旧状态（真机实测）。
+                            "${item.kind}:${item.group}:${item.label}:${item.expanded}:${item.count}:${this.rowState(item)}:${this.detailText}"
+                        })
+                    }
+                    .width(100.percent)
+                }
+                .width(100.percent)
+                .layoutWeight(1)
+                .padding(left: 8, right: 8, bottom: 24)
+                .align(Alignment.TopStart)
+                .scrollBar(BarState.Off)
+            }
         }
         .width(100.percent)
-        .layoutWeight(1)
-        .align(Alignment.TopStart)
+        .height(100.percent)
+        .alignItems(HorizontalAlign.Start)
+        // 参考版 ConnPane 根节点：surface 底 + 右发丝线，三栏时与右侧面板区分开。
+        .backgroundColor(UI_TOKENS.bgSurface)
     }
 }

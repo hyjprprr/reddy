@@ -21,14 +21,20 @@ public class ThemeTokens {
     public let textTertiary: Int64
     public let accent: Int64
     public let accentWash: Int64
+    public let accentWashSoft: Int64
     public let success: Int64
     public let warn: Int64
     public let danger: Int64
+    /** 文件夹图标主体（连接页与键树共用同一套蓝色剪影）。 */
+    public let folderBody: Int64
+    /** 展开时露出的内页：比主体浅一档。 */
+    public let folderInner: Int64
 
     public init(bgPage: Int64, bgRail: Int64, bgSurface: Int64, bgSurfaceTertiary: Int64, border: Int64,
         textPrimary: Int64,
-        textSecondary: Int64, textTertiary: Int64, accent: Int64, accentWash: Int64, success: Int64,
-        warn: Int64, danger: Int64) {
+        textSecondary: Int64, textTertiary: Int64, accent: Int64, accentWash: Int64, accentWashSoft: Int64,
+        success: Int64,
+        warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64) {
         this.bgPage = bgPage
         this.bgRail = bgRail
         this.bgSurface = bgSurface
@@ -39,20 +45,25 @@ public class ThemeTokens {
         this.textTertiary = textTertiary
         this.accent = accent
         this.accentWash = accentWash
+        this.accentWashSoft = accentWashSoft
         this.success = success
         this.warn = warn
         this.danger = danger
+        this.folderBody = folderBody
+        this.folderInner = folderInner
     }
 }
 
 public func darkTokens(): ThemeTokens {
     return ThemeTokens(0xFF0E1014, 0xFF13161B, 0xFF171A20, 0xFF1E222A, 0xFF282D36, 0xFFE7EAEE, 0xFF8D97A5,
-        0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0xFF4ADE80, 0xFFF5A623, 0xFFF07470)
+        0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0x146B9BFF, 0xFF4ADE80, 0xFFF5A623, 0xFFF07470,
+        0xFF6B9BFF, 0xFF3F5B99)
 }
 
 public func lightTokens(): ThemeTokens {
     return ThemeTokens(0xFFF4F5F7, 0xFFF0F2F5, 0xFFFFFFFF, 0xFFF0F2F5, 0xFFE3E7ED, 0xFF15181D, 0xFF667085,
-        0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0xFF16A34A, 0xFFD97706, 0xFFDC2626)
+        0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0x0A2563EB, 0xFF16A34A, 0xFFD97706, 0xFFDC2626,
+        0xFF2563EB, 0xFF9DBBF5)
 }
 
 /** 主题模式 + 系统深浅 → 选中的 token 表。 */

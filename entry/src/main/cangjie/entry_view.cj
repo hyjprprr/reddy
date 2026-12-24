@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry
+﻿package ohos_app_cangjie_entry
 
 import kit.ArkUI.*
 import kit.PerformanceAnalysisKit.Hilog
@@ -15,6 +15,7 @@ import ohos_app_cangjie_entry.ui.NavRail
 import ohos_app_cangjie_entry.ui.PlaceholderPane
 import ohos_app_cangjie_entry.ui.PubSubPane
 import ohos_app_cangjie_entry.ui.SettingsPane
+import ohos_app_cangjie_entry.ui.ServerPane
 import ohos_app_cangjie_entry.ui.UiTaskRunner
 import ohos_app_cangjie_entry.ui.UI_TOKENS
 import ohos_app_cangjie_entry.ui.applyFontScale
@@ -142,6 +143,10 @@ class EntryView {
     @State
     var nav: String = NAV_CONN
 
+    /** 宽屏三栏下连接列表的宽度（参考版 connsWidth 默认 216vp）。 */
+    @State
+    var connsWidth: Float64 = 216.0
+
     @State
     var host: String = "127.0.0.1"
 
@@ -248,6 +253,14 @@ class EntryView {
     @State
     var scanPattern: String = ""
 
+    /** SCAN 正在执行：页头显示「扫描中…」并禁用刷新。 */
+    @State
+    var scanLoading: Bool = false
+
+    /** SCAN 失败原因：非空时键列表切到可重试的错误态。 */
+    @State
+    var scanError: String = ""
+
     @State
     var selectedKey: String = ""
 
@@ -280,6 +293,13 @@ class EntryView {
 
     @State
     var previewRawType: String = ""
+
+    /** 值页元信息：TTL 文案（永久 / 剩余秒数）与 OBJECT ENCODING。 */
+    @State
+    var previewTtl: String = ""
+
+    @State
+    var previewEncoding: String = ""
 
     @State
     var editText: String = ""
@@ -384,6 +404,89 @@ class EntryView {
     @State
     var serverTrend: String = ""
 
+    /** 连接工作区子页签：`server` = 概览，`keys` = 键列表（对应参考版 connTab）。 */
+    @State
+    var connTab: String = "server"
+
+    /** 子页签滑块的左边界与宽度（vp）：切页时先拉开再收缩到目标位。 */
+    @State
+    var tabPillX: Float64 = 0.0
+
+    @State
+    var tabPillW: Float64 = 64.0
+
+    @State
+    var srvVersion: String = ""
+
+    @State
+    var srvMode: String = ""
+
+    @State
+    var srvRole: String = ""
+
+    @State
+    var srvPort: String = ""
+
+    @State
+    var srvOs: String = ""
+
+    @State
+    var srvUptime: Int64 = -1
+
+    @State
+    var srvUsedMemory: Int64 = -1
+
+    @State
+    var srvMaxMemory: Int64 = -1
+
+    @State
+    var srvFragmentation: Float64 = -1.0
+
+    @State
+    var srvHits: Int64 = -1
+
+    @State
+    var srvMisses: Int64 = -1
+
+    @State
+    var srvHitRate: Float64 = -1.0
+
+    @State
+    var srvReplicas: Int64 = -1
+
+    @State
+    var srvRdbLastSave: Int64 = -1
+
+    @State
+    var srvRdbChanges: Int64 = -1
+
+    @State
+    var srvAofEnabled: Bool = false
+
+    @State
+    var srvDbSize: Int64 = -1
+
+    @State
+    var srvActiveDb: Int64 = 0
+
+    @State
+    var srvKeyspaces: ArrayList<KeyspaceStat> = ArrayList<KeyspaceStat>()
+
+    @State
+    var srvNodes: ArrayList<ClusterNodeView> = ArrayList<ClusterNodeView>()
+
+    @State
+    var srvMemRatios: ArrayList<Float64> = ArrayList<Float64>()
+
+    @State
+    var srvOpsRatios: ArrayList<Float64> = ArrayList<Float64>()
+
+    @State
+    var srvLoading: Bool = false
+
+    @State
+    var srvStatus: String = ""
+
     @State
     var themeMode: String = "system"
 
@@ -442,6 +545,17 @@ class EntryView {
     /** 文件夹弹窗是否打开。 */
     @State
     var folderDialogOpen: Bool = false
+
+    /** 终端 `dbN>` 胶囊触发的切库下拉（也供顶栏库胶囊复用）。 */
+    @State
+    var dbPickerOpen: Bool = false
+
+    /** 切库下拉的行：dbN / 当前标记 / 键数，与值一一对应。 */
+    @State
+    var dbOptionLabels: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var dbOptionValues: ArrayList<Int64> = ArrayList<Int64>()
 
     /** 文件夹弹窗名称输入。 */
     @State
@@ -519,6 +633,9 @@ class EntryView {
     private var pendingFeedbackError: String = ""
     private let keyModel: KeyListModel = KeyListModel()
     private var expandedPaths: Array<String> = Array<String>()
+    /** 展开路径的 @State 镜像：@Prop 参数只支持成员表达式，写 expandedList() 只在首帧求值。 */
+    @State
+    var expandedKeys: ArrayList<String> = ArrayList<String>()
 
     // 后台 SCAN 结果暂存（工作线程写、vsync 排空后在 UI 线程读取）。
     private var pendingKind: String = ""
@@ -526,11 +643,14 @@ class EntryView {
     private var pendingCursor: String = ""
     private var pendingKeys: ArrayList<String> = ArrayList<String>()
     private var pendingKeyTypes: ArrayList<String> = ArrayList<String>()
+    private var pendingScanError: String = ""
     private var pendingPreviewType: String = ""
     private var pendingPreviewSize: String = ""
     private var pendingPreviewBody: String = ""
     private var pendingState: ?FormatState = None
     private var pendingRawType: String = ""
+    private var pendingTtl: String = ""
+    private var pendingEncoding: String = ""
     private var pendingConsole: ?ConsoleExecution = None
     private var pendingConsoleLine: String = ""
     /** 危险命令二次确认：记住上一次待确认的原文，再执行一次才真正下发。 */
@@ -617,6 +737,8 @@ class EntryView {
                 this.applyPreview()
             } else if (token.scope == "keys:preview:loadall") {
                 this.applyPreview()
+            } else if (token.scope == "keys:delete") {
+                this.applyDeleteKey(value)
             } else if (token.scope == "keys:preview:save") {
                 if (value == "OK") {
                     this.previewNote = "已写入 " + this.selectedKey
@@ -696,7 +818,7 @@ class EntryView {
     private func applyConnResult(value: String) {
         if (value.startsWith("ERR|")) {
             this.stateText = "连接失败：${value[4..]}"
-            this.detailText = ""
+            this.detailText = value[4..]
             this.logEvent("E", "conn", this.stateText)
             return
         }
@@ -714,7 +836,10 @@ class EntryView {
         this.profiles = upsertProfile(this.profiles, profile)
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
+        this.syncActiveProfileIndex()
         this.loadServerInfo()
+        // 参考版 selectConnection 建连后立刻 scanKeys(true)，键页不会停在空态。
+        this.scanFirst()
         this.logEvent("I", "conn", this.stateText)
     }
 
@@ -727,6 +852,7 @@ class EntryView {
         this.conn.close()
         this.pubsub.close()
         this.connAlive = false
+        this.activeProfileIndex = -1
         this.stateText = "未连接"
         this.detailText = ""
         this.serverLines = ArrayList<String>()
@@ -768,14 +894,18 @@ class EntryView {
     private func scanFirst(): Unit {
         if (!this.conn.connected) {
             this.stateText = "未连接"
+            this.scanError = "未连接：请先在连接页连上一个实例"
             return
         }
+        this.scanLoading = true
+        this.scanError = ""
         let pattern = scanMatch(this.scanPattern.trimAscii())
         this.submitTask("keys:scan:first", { =>
             let page = scanKeysLoop(this.conn, pattern, "0", 200, 1000)
             this.pendingKind = "page"
             this.pendingCursor = page.cursor
             this.pendingKeys = page.keys
+            this.pendingScanError = page.error
             this.pendingKeyTypes = fetchKeyTypes(this.conn, page.keys)
             return "OK"
         })
@@ -784,11 +914,13 @@ class EntryView {
     private func scanMore(): Unit {
         if (!this.conn.connected) {
             this.stateText = "未连接"
+            this.scanError = "未连接：请先在连接页连上一个实例"
             return
         }
         if (this.scanCursor == "0") {
             return
         }
+        this.scanLoading = true
         let cursor = this.scanCursor
         let pattern = scanMatch(this.scanPattern.trimAscii())
         this.submitTask("keys:scan:more", { =>
@@ -796,12 +928,15 @@ class EntryView {
             this.pendingKind = "more"
             this.pendingCursor = page.cursor
             this.pendingKeys = page.keys
+            this.pendingScanError = page.error
             this.pendingKeyTypes = fetchKeyTypes(this.conn, page.keys)
             return "OK"
         })
     }
 
     private func applyScanFirst(): Unit {
+        this.scanLoading = false
+        this.scanError = this.pendingScanError
         this.keyModel.reset()
         this.keyModel.append(toKeyRows(this.pendingKeys, this.pendingKeyTypes), this.pendingCursor, this.pendingCursor == "0")
         this.scanCursor = this.pendingCursor
@@ -815,6 +950,11 @@ class EntryView {
     }
 
     private func applyScanMore(): Unit {
+        this.scanLoading = false
+        if (this.pendingScanError.size > 0) {
+            this.scanError = this.pendingScanError
+            return
+        }
         this.keyModel.append(toKeyRows(this.pendingKeys, this.pendingKeyTypes), this.pendingCursor, this.pendingCursor == "0")
         this.scanCursor = this.pendingCursor
         this.hasMoreKeys = this.pendingCursor != "0"
@@ -850,8 +990,12 @@ class EntryView {
     }
 
     private func toggleKeyPath(path: String): Unit {
-        this.expandedPaths = accordionToggle(this.expandedPaths, path)
-        this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+        // 开合连同箭头旋转、图标换形、行底色一起过渡，不做硬切。
+        getUIContext().animateTo(AnimateParam(duration: 200, curve: Curve.EaseInOut), { =>
+            this.expandedPaths = accordionToggle(this.expandedPaths, path)
+            this.expandedKeys = this.expandedList()
+            this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+        })
     }
 
     private func toggleKeyMode(): Unit {
@@ -928,8 +1072,10 @@ class EntryView {
 
     private func loadServerInfo(): Unit {
         if (!this.conn.connected) {
+            this.srvStatus = "未连接：先连上一个实例再查看概览信息"
             return
         }
+        this.srvLoading = true
         this.submitTask("server:info", { =>
             let info = this.conn.run("INFO", ArrayList<String>())
             if (info.startsWith("ERR")) {
@@ -950,9 +1096,14 @@ class EntryView {
     }
 
     private func applyServerInfo(value: String): Unit {
+        this.srvLoading = false
         if (value.startsWith("ERR|")) {
+            this.srvStatus = "INFO 读取失败：${value[4..]}"
+            this.srvDbSize = -1
+            this.srvNodes = ArrayList<ClusterNodeView>()
             return
         }
+        this.srvStatus = ""
         match (this.pendingSnapshot) {
             case Some(snapshot) =>
                 let lines = ArrayList<String>()
@@ -972,9 +1123,45 @@ class EntryView {
                     lines.add("集群节点 ${this.pendingClusterNodes.size} 个（主 $masters）")
                 }
                 this.serverLines = lines
+                // ---- 结构化快照，供概览面板渲染 ----
+                this.srvVersion = snapshot.version
+                this.srvMode = snapshot.mode
+                this.srvRole = snapshot.role
+                this.srvPort = snapshot.port
+                this.srvOs = snapshot.os
+                this.srvUptime = snapshot.uptimeSeconds
+                this.srvUsedMemory = snapshot.usedMemory
+                this.srvMaxMemory = snapshot.maxMemory
+                this.srvFragmentation = snapshot.memFragmentation
+                this.srvHits = snapshot.hits
+                this.srvMisses = snapshot.misses
+                this.srvHitRate = snapshot.hitRate
+                this.srvReplicas = snapshot.replicas
+                this.srvRdbLastSave = snapshot.rdbLastSave
+                this.srvRdbChanges = snapshot.rdbChanges
+                this.srvAofEnabled = snapshot.aofEnabled
+                this.srvKeyspaces = snapshot.keyspaces
+                this.srvActiveDb = parseCount(this.dbText)
+                this.srvDbSize = this.conn.dbsize()
+                this.srvNodes = ArrayList<ClusterNodeView>()
+                for (node in this.pendingClusterNodes) {
+                    this.srvNodes.add(node)
+                }
                 let ops = numericInt(snapshot.value("Stats", "instantaneous_ops_per_sec"))
                 this.serverTrendModel.push(TrendSample(snapshot.usedMemory, ops, DateTime.now().toUnixTimeStamp().toSeconds()))
                 this.serverTrend = this.buildTrendText()
+                let memRatios = ArrayList<Float64>()
+                let opsRatios = ArrayList<Float64>()
+                var i: Int64 = 0
+                while (i < this.serverTrendModel.size()) {
+                    memRatios.add(this.serverTrendModel.ratioAt(i, "memory"))
+                    opsRatios.add(this.serverTrendModel.ratioAt(i, "ops"))
+                    i += 1
+                }
+                this.srvMemRatios = memRatios
+                this.srvOpsRatios = opsRatios
+                // 概览快照同时决定切库下拉里的键数，重建一次避免列表停在旧计数。
+                this.rebuildDbEntries()
             case None => ()
         }
     }
@@ -997,6 +1184,20 @@ class EntryView {
             i += 1
         }
         return out + "  （${this.serverTrendModel.size()} 次采样）"
+    }
+
+    /** TTL 命令回包转文案：-1 永久、-2 不存在、其余按秒。 */
+    private func keyTtlText(ttl: String): String {
+        if (ttl == "-1") {
+            return "永久"
+        }
+        if (ttl == "-2") {
+            return "已过期"
+        }
+        if (ttl.size == 0 || ttl.startsWith("ERR")) {
+            return "—"
+        }
+        return "剩余 ${ttl}s"
     }
 
     private func fmtPercent(value: Float64): String {
@@ -1760,6 +1961,8 @@ class EntryView {
         this.previewCanLoadAll = false
         this.previewEditable = false
         this.previewRawType = ""
+        this.previewTtl = ""
+        this.previewEncoding = ""
         this.editText = ""
     }
 
@@ -1775,12 +1978,23 @@ class EntryView {
         this.previewCanLoadAll = false
         this.previewEditable = false
         this.previewRawType = ""
+        this.previewTtl = ""
+        this.previewEncoding = ""
         this.editText = ""
         this.submitTask("keys:preview", { =>
             let rawType = keyType(this.conn, key)
             let state = this.viewer.open(this.conn, key)
             this.pendingRawType = rawType
             this.pendingState = Some(state)
+            let ttlArgs = ArrayList<String>()
+            ttlArgs.add(key)
+            let ttl = this.conn.run("TTL", ttlArgs).trimAscii()
+            this.pendingTtl = keyTtlText(ttl)
+            let encArgs = ArrayList<String>()
+            encArgs.add("ENCODING")
+            encArgs.add(key)
+            let enc = this.conn.run("OBJECT", encArgs).trimAscii()
+            this.pendingEncoding = if (enc.startsWith("ERR")) { "" } else { enc }
             return "OK"
         })
     }
@@ -1802,8 +2016,34 @@ class EntryView {
         this.previewFormatLabels = valueFormatLabels(state)
         this.previewCanLoadAll = state.canLoadAll
         this.previewRawType = this.pendingRawType
+        this.previewTtl = this.pendingTtl
+        this.previewEncoding = this.pendingEncoding
         this.previewEditable = this.pendingRawType == "string" && state.format == F_TEXT && !state.truncated
         this.editText = if (this.previewEditable) { state.text } else { "" }
+    }
+
+    /** 删除当前键：DEL 成功后关闭值页并重扫列表。 */
+    private func deleteSelectedKey(): Unit {
+        if (this.selectedKey.size == 0 || this.readOnly) {
+            return
+        }
+        let key = this.selectedKey
+        this.submitTask("keys:delete", { =>
+            let args = ArrayList<String>()
+            args.add(key)
+            return this.conn.run("DEL", args)
+        })
+    }
+
+    private func applyDeleteKey(value: String): Unit {
+        if (value.startsWith("ERR")) {
+            this.previewNote = "删除失败：" + value
+            return
+        }
+        let removed = value.trimAscii()
+        this.previewNote = if (removed == "1") { "已删除键，正在重扫…" } else { "键已不存在，正在重扫…" }
+        this.clearSelectedKey()
+        this.scanFirst()
     }
 
     private func toggleReadOnly(): Unit {
@@ -1869,18 +2109,20 @@ class EntryView {
     private func refreshConnRows(): Unit {
         let labels = ArrayList<String>()
         let groups = ArrayList<String>()
+        let descs = ArrayList<String>()
         for (profile in this.profiles) {
-            labels.add(profile.label())
+            labels.add(profile.displayName())
             groups.add(profile.group)
+            descs.add(profile.describe())
         }
-        this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups)
+        this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups, descs: descs)
         // 行列表只含展开分组里的条目；头部计数要显示档案总数，否则折叠后会出现「连接 0」。
         this.connProfileTotal = this.profiles.size
     }
 
-    private func createFolder(): Unit {
+    private func createFolder(parent!: String = ""): Unit {
         this.folderEditingName = ""
-        this.folderDialogParent = ""
+        this.folderDialogParent = parent
         this.folderDialogName = ""
         this.folderDialogOpen = true
     }
@@ -1972,9 +2214,11 @@ class EntryView {
         if (!found) {
             next.add(name)
         }
-        this.collapsedGroups = next
+        getUIContext().animateTo(AnimateParam(duration: 200, curve: Curve.EaseInOut), { =>
+            this.collapsedGroups = next
+            this.refreshConnRows()
+        })
         saveCollapsed(this.collapsedGroups)
-        this.refreshConnRows()
     }
 
     private func cycleGroup(index: Int64): Unit {
@@ -2024,6 +2268,61 @@ class EntryView {
         this.profiles = next
         saveProfiles(this.profiles)
         this.refreshConnRows()
+    }
+
+    /** 把连接从所在文件夹释放到顶层（拖拽能力受限时的等价入口）。 */
+    private func moveToTop(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        if (this.profiles[index].group.size == 0) {
+            return
+        }
+        this.profiles[index].group = ""
+        saveProfiles(this.profiles)
+        this.refreshConnRows()
+    }
+
+    /** 按行重试连接：先回填表单再复用统一建连链路。 */
+    private func retryEntry(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        this.loadAndConnect(this.profiles[index])
+    }
+
+    /** 当前承载会话的档案下标（-1 = 无）；连接页只给这一行显示运行态。 */
+    @State
+    var activeProfileIndex: Int64 = -1
+
+    /** 按当前表单地址回填 activeProfileIndex，供连接页高亮承载会话的那一行。 */
+    private func syncActiveProfileIndex(): Unit {
+        let host = this.host.trimAscii()
+        let port = parsePortText(this.port)
+        let db = parseCount(this.dbText)
+        var found: Int64 = -1
+        var i: Int64 = 0
+        while (i < this.profiles.size) {
+            let p = this.profiles[i]
+            if (p.host == host && p.port == port && p.db == db) {
+                found = i
+            }
+            i += 1
+        }
+        this.activeProfileIndex = found
+    }
+
+    /** 进入连接工作区的「键」子页。 */
+    private func openKeys(): Unit {
+        this.switchConnTab("keys")
+        this.selectNav(NAV_KEYS)
+    }
+
+    /** 进入连接工作区的「概览」子页，并立即采样一次。 */
+    private func openOverview(): Unit {
+        this.switchConnTab("server")
+        this.loadServerInfo()
+        this.selectNav(NAV_KEYS)
     }
 
     private func exportProfiles(): Unit {
@@ -2136,13 +2435,15 @@ class EntryView {
             keys: this.keys,
             keyTypes: this.keyTypes,
             treeItems: this.treeItems,
-            expanded: this.expandedList(),
+            expanded: this.expandedKeys,
             keyMode: this.keyMode,
             scanPattern: this.scanPattern,
             selectedKey: this.selectedKey,
             previewType: this.previewType,
             previewKind: this.previewRawType,
             previewSize: this.previewSize,
+            previewTtl: this.previewTtl,
+            previewEncoding: this.previewEncoding,
             previewBody: this.previewBody,
             previewNote: this.previewNote,
             previewFormat: this.previewFormat,
@@ -2153,10 +2454,17 @@ class EntryView {
             editText: this.editText,
             readOnly: this.readOnly,
             hasMore: this.hasMoreKeys,
+            loading: this.scanLoading,
+            error: this.scanError,
             wide: this.wideFlag,
             onPatternChange: { value =>
                 this.scanPattern = value
                 this.rebuildKeyViews()
+            },
+            onClearPattern: { =>
+                this.scanPattern = ""
+                this.rebuildKeyViews()
+                this.scanFirst()
             },
             onScan: { => this.scanFirst() },
             onLoadMore: { => this.scanMore() },
@@ -2167,6 +2475,7 @@ class EntryView {
             onLoadAll: { => this.loadAllPreview() },
             onEditChange: { value => this.editText = value },
             onSaveEdit: { => this.saveEditedValue() },
+            onDeleteKey: { => this.deleteSelectedKey() },
             onToggleReadOnly: { => this.toggleReadOnly() },
             onBack: { => this.selectNav(NAV_CONN) },
             onClosePreview: { => this.clearSelectedKey() })
@@ -2620,6 +2929,127 @@ class EntryView {
         }
     }
 
+    /** 用当前 keyspace 快照重建切库列表；集群只有 db0（参考版同款收敛）。 */
+    private func rebuildDbEntries(): Unit {
+        let labels = ArrayList<String>()
+        let values = ArrayList<Int64>()
+        let cluster = this.connMode == "cluster"
+        let maxDb: Int64 = if (cluster) { 0 } else { 15 }
+        let current = parseCount(this.dbText)
+        var db: Int64 = 0
+        while (db <= maxDb) {
+            var keys: Int64 = -1
+            for (stat in this.srvKeyspaces) {
+                if (dbNumber(stat.db) == db) {
+                    keys = stat.keys
+                }
+            }
+            var label = "db${db}"
+            if (db == current) {
+                label = label + " · 当前"
+            }
+            if (keys >= 0) {
+                label = label + " · ${keys} 键"
+            } else if (db > 0 && !cluster) {
+                label = label + " · 空"
+            }
+            labels.add(label)
+            values.add(db)
+            db += 1
+        }
+        this.dbOptionLabels = labels
+        this.dbOptionValues = values
+    }
+
+    private func openDbPicker(): Unit {
+        this.rebuildDbEntries()
+        this.dbPickerOpen = true
+    }
+
+    @Builder
+    func dbPickerOverlay() {
+        if (this.dbPickerOpen) {
+            Stack(alignContent: Alignment.Center) {
+                Text("")
+                    .width(100.percent)
+                    .height(100.percent)
+                    .backgroundColor(0x66000000)
+                    .onClick({ _ => this.dbPickerOpen = false })
+                Column() {
+                    Text("选择数据库")
+                        .fontSize(fsz(15))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .width(100.percent)
+                        .margin(bottom: 8)
+                    Scroll() {
+                        Column(space: 4) {
+                            ForEach(this.dbOptionLabels,
+                                itemGenerator: { item: String, index: Int64 =>
+                                    Row() {
+                                        Circle()
+                                            .width(5)
+                                            .height(5)
+                                            .fill(if (this.dbOptionValues[index] == parseCount(this.dbText)) {
+                                                UI_TOKENS.accent
+                                            } else {
+                                                UI_TOKENS.textTertiary
+                                            })
+                                            .margin(right: 8)
+                                        Text(item)
+                                            .fontSize(fsz(12))
+                                            .fontColor(if (this.dbOptionValues[index] == parseCount(this.dbText)) {
+                                                UI_TOKENS.accent
+                                            } else {
+                                                UI_TOKENS.textPrimary
+                                            })
+                                            .layoutWeight(1)
+                                            .maxLines(1)
+                                            .textOverflow(TextOverflow.Ellipsis)
+                                    }
+                                    .width(100.percent)
+                                    .height(34)
+                                    .padding(left: 8, right: 8)
+                                    .borderRadius(8)
+                                    .backgroundColor(if (this.dbOptionValues[index] == parseCount(this.dbText)) {
+                                        UI_TOKENS.accentWash
+                                    } else {
+                                        UI_TOKENS.bgSurfaceTertiary
+                                    })
+                                    .alignItems(VerticalAlign.Center)
+                                    .onClick({ _ =>
+                                        this.dbPickerOpen = false
+                                        this.doSelectDb(this.dbOptionValues[index])
+                                    })
+                                },
+                                keyGenerator: { item: String, index: Int64 => "dbpick-${index}-${item}" })
+                        }
+                        .width(100.percent)
+                    }
+                    .width(100.percent)
+                    .constraintSize(maxHeight: 320)
+                    .scrollBar(BarState.Auto)
+                    Text("取消")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .width(100.percent)
+                        .height(40)
+                        .textAlign(TextAlign.Center)
+                        .margin(top: 6)
+                        .onClick({ _ => this.dbPickerOpen = false })
+                }
+                .width(72.percent)
+                .constraintSize(maxWidth: 320)
+                .padding(top: 14, right: 12, bottom: 8, left: 12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(18)
+                .alignItems(HorizontalAlign.Start)
+            }
+            .width(100.percent)
+            .height(100.percent)
+        }
+    }
+
     @Builder
     func dockBar() {
         Column() {
@@ -2639,6 +3069,189 @@ class EntryView {
         .width(100.percent)
         .padding(bottom: 10 + this.insetBottom)
         .alignItems(HorizontalAlign.Center)
+    }
+
+    /** 子页签的固定槽位：滑块位置按槽位算，不依赖文字实测宽度。 */
+    private func connTabSlotWidth(): Float64 {
+        return 64.0
+    }
+
+    private func connTabSlotGap(): Float64 {
+        return 4.0
+    }
+
+    /**
+     * 切子页签：参考弹簧的手感——
+     * 1) 先快速把滑块从「旧位」拉长到覆盖旧+新的跨距（110ms，FastOutSlowIn）；
+     * 2) 动画结束回调里再让远端收缩到目标槽位（320ms，Friction 阻尼）。
+     * 文字颜色跟随同一段状态变化，避免硬切。
+     */
+    private func switchConnTab(target: String): Unit {
+        if (this.connTab == target) {
+            return
+        }
+        let slot = if (target == "server") { 0.0 } else { this.connTabSlotWidth() + this.connTabSlotGap() }
+        let curLeft = this.tabPillX
+        let curRight = this.tabPillX + this.tabPillW
+        let newLeft = slot
+        let newRight = slot + this.connTabSlotWidth()
+        let stretchLeft = if (curLeft < newLeft) { curLeft } else { newLeft }
+        let stretchRight = if (curRight > newRight) { curRight } else { newRight }
+        let targetLeft = newLeft
+        let targetW = this.connTabSlotWidth()
+        let animate = { => getUIContext().animateTo(AnimateParam(duration: 320, curve: Curve.Friction), { =>
+            this.tabPillX = targetLeft
+            this.tabPillW = targetW
+        }) }
+        getUIContext().animateTo(
+            AnimateParam(
+                duration: 110,
+                curve: Curve.FastOutSlowIn,
+                onFinish: Some(animate)
+            ),
+            { =>
+                this.tabPillX = stretchLeft
+                this.tabPillW = stretchRight - stretchLeft
+                this.connTab = target
+            }
+        )
+        if (target == "server") {
+            this.loadServerInfo()
+        }
+    }
+
+    @Builder
+    func connSubTab(label: String, target: String) {
+        Text(label)
+            .fontSize(fsz(12))
+            .fontColor(if (this.connTab == target) { UI_TOKENS.textPrimary } else { UI_TOKENS.textSecondary })
+            .width(this.connTabSlotWidth())
+            .height(30)
+            .textAlign(TextAlign.Center)
+            .onClick({ _ => this.switchConnTab(target) })
+    }
+
+    /** 连接工作区子页签：概览 / 键（对应参考版 connSubTabs）。 */
+    @Builder
+    func connSubTabs() {
+        Row() {
+            Stack(alignContent: Alignment.TopStart) {
+                Column()
+                    .width(this.tabPillW)
+                    .height(30)
+                    .borderRadius(15)
+                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .offset(x: this.tabPillX, y: 0.0)
+                Row(space: this.connTabSlotGap()) {
+                    this.connSubTab("概览", "server")
+                    this.connSubTab("键", "keys")
+                }
+            }
+        }
+        .width(100.percent)
+        .padding(left: 12, right: 12, top: 8, bottom: 8)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+    }
+
+    @Builder
+    func serverPaneView() {
+        ServerPane(
+            themeVersion: this.themeVersion,
+            connected: this.connAlive,
+            status: this.srvStatus,
+            loading: this.srvLoading,
+            version: this.srvVersion,
+            mode: this.srvMode,
+            role: this.srvRole,
+            port: this.srvPort,
+            os: this.srvOs,
+            uptimeSeconds: this.srvUptime,
+            usedMemory: this.srvUsedMemory,
+            maxMemory: this.srvMaxMemory,
+            memFragmentation: this.srvFragmentation,
+            hits: this.srvHits,
+            misses: this.srvMisses,
+            hitRate: this.srvHitRate,
+            replicas: this.srvReplicas,
+            rdbLastSave: this.srvRdbLastSave,
+            rdbChanges: this.srvRdbChanges,
+            aofEnabled: this.srvAofEnabled,
+            dbSize: this.srvDbSize,
+            dbTotal: -1,
+            activeDb: this.srvActiveDb,
+            keyspaces: this.srvKeyspaces,
+            clusterNodes: this.srvNodes,
+            memRatios: this.srvMemRatios,
+            opsRatios: this.srvOpsRatios,
+            onRefresh: { => this.loadServerInfo() })
+    }
+
+    /** 连接列表面板：宽屏三栏与手机单栏共用同一份 props。 */
+    @Builder
+    func connPaneView() {
+        ConnPane(
+            themeVersion: this.themeVersion,
+            stateText: this.stateText,
+            notice: this.connNotice,
+            detailText: this.detailText,
+            rows: this.connRowsList,
+            profileTotal: this.connProfileTotal,
+            folderTotal: this.folders.size,
+            activeIndex: this.activeProfileIndex,
+            onToggleFolder: { name => this.toggleFolder(name) },
+            onCreateFolder: { => this.createFolder() },
+            onCreateSubFolder: { name => this.createFolder(parent: name) },
+            onDeleteFolder: { name => this.deleteFolder(name) },
+            onConnectEntry: { index =>
+                this.activeProfileIndex = index
+                this.loadAndConnect(this.profiles[index])
+                // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
+                this.openOverview()
+            },
+            onRetryEntry: { index => this.retryEntry(index) },
+            onDeleteEntry: { index => this.dropProfile(this.profiles[index]) },
+            onEditEntry: { index => this.openConnEdit(index) },
+            onBeginRename: { name => this.beginRename(name) },
+            onCompose: { => this.openConnCreate() })
+    }
+
+    /**
+     * 宽屏三栏工作区（参考版 Index.keysWorkspace / plan.columns=3）：
+     * 左侧连接列表（默认 216vp，对应 connsWidth），右侧「概览 / 键」子页；
+     * 键子页内部再分键列表 + 值预览两栏（KeyPane wide 模式，默认 320vp）。
+     */
+    @Builder
+    func connWorkspaceWide() {
+        Row() {
+            Column() {
+                this.connPaneView()
+            }
+            .width(this.connsWidth)
+            .height(100.percent)
+            // 参考版是 ConnPane 自带的右边框；本绑定 border 只支持四边同宽，
+            // 用 1vp 竖线等价替代，避免四边都出线。
+            Column()
+                .width(1)
+                .height(100.percent)
+                .backgroundColor(UI_TOKENS.border)
+            Column() {
+                this.connSubTabs()
+                Column() {
+                    if (this.connTab == "server") {
+                        this.serverPaneView()
+                    } else {
+                        this.keyPaneView()
+                    }
+                }
+                .width(100.percent)
+                .layoutWeight(1)
+            }
+            .layoutWeight(1)
+            .height(100.percent)
+        }
+        .width(100.percent)
+        .layoutWeight(1)
+        .transition(paneTransition())
     }
 
     func build() {
@@ -2666,64 +3279,16 @@ class EntryView {
                 // ---- 右侧主区 ----
                 Column() {
                     if (this.nav == NAV_CONN) {
+                    if (this.threeCol) {
+                        this.connWorkspaceWide()
+                    } else {
                     Column() {
-                    ConnPane(
-                        themeVersion: this.themeVersion,
-                        stateText: this.stateText,
-                        notice: this.connNotice,
-                        detailText: this.detailText,
-                        host: this.host,
-                        port: this.port,
-                        dbText: this.dbText,
-                        password: this.password,
-                        rows: this.connRowsList,
-                        profileTotal: this.connProfileTotal,
-                        folders: this.folders,
-                        onHost: { value => this.host = value },
-                        onPort: { value => this.port = value },
-                        onDb: { value => this.dbText = value },
-                        onPassword: { value => this.password = value },
-                        onConnect: { => this.doConnect() },
-                        onDisconnect: { => this.doDisconnect() },
-                        onApplyDb: { => this.doSelectDb(parseCount(this.dbText)) },
-                        onToggleFolder: { name => this.toggleFolder(name) },
-                        onCreateFolder: { => this.createFolder() },
-                        onDeleteFolder: { name => this.deleteFolder(name) },
-                        onConnectEntry: { index => this.loadAndConnect(this.profiles[index]) },
-                        onDeleteEntry: { index => this.dropProfile(this.profiles[index]) },
-                        onEditEntry: { index => this.openConnEdit(index) },
-                        onCycleGroup: { index => this.cycleGroup(index) },
-                        onMoveEntry: { index, dir => this.moveEntry(index, dir) },
-                        onExport: { => this.exportProfiles() },
-                        onImport: { => this.importProfiles() },
-                        renamingFolder: this.renamingFolder,
-                        renameText: this.renameText,
-                        onBeginRename: { name => this.beginRename(name) },
-                        onRenameText: { value => this.renameText = value },
-                        onCommitRename: { => this.commitRename() },
-                        mode: this.connMode,
-                        masterName: this.masterName,
-                        onMode: { value => this.connMode = value },
-                        onMasterName: { value => this.masterName = value },
-                        tlsEnabled: this.tlsEnabled,
-                        tlsVerifyName: this.tlsVerifyName,
-                        tlsCa: this.tlsCa,
-                        caStatus: this.caStatus,
-                        onPickCa: { => this.pickCaFile() },
-                        onTls: { value => this.tlsEnabled = value },
-                        onTlsVerifyName: { value => this.tlsVerifyName = value },
-                        onTlsCa: { value => this.updateTlsCa(value) },
-                        serverLines: this.serverLines,
-                        serverTrend: this.serverTrend,
-                        onRefreshServer: { => this.loadServerInfo() },
-                        composing: this.composingForm,
-                        onCompose: { => this.openConnCreate() },
-                        onCancelCompose: { => this.composingForm = false },
-                        onOpenKeys: { => this.selectNav(NAV_KEYS) })
+                        this.connPaneView()
                     }
                     .width(100.percent)
                     .height(100.percent)
                     .transition(paneTransition())
+                    }
                 } else if (this.nav == NAV_CONSOLE) {
                     Column() {
                     ConsolePane(
@@ -2740,32 +3305,29 @@ class EntryView {
                         },
                         onRun: { => this.runCommand() },
                         onHistory: { item => this.reuseHistory(item) },
-                        onSuggest: { item => this.applySuggestion(item) })
+                        onSuggest: { item => this.applySuggestion(item) },
+                        dbText: this.dbText,
+                        onToggleDbPicker: { => this.openDbPicker() })
                     }
                     .width(100.percent)
                     .height(100.percent)
                     .transition(paneTransition())
                 } else if (this.nav == NAV_KEYS) {
-                    Column() {
                     if (this.threeCol) {
-                        Row() {
-                            Column() {
-                                ConnSidebar(themeVersion: this.themeVersion, labels: this.profileLabels,
-                                    onConnect: { index => this.loadAndConnect(this.profiles[index]) })
-                            }
-                            .width(220)
-                            .height(100.percent)
+                        this.connWorkspaceWide()
+                    } else {
+                    Column() {
+                        this.connSubTabs()
+                        if (this.connTab == "server") {
+                            this.serverPaneView()
+                        } else {
                             this.keyPaneView()
                         }
-                        .width(100.percent)
-                        .layoutWeight(1)
-                    } else {
-                        this.keyPaneView()
-                    }
                     }
                     .width(100.percent)
                     .height(100.percent)
                     .transition(paneTransition())
+                    }
                 } else if (this.nav == NAV_PUBSUB) {
                     Column() {
                     PubSubPane(
@@ -2919,6 +3481,7 @@ class EntryView {
                         edges: [SafeAreaEdge.Top, SafeAreaEdge.Bottom])
                     this.connDialogOverlay()
                     this.folderDialogOverlay()
+                    this.dbPickerOverlay()
                     }
                     .width(100.percent)
                     .height(100.percent)

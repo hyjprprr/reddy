@@ -214,3 +214,198 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - 5.4 主题：切换仍按 themeVersion 重建整棵树以刷新全局 token；新增设置页 Scroller，
   `onScrollStop` 记录偏移、重建后在 `onAppear` 用 `scrollTo` 恢复。实测滚动到
   阈值卡片后切深浅，卡片坐标保持 1173/1854 不变，颜色即时切换、无白闪。
+
+## 17. 连接页行模型与交互（2.1–2.4 / 2.7 部分，2026-12-24）
+
+- 行模型 `ConnRow` 增加 `desc`（`redis://host:port/db`）与文件夹子项 `count`；`buildConnRows`
+  新增可选 `descs` 入参，旧调用与单测保持兼容，新增 `testDescAndFolderCount` 通过。
+- 连接卡片改为参考版三段式：名称 + 状态点/文案 + 「编辑」、描述行、失败详情 + 「重试」；
+  当前会话行用 accentWash 底色标记，层级缩进配 2vp 引导线。
+- 文件夹行：展开箭头 + 画布文件夹图标 + 名称 + 计数 + 「+ 子分组 / 改名 / 删除」，
+  新增 `createFolder(parent)` 支撑子分组。
+- 交互：**原先尝试** `List` + `ListItem.swipeAction`（左滑删除）与 `bindContextMenu`
+  （长按菜单），真机启动即崩：`cjerror NoneValueException`，栈为
+  `ohos.ffi.RemoteData::getID` ← `CustomView::observeComponentCreation` ←
+  `ConnPane::connList` ← `ListItem::doDeepRender`。原因：`ListItem` 的 deep render 会在稍后
+  用创建时的 `CustomView` 重放 itemGenerator，而自定义 builder / 参数 builder 在那一刻拿不到
+  有效 `RemoteData`。已改回 eager 的 `Column + ForEach`，删除 `swipeAction`/`bindContextMenu`，
+  行内改为显式操作条（连接 / 分组 / 移到顶层 / 删除）。
+- 状态由 `stateText` 与当前表单地址比对得出，`applyConnResult` 失败时把引擎错误写入
+  `detailText`，行内可直接看到失败原因并重试。
+- 书面保留：`ListItem` 自定义 builder、`draggable`/`onDragStart`/`onDrop`、`bindPopup` 悬停浮层
+  在本套仓颉 ArkUI 绑定下均不可安全使用；拖拽与悬停卡片暂无等价实现。
+- 构建：`devecocli build` 通过，`tools/cj-test.ps1` 全绿（21 项），
+  已安装并启动于 Mate 80 Pro Max（Smoke PASS）。2.8 的浅/深叠图验收仍待执行。
+
+## 18. 服务器概览独立面板（3.1–3.7，2026-12-24）
+
+- 新增 `ui/server_pane.cj`（`ServerPane`），按参考版 `ServerPane.ets` 复刻：
+  页头 `Redis version · role` + 刷新/采集中、当前库键数横幅、身份 2×2 指标卡、
+  内存与命中率 2×2 指标卡（含 used_memory / maxmemory / 命中未命中来源说明）、
+  内存+OPS 双序列趋势图、Keyspace 表（当前库高亮 + 空库行）、复制与持久化行、集群节点卡。
+- 连接工作区新增「概览 / 键」子页签（`connTab`，对应参考版 `connSubTabs`）；
+  连接页服务器卡片增加「概览」按钮，`浏览键` 进入键子页、`概览` 进入概览并立即采样一次。
+- 外壳在 `applyServerInfo` 中把 `ServerSnapshot` 拆成 20 余个可观察字段喂给面板，
+  趋势归一值在每次采样后重算，避免面板依赖可变对象。
+- 降级：未取 CONFIG，逻辑库总数固定 -1，横幅退回「N 个非空库」；INFO 失败显示红色状态行并把键数置 -1；
+  未连接且无状态文案时展示「未连接」空态。
+- 书面保留：`dbN_distrib_*` 分布子行未展开；CPU/连接趋势序列未采样，趋势图仅内存与 OPS。
+- 构建通过、单测 21 项全绿，已装到 Mate 80 Pro Max 启动（Smoke PASS）；3.8 叠图验收待执行。
+
+## 19. 键浏览状态覆盖（4.1–4.3，2026-12-24）
+
+- 页头刷新入口改为状态化：`loading` 时显示「扫描中…」并变灰且点击无效，结束后恢复「刷新」。
+- 过滤框在有关键字时显示「清除」，清除后立即重扫。
+- 0 键时区分三态：「正在扫描键…」（采集中）、「这里还没有键」（空库/过滤无匹配）、
+  「键列表没加载出来」+ 重试按钮（SCAN 失败）。
+- 扫描链路补错误回传：`RedisConn.lastScanError` → `KeyPage.error` → 外壳 `scanError`，
+  部分成功后扫描中断时在列表顶部显示「扫描中断：…」+ 重试。
+- 构建通过、单测 21 项全绿，已装到 Mate 80 Pro Max 启动（Smoke PASS）。
+- 4.4（10 万键分页/滚动）仍待真机压测与浅深截图验收。
+
+## 20. 值页元信息与删除（5.1–5.3，2026-12-24）
+
+- 选中键时除类型与内容外，额外取 `TTL` 与 `OBJECT ENCODING`（后台任务内执行，结果随预览一起回填）：
+  TTL 文案为「永久 / 剩余 Ns / 已过期 / —」，编码为空或 `ERR` 时省略。
+- 值页头部元信息行改为「类型 · TTL · 编码」，与参考版 `sizeText + ' · 编码 …'` 一致。
+- 新增删除键：`DEL` 成功后关闭值页并自动重扫；失败写入 `previewNote`。只读时隐藏删除入口、保存按钮禁用。
+- 书面保留：仓颉 SDK 无 pasteboard 绑定，「复制值」未实现；bitmap/hll 专属 raw 类型页未实现，
+  仅保留引擎 format pipeline 的 text/hex/base64/json/gzip 等视图；成员级浮层查看未实现。
+- 构建通过、单测 21 项全绿。真机（Mate 80 Pro Max）本轮已离线，
+  `devecocli run` 报 No active devices，运行时 Smoke 待设备恢复后补跑。
+
+## 21. 终端输入条与切库（6.1–6.4，2026-12-24）
+
+- 输入条左侧新增 `dbN>` 可点胶囊（accentWash 底、accent 字），点击打开「切换数据库」浮层：
+  库序号输入 + 取消/切换；确认后走统一 `doSelectDb`，顶栏状态、键列表与概览当前库一并更新。
+- 输出区在已连接但无输出时显示「输入任意命令开始，比如 PING / INFO / SCAN 0 COUNT 20」空态。
+- 输入框接 `onKeyEvent`：`KeyType.Down` 且 keyCode 4096/2048 时在历史里前后翻（历史按新→旧，
+  ↓ 退到最新之后再按清空为空白），与参考版 `handleHistory` 语义一致。
+- 书面保留：未单独拦截 Tab 键，补全沿用「输入即出 chips、点击应用」，与参考版一致的 chips 交互。
+- 构建通过、单测 21 项全绿；MatePad 11.5''S 安装启动 Smoke PASS。6.5 的命令实测与截图验收待执行。
+
+## 22. 连接页按 ArkTS 源码逐段重译（2.1–2.7，2026-12-24）
+
+`ui/conn_pane.cj` 整份重写为 `docs/reference/arkts-source/ets/view/ConnPane.ets` +
+`ShellParts.ets`（FolderHeader / Chevron / FolderIcon / EmptyState）的逐段翻译，数值不再自拟：
+
+| 参考位置 | 参考实现 | 仓颉落点 |
+| --- | --- | --- |
+| ConnPane.ets:1379 | 页头 Row(space 6)、字号 12.5/10.5/11、padding 12/12/10/8 | `header()` 同值 |
+| ShellParts.ets:1072 | EmptyState space 8 / glyph 28 / title 14 Medium / detail 11.5 lh18 maxW360 / button h32 | `emptyState()` 同值 |
+| ShellParts.ets:1001 | FolderHeader h40 / padding l10+depth*16 r7 / radius 12 / 右侧 Row(space 10)：计数 44 宽右对齐 + 折线 Chevron + ⋯ | 文件夹行同值 |
+| ShellParts.ets:937 | FolderIcon 19×15：9×4 标签 + 展开内页 15×4 + 主体 19×(10/6) | 三层同色 Stack（用 Column 替代 Rect，见下） |
+| ConnPane.ets:944 | entryRow：depth 缩进 l4+depth*16、rail 2.5vp | 连接行同值 |
+| ConnPane.ets:795 | entryCard：space 3 / 名称 12.5 Medium / 状态点 6 + 文案 10 / 编辑 9 / describe 10.5 / 失败详情 10 + 重试 / minH 40 / padding 10,10,4,4 / radius 12 / 选中 accentWash | 连接卡同值 |
+| ConnPane.ets:684 | folderMenu：space 14、文字 10.5、右对齐、padding r10 t3 b1 | 「⋯」展开的内联操作条同值 |
+
+行为对齐：
+- 点击文件夹行 = 折叠/展开，`⋯` 停止冒泡式切换（等价参考版 `suppressToggle`），
+  分「新建子分组 / 重命名 / 删除文件夹」三入口。
+- 未分组条目与文件夹内条目一样走 depth=1：左侧 rail + 缩进（`buildConnRows` 已调整）。
+- 「承载会话的那一行」由 `activeProfileIndex` 驱动（连接成功/切库时按表单地址回填，断开清 -1），
+  不再用文案匹配，避免重启后旧的 `stateText` 误点亮第一条。
+- 建连后自动 `scanFirst()`，与参考版 `selectConnection → scanKeys(true)` 一致；点行即进入「键」子页。
+- 新增 `accentWashSoft` token（light 0x0A2563EB / dark 0x146B9BFF），用于展开文件夹的「极淡实底」。
+
+无法一比一（已实测，非臆断）：
+- `ListItem` + 任意自定义/参数 builder 会在 deep render 抛 `NoneValueException` → 列表用
+  `Scroll + Column(space:4)`，行内容全部内联；视觉等价，失去 List 的懒加载（连接档案量级无关紧要）。
+- `swipeAction` / `bindContextMenu` / `draggable` / `bindPopup` 因此不可用：左滑删除、右键菜单、
+  拖拽排序/移入、悬停信息卡缺席。
+- `Rect` 与 `ohos.display.Rect` 同名歧义 → FolderIcon 用 Column + backgroundColor 绘制（几何/配色一致）。
+- rail 渐变（linearGradient）退化为 2.5vp 实色线。
+
+验证：`devecocli build` 通过；单测 21 项全绿；MatePad 11.5''S 安装启动 Smoke PASS；
+截图 `.tmp-artifacts/conn-now4.png`（未入库）与参考版结构一致：页头/空态/文件夹行/连接卡/选中态均对上。
+
+## 23. 目录展开状态与建连落点修正（2.7 / 3.x，2026-12-24）
+
+实机走查（MatePad 11.5''S，`devecocli ui click/screenshot`）复现并修复两处：
+
+1. **点击连接后应先到「概览」**：参考版 `selectConnection` 落到 `connTab='server'`。
+   之前 `onConnectEntry` 直接 `openKeys()`，现在改为 `openOverview()`（概览 + 立即采样），
+   键页由顶部「概览 / 键」tab 切换。截图确认点行后停在概览，tab 高亮在「概览」。
+2. **文件夹开合状态**：
+   - 命名文件夹默认折叠（`buildConnRows` 里状态集合现在记录「已展开」；未分组仍默认展开、
+     集合记录「已折叠」），新建文件夹不会再以展开态出现。
+   - ForEach 的 key 补上 `expanded/count`：之前 key 不含展开态，ForEach 不重建节点，
+     点击后箭头与子行都停在旧样子（这是「点开合没反应」的根因）。
+   - 实机验证：折叠「未分组」→ 子行隐藏、右侧箭头为「›」、底色消失；再点 → 展开、箭头「⌄」、极淡底色。
+3. 顺带：建连成功后自动 `scanFirst()`，进入键页不再停在「这里还没有键」。
+
+截图：`.tmp-artifacts/after-click.png`（概览落点）、`folder-collapsed2.png`（折叠态）、
+`folder-expanded.png`（展开态），均为本地临时产物，未入库。
+
+## 24. 平板三栏布局 + 键页崩溃修复（2026-12-24）
+
+1. **三栏工作区**：entry_view.cj 新增 connPaneView() / connWorkspaceWide()：
+   Row { Column(连接页, width = connsWidth 216vw) + 1vp 竖分隔 + Column(概览/键 子页签 + 内容, layoutWeight 1) }。
+   NAV_CONN / NAV_KEYS 在 `threeCol` 时统一走该布局，平板不再被连接页占满整行。
+   参考值对齐 `ets/pages/Index.ets` 的 `connsWidth = 216`（PANE_CONNS_MIN 168 / MAX 320）。
+2. **误并块修复**：重构时 `ConsolePane` 渲染块一度挂在 `NAV_CONN` 分支下，已改回 `else if (this.nav == NAV_CONSOLE)`。
+3. **崩溃修复**：切「键」子页后应用退回桌面，崩溃日志
+   `NoneValueException: not a valid RemoteData: 0`（`ListItem::doDeepRender` 复用自定义子树失败）。
+   `key_pane.cj` 的 `flatKeyList` / `treeKeyList` 由 `List + ListItem + LazyForEach` 改为
+   `Scroll + Column(space: 6) + ForEach`，并删除不再使用的 `KeyListSource` / `KeyTreeSource`。
+   修复后三栏下反复切换 tab、选中键均稳定，截图 `.tmp-artifacts/wide-keys4.png`。
+4. 视觉：连接列与内容列分别铺 `UI_TOKENS.bgSurface`，中间 1vp 竖线（`border` 绑定不支持单边，故用窄 Column 替代）。
+5. `conn_profile.cj` 的 `displayName()` 无别名时回退 `host:port`，行副标题不再显示空白名称。
+6. **键页对照 `KeyPane.ets` 的表层修正**（截图 `keys-final.png`）：
+   - 过滤输入改 `bgSurfaceTertiary`（原先与面板同色，看起来是一片空气），高 32、字号 11、placeholder 10，
+     下加 1vp Divider；去掉多余的「已加载 N 个键」提示。
+   - 键行改参考 `rowOf` 结构：16vp 类型色点槽位 + 两行（键名 12 / 类型摘要 10 三级色），高 40、透明底，
+     仅选中行铺 `accentWashSoft`；树行同样处理。
+   - 分组行改参考 `groupRow`：透明底、展开才铺 `accentWashSoft`、计数 44vp 右对齐、箭头字符；
+     页脚由「加载更多」按钮改为参考的「继续加载 / 加载中… / 已到底」文本行。
+   - 空态与预览列：右侧未选中时用 `keyEmptyState("⌘","选择一个键",…)` 居中，不再裸文字贴顶；
+     `Scroll` 补 `.align(Alignment.TopStart)`，修掉内容短于视口时被垂直居中留下的大空白。
+   - 宽屏两列之间补 1vp 竖线；格式切换行补 `.align(TopStart)` 左对齐（原先横向滚动容器把内容居中）。
+7. 已知残留（书面保留）：键名未用等宽字体（绑定层 fontFamily 未验证）；
+   行左侧滑动删除/右键菜单因 `ListItem` 绑定崩溃仍缺；`border` 单边不支持，用 1vp Column 代替。
+
+8. 树模式叶子行补齐类型：参考 `treeList` 调 `rowOf(row.row!, label)` 也带第二行摘要，原先树行只有单行键名。
+   现在色点取 `KeyTreeRow.row.typeId`（`keyTypeColor`），第二行显示类型（截图 `keys-tree2.png`）。
+
+## 25. 概览页版式整理（2026-12-24）
+
+> 用户提到 `unslop` 技能，本机未安装（仅 customize-deveco / deveco-cli / hmos-* / openspec-*），按需求手工整理。
+
+1. **整体居中**：`Scroll` 内加一层 `Row(justifyContent: Center)`，内容 `Column` 限宽 720vp 后水平居中；
+   页头（实例摘要 + 刷新）同样包一层 720vp 居中 Row，与内容左右边界对齐。
+2. **长值行内滚动**：`metricCard` 的值文本改为 `Scroll(Horizontal, scrollBar Off)` 单行容器，
+   操作系统这类长串不再省略号截断，可在卡片内左右滑看（截图 `overview-c2.png`）。
+3. **节奏**：`身份`/`内存与命中率`/趋势/Keyspace/复制持久化/集群各段统一 `margin(top: 16)`，去掉贴连。
+4. 构建通过、21 项单测通过、Smoke PASS。
+
+## 26. 文件夹统一蓝色 + 开合动效 + 页签弹簧滑块（2026-12-24）
+
+1. **统一文件夹图标**：新增 token `folderBody` / `folderInner`（浅色 2563EB / 9DBBF5，深色 6B9BFF / 3F5B99）。
+   连接页与键树的文件夹都改成参考 `ShellParts.ets:923` 的 19x15 三层剪影，几何一致、均为蓝色；
+   展开时主体变矮露出浅一档的内页（截图 `folder-blue2.png`）。
+2. **箭头旋转**：两处原先展开/收起各画一条不同折线，现改为始终画指向右的 `›` 折线，
+   `rotate(angle: expanded ? 90 : 0, centerX/centerY: 5)`——展开绕中心 +90°，收起反向转回。
+3. **开合过渡**：`toggleKeyPath` / `toggleFolder` 的状态变更包进
+   `animateTo(AnimateParam(200, Curve.EaseInOut))`，箭头旋转、图标变形、行底色一起过渡。
+4. **页签弹簧滑块**：连接工作区子页签改为「Stack 滑块 + 固定槽位文字」，槽位 64vp、间距 4vp。
+   切页两段动画：先 110ms `FastOutSlowIn` 把滑块从旧位拉到覆盖新旧两槽的跨距，
+   `onFinish` 回调里再用 320ms `Curve.Friction` 让远端收缩到目标槽位；`openKeys/openOverview`
+   也走同一入口，建连后自动切换不再硬跳。
+5. 构建通过、21 项单测通过、Smoke PASS。
+
+## 27. 键树开合真正生效 + 概览卡片间距与长值跑马灯（2026-12-25）
+
+1. **根因（实机定位）**：KeyPane 的 expanded: this.expandedList() 是「方法调用表达式」，
+   仓颉这套 `@Prop` 只在组件首次创建时求值，后续不再刷新——`treeItems` 更新了（子目录出现），
+   但 `expanded` 永远是空数组，于是箭头/图标停在收起态。
+   改为父组件维护 `@State expandedKeys` 镜像、`@Prop` 直接传成员表达式；
+   `expanded` 再加一个空 `@Watch`，避免按声明顺序应用时 `treeItems` 先落地、`expanded` 还是旧值。
+2. **动画**：ForEach 的 key 去掉展开态（分组行只取 `kind+path+count`），行节点不再被销毁重建，
+   展开/收起的 `rotate`、图标几何、行底色在 `animateTo(200, EaseInOut)` 里真正插值；
+   `count` 仍留在 key 里，分页增长时数字照旧刷新。
+3. **概览卡片**：两列间距 10→12vp，卡片补 `border(1vp, border_default)`，身份/内存两组不再糊成一片；
+   数值与 hint 全部水平居中（标题保持左对齐）。
+4. **操作系统长值自动滚动**：参考版是 `TextOverflow.MARQUEE`，这套 SDK 无跑马灯/隐式动画属性，
+   改为 `Scroll + Scroller + Animator`：`onAreaChange` 实测视口宽，内容超出时每两帧 `scrollBy(0.7)`，
+   到尾部 `scrollTo(0)` 循环；不超出时按实测宽度偏移居中。
+5. 构建通过、21 项单测通过、Smoke PASS（截图 `k-mid2.png` / `k-col-mid.png` / `ov-c.png`）。

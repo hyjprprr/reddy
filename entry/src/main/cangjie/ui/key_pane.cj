@@ -3,71 +3,8 @@ package ohos_app_cangjie_entry.ui
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
-import ohos.arkui.component.lazy_for_each.*
 import reddy_engine.{KEY_TREE_ROW_GROUP, KeyTreeRow, isExpanded}
 
-/** 懒加载数据源：只按索引取当前可见行，避免十万键一次性展开全部子节点。 */
-class KeyListSource <: IDataSource<String> {
-    private var items: ArrayList<String>
-    private let listeners = ArrayList<DataChangeListener>()
-
-    init(items: ArrayList<String>) {
-        this.items = items
-    }
-
-    func update(items: ArrayList<String>): Unit {
-        this.items = items
-        for (listener in this.listeners) {
-            listener.onDataReloaded()
-        }
-    }
-
-    public func totalCount(): Int64 {
-        return this.items.size
-    }
-
-    public func getData(index: Int64): String {
-        return this.items[index]
-    }
-
-    public func registerDataChangeListener(listener: DataChangeListener): Unit {
-        this.listeners.add(listener)
-    }
-
-    public func unregisterDataChangeListener(listener: DataChangeListener): Unit {
-    }
-}
-
-class KeyTreeSource <: IDataSource<KeyTreeRow> {
-    private var items: ArrayList<KeyTreeRow>
-    private let listeners = ArrayList<DataChangeListener>()
-
-    init(items: ArrayList<KeyTreeRow>) {
-        this.items = items
-    }
-
-    func update(items: ArrayList<KeyTreeRow>): Unit {
-        this.items = items
-        for (listener in this.listeners) {
-            listener.onDataReloaded()
-        }
-    }
-
-    public func totalCount(): Int64 {
-        return this.items.size
-    }
-
-    public func getData(index: Int64): KeyTreeRow {
-        return this.items[index]
-    }
-
-    public func registerDataChangeListener(listener: DataChangeListener): Unit {
-        this.listeners.add(listener)
-    }
-
-    public func unregisterDataChangeListener(listener: DataChangeListener): Unit {
-    }
-}
 
 /**
  * 键面板：SCAN 输入、列表 / 树两种模式、过滤、键列表、值预览。
@@ -133,6 +70,7 @@ public class KeyPane {
     @Watch[onTreeChanged]
     var treeItems: ArrayList<KeyTreeRow>
     @Prop
+    @Watch[onExpandedChanged]
     var expanded: ArrayList<String>
     @Prop
     var keyMode: String
@@ -146,6 +84,10 @@ public class KeyPane {
     var previewKind: String
     @Prop
     var previewSize: String
+    @Prop
+    var previewTtl: String
+    @Prop
+    var previewEncoding: String
     @Prop
     var previewBody: String
     @Prop
@@ -167,9 +109,15 @@ public class KeyPane {
     @Prop
     var hasMore: Bool
     @Prop
+    var loading: Bool
+    @Prop
+    var error: String
+    @Prop
     var wide: Bool
     @Prop
     var onPatternChange: (String) -> Unit
+    @Prop
+    var onClearPattern: () -> Unit
     @Prop
     var onScan: () -> Unit
     @Prop
@@ -189,235 +137,411 @@ public class KeyPane {
     @Prop
     var onSaveEdit: () -> Unit
     @Prop
+    var onDeleteKey: () -> Unit
+    @Prop
     var onToggleReadOnly: () -> Unit
     @Prop
     var onBack: () -> Unit
     @Prop
     var onClosePreview: () -> Unit
 
-    private let keySource: KeyListSource = KeyListSource(ArrayList<String>())
-    private let treeSource: KeyTreeSource = KeyTreeSource(ArrayList<KeyTreeRow>())
+    /** 树叶子行的类型：参考 rowOf 的第二行摘要，取自 KeyTreeRow.row。 */
+    private func treeLeafType(item: KeyTreeRow): String {
+        match (item.row) {
+            case Some(r) => return r.typeId
+            case None => return ""
+        }
+    }
+
+    /** 目录是否展开：绑定层 isExpanded 要 Array，这里统一转换。 */
+    private func isGroupOpen(path: String): Bool {
+        return isExpanded(this.expanded.toArray(), path)
+    }
+
+    /** 值页元信息行：类型 · TTL · 编码（缺项自动省略）。 */
+    private func metaText(): String {
+        var out = this.previewType
+        if (this.previewTtl.size > 0) {
+            out = out + " · TTL " + this.previewTtl
+        }
+        if (this.previewEncoding.size > 0) {
+            out = out + " · 编码 " + this.previewEncoding
+        }
+        return out
+    }
 
     func onKeysChanged(): Unit {
-        this.keySource.update(this.keys)
+        // 列表改用 Scroll+ForEach 直接读 @Prop keys，无需同步数据源。
     }
 
     func onTreeChanged(): Unit {
-        this.treeSource.update(this.treeItems)
+        // 同上：树列表直接 ForEach this.treeItems。
+    }
+
+    /**
+     * 展开集合单独带 @Watch：绑定层按声明顺序逐个套用 @Prop，treeItems 先应用
+     * 并触发重绘时 expanded 还是旧值，箭头/图标会停在收起态（实机复现）。
+     * 给 expanded 挂个空的 @Watch，值落地后再排一次重绘，才能拿到新状态。
+     */
+    func onExpandedChanged(): Unit {
     }
 
     public func aboutToAppear(): Unit {
-        this.keySource.update(this.keys)
-        this.treeSource.update(this.treeItems)
     }
 
     @Builder
     func keyHeader() {
-        Row() {
-            Text("‹")
-                .fontSize(fsz(16))
-                .fontColor(UI_TOKENS.textSecondary)
-                .padding(right: 8)
-                .onClick({ _ => this.onBack() })
+        Row(space: 6) {
             Text("键")
-                .fontSize(fsz(16))
+                .fontSize(fsz(12.5))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
             Text(this.keys.size.toString())
-                .fontSize(fsz(12))
+                .fontSize(fsz(10.5))
                 .fontColor(UI_TOKENS.textTertiary)
-                .margin(left: 6)
             Blank()
             Text(if (this.keyMode == "tree") { "列表" } else { "树" })
-                .fontSize(fsz(12))
+                .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
-                .padding(left: 8, right: 8)
+                .padding(left: 6, right: 6, top: 3, bottom: 3)
                 .onClick({ _ => this.onToggleMode() })
-            Text("刷新")
-                .fontSize(fsz(12))
-                .fontColor(UI_TOKENS.accent)
-                .padding(left: 8)
-                .onClick({ _ => this.onScan() })
+            Text(if (this.loading) { "扫描中…" } else { "刷新" })
+                .fontSize(fsz(11))
+                .fontColor(if (this.loading) { UI_TOKENS.textTertiary } else { UI_TOKENS.accent })
+                .onClick({ _ =>
+                    if (!this.loading) {
+                        this.onScan()
+                    }
+                })
         }
         .width(100.percent)
         .height(32)
+        .padding(left: 12, right: 12)
         .alignItems(VerticalAlign.Center)
     }
 
     @Builder
     func keyToolbar() {
-        Row() {
+        Row(space: 8) {
             TextInput(placeholder: "过滤键名（含 * ? 走服务端 MATCH）", text: this.scanPattern)
-                .fontSize(fsz(12))
-                .height(36)
+                .fontSize(fsz(11))
+                .placeholderFont(size: fsz(10), weight: FontWeight.Normal)
+                .placeholderColor(UI_TOKENS.textTertiary)
+                .fontColor(UI_TOKENS.textPrimary)
+                .height(32)
                 .layoutWeight(1)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                .borderRadius(8)
                 .onChange({ value => this.onPatternChange(value) })
                 .onSubmit({ _ => this.onScan() })
+            if (this.scanPattern.size > 0) {
+                Text("清除")
+                    .fontSize(fsz(10.5))
+                    .fontColor(UI_TOKENS.accent)
+                    .onClick({ _ => this.onClearPattern() })
+            }
         }
         .width(100.percent)
+        .height(40)
+        .padding(left: 12, right: 12)
         .alignItems(VerticalAlign.Center)
     }
 
     @Builder
-    func flatKeyList() {
-        List() {
-            LazyForEach(this.keySource,
-                itemGenerator: { item: String, index: Int64 =>
-                    ListItem() {
-                        Row() {
-                            Text(keyTypeAt(this.keyTypes, index))
-                                .fontSize(fsz(9))
-                                .fontColor(keyTypeColor(keyTypeAt(this.keyTypes, index)))
-                                .width(42)
-                            Text(item)
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textPrimary)
-                                .layoutWeight(1)
-                                .height(40)
-                                .textAlign(TextAlign.Start)
-                                .padding(top: 0, right: 10, bottom: 0, left: 0)
-                        }
-                        .width(100.percent)
-                        .height(40)
-                        .padding(left: 10)
-                        .borderRadius(8)
-                        .backgroundColor(if (item == this.selectedKey) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                        .alignItems(VerticalAlign.Center)
-                    }
-                    .margin(bottom: 6)
-                    .onClick({ _ => this.onSelect(item) })
-                },
-                keyGenerator: { item: String, index: Int64 => item })
-            if (this.hasMore) {
-                ListItem() {
-                    Button("加载更多")
-                        .fontSize(fsz(12))
-                        .height(36)
-                        .width(100.percent)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(10)
-                        .onClick({ _ => this.onLoadMore() })
-                }
-                .margin(bottom: 6)
+    func keyEmptyState(glyph: String, title: String, detail: String, showRetry: Bool) {
+        Column() {
+            Text(glyph)
+                .fontSize(fsz(28))
+                .fontColor(UI_TOKENS.textTertiary)
+            Text(title)
+                .fontSize(fsz(14))
+                .fontColor(UI_TOKENS.textPrimary)
+                .margin(top: 8)
+            if (detail.size > 0) {
+                Text(detail)
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .textAlign(TextAlign.Center)
+                    .lineHeight(18)
+                    .constraintSize(maxWidth: 360)
+                    .margin(top: 8)
+            }
+            if (showRetry) {
+                Button("重试")
+                    .fontSize(fsz(12))
+                    .height(32)
+                    .margin(top: 12)
+                    .backgroundColor(UI_TOKENS.accent)
+                    .fontColor(0xFFFFFFFF)
+                    .borderRadius(16)
+                    .onClick({ _ => this.onScan() })
             }
         }
         .width(100.percent)
         .layoutWeight(1)
-        .margin(top: 10)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .padding(16)
+    }
+
+    @Builder
+    func flatKeyList() {
+        // 绑定层问题：ListItem 的自定义子树在 doDeepRender 会抛 NoneValueException，
+        // 列表改用 Scroll + Column 内联行（与 ConnPane 一致）。
+        Scroll() {
+            Column() {
+                ForEach(this.keys,
+                    itemGenerator: { item: String, index: Int64 =>
+                        Row(space: 8) {
+                            Column() {
+                                Circle()
+                                    .width(6)
+                                    .height(6)
+                                    .fill(keyTypeColor(keyTypeAt(this.keyTypes, index)))
+                            }
+                            .width(16)
+                            .justifyContent(FlexAlign.Center)
+                            Column(space: 2) {
+                                Text(item)
+                                    .fontSize(fsz(12))
+                                    .fontColor(if (item == this.selectedKey) { UI_TOKENS.accent } else { UI_TOKENS.textPrimary })
+                                    .maxLines(1)
+                                    .textOverflow(TextOverflow.Ellipsis)
+                                    .width(100.percent)
+                                    .textAlign(TextAlign.Start)
+                                Text(keyTypeAt(this.keyTypes, index))
+                                    .fontSize(fsz(10))
+                                    .fontColor(UI_TOKENS.textTertiary)
+                                    .maxLines(1)
+                                    .width(100.percent)
+                                    .textAlign(TextAlign.Start)
+                            }
+                            .layoutWeight(1)
+                            .alignItems(HorizontalAlign.Start)
+                        }
+                        .width(100.percent)
+                        .height(40)
+                        .padding(left: 10, right: 10, top: 4, bottom: 4)
+                        .borderRadius(8)
+                        .backgroundColor(if (item == this.selectedKey) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
+                        .alignItems(VerticalAlign.Center)
+                        .onClick({ _ => this.onSelect(item) })
+                    },
+                    keyGenerator: { item: String, index: Int64 => item })
+                this.listFooter()
+            }
+            .width(100.percent)
+            .alignItems(HorizontalAlign.Start)
+        }
+        .width(100.percent)
+        .layoutWeight(1)
+        .padding(left: 6, right: 6)
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
     }
 
     @Builder
     func treeKeyList() {
-        List() {
-            LazyForEach(this.treeSource,
-                itemGenerator: { item: KeyTreeRow, index: Int64 =>
-                    ListItem() {
-                        Row() {
-                            if (item.kind == KEY_TREE_ROW_GROUP) {
+        Scroll() {
+            Column(space: 6) {
+                ForEach(this.treeItems,
+                    itemGenerator: { item: KeyTreeRow, index: Int64 =>
+                        if (item.kind == KEY_TREE_ROW_GROUP) {
+                            Row(space: 8) {
+                                // 与连接页 FolderIcon 同一套几何/配色（ShellParts.ets:923）：
+                                // 19x15 蓝色剪影，展开时主体变矮露出浅色内页。
+                                Stack(alignContent: Alignment.TopStart) {
+                                    Column()
+                                        .width(9)
+                                        .height(4)
+                                        .borderRadius(1)
+                                        .backgroundColor(UI_TOKENS.folderBody)
+                                        .offset(x: 0, y: 2)
+                                    if (this.isGroupOpen(item.path)) {
+                                        Column()
+                                            .width(15)
+                                            .height(4)
+                                            .borderRadius(1)
+                                            .backgroundColor(UI_TOKENS.folderInner)
+                                            .offset(x: 2, y: 5)
+                                    }
+                                    Column()
+                                        .width(19)
+                                        .height(if (this.isGroupOpen(item.path)) { 6 } else { 10 })
+                                        .borderRadius(1.5)
+                                        .backgroundColor(UI_TOKENS.folderBody)
+                                        .offset(x: 0, y: if (this.isGroupOpen(item.path)) { 9 } else { 5 })
+                                }
+                                .width(19)
+                                .height(15)
+                                .clip(true)
+                                Text(item.label)
+                                    .fontSize(fsz(12))
+                                    .fontWeight(FontWeight.Medium)
+                                    .fontColor(UI_TOKENS.textPrimary)
+                                    .layoutWeight(1)
+                                    .maxLines(1)
+                                    .textOverflow(TextOverflow.Ellipsis)
+                                    .textAlign(TextAlign.Start)
+                                Text(item.count.toString())
+                                    .fontSize(fsz(10))
+                                    .fontWeight(FontWeight.Medium)
+                                    .fontColor(if (this.isGroupOpen(item.path)) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                    .width(44)
+                                    .maxLines(1)
+                                    .textAlign(TextAlign.End)
+                                // Chevron：指向右的折线，展开绕中心转 +90°，收起转回。
+                                Stack() {
+                                    Line(width: 10, height: 10)
+                                        .startPoint((1.0, 1.0))
+                                        .endPoint((9.0, 5.0))
+                                        .stroke(if (this.isGroupOpen(item.path)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                                        .strokeWidth(1.6)
+                                        .strokeLineCap(LineCapStyle.Round)
+                                    Line(width: 10, height: 10)
+                                        .startPoint((9.0, 5.0))
+                                        .endPoint((1.0, 9.0))
+                                        .stroke(if (this.isGroupOpen(item.path)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                                        .strokeWidth(1.6)
+                                        .strokeLineCap(LineCapStyle.Round)
+                                }
+                                .width(10)
+                                .height(10)
+                                .rotate(angle: if (this.isGroupOpen(item.path)) { 90.0 } else { 0.0 }, centerX: 5.0, centerY: 5.0)
+                            }
+                            .width(100.percent)
+                            .height(40)
+                            .padding(left: 10.0 + Float64(item.depth) * 14.0, right: 7)
+                            .borderRadius(12)
+                            .backgroundColor(if (this.isGroupOpen(item.path)) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
+                            .alignItems(VerticalAlign.Center)
+                            .onClick({ _ => this.onTogglePath(item.path) })
+                        } else {
+                            Row(space: 8) {
                                 Column() {
-                                    Row()
-                                        .width(8)
-                                        .height(3)
-                                        .backgroundColor(UI_TOKENS.accent)
-                                        .borderRadius(2)
-                                    Row()
-                                        .width(16)
-                                        .height(10)
-                                        .backgroundColor(UI_TOKENS.accent)
-                                        .borderRadius(2)
+                                    Circle()
+                                        .width(6)
+                                        .height(6)
+                                        .fill(keyTypeColor(this.treeLeafType(item)))
                                 }
                                 .width(16)
-                                .margin(right: 4)
+                                .justifyContent(FlexAlign.Center)
+                                Column(space: 2) {
+                                    Text(item.label)
+                                        .fontSize(fsz(12))
+                                        .fontColor(if (item.fullKey == this.selectedKey) { UI_TOKENS.accent } else { UI_TOKENS.textPrimary })
+                                        .maxLines(1)
+                                        .textOverflow(TextOverflow.Ellipsis)
+                                        .width(100.percent)
+                                        .textAlign(TextAlign.Start)
+                                    if (this.treeLeafType(item).size > 0) {
+                                        Text(this.treeLeafType(item))
+                                            .fontSize(fsz(10))
+                                            .fontColor(UI_TOKENS.textTertiary)
+                                            .maxLines(1)
+                                            .width(100.percent)
+                                            .textAlign(TextAlign.Start)
+                                    }
+                                }
+                                .layoutWeight(1)
                                 .alignItems(HorizontalAlign.Start)
-                                Text(item.label)
-                                    .fontSize(fsz(12))
-                                    .fontColor(UI_TOKENS.textPrimary)
-                                    .layoutWeight(1)
-                                    .maxLines(1)
-                                    .textOverflow(TextOverflow.Ellipsis)
-                                Text(item.count.toString())
-                                    .fontSize(fsz(11))
-                                    .fontColor(UI_TOKENS.textTertiary)
-                                    .margin(right: 6)
-                                Text("›")
-                                    .fontSize(fsz(14))
-                                    .fontColor(UI_TOKENS.textTertiary)
-                            } else {
-                                Text("●")
-                                    .fontSize(fsz(9))
-                                    .fontColor(UI_TOKENS.accent)
-                                    .width(18)
-                                    .height(18)
-                                    .textAlign(TextAlign.Center)
-                                Text(item.label)
-                                    .fontSize(fsz(12))
-                                    .fontColor(UI_TOKENS.textPrimary)
-                                    .layoutWeight(1)
-                                    .maxLines(1)
-                                    .textOverflow(TextOverflow.Ellipsis)
                             }
+                            .width(100.percent)
+                            .height(40)
+                            .padding(left: 10.0 + Float64(item.depth) * 14.0, right: 10, top: 4, bottom: 4)
+                            .borderRadius(8)
+                            .backgroundColor(if (item.fullKey == this.selectedKey) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
+                            .alignItems(VerticalAlign.Center)
+                            .onClick({ _ => this.onSelect(item.fullKey) })
                         }
-                        .width(100.percent)
-                        .height(40)
-                        .padding(left: 10.0 + Float64(item.depth) * 14.0, right: 10)
-                        .borderRadius(8)
-                        .backgroundColor(if (item.kind != KEY_TREE_ROW_GROUP && item.fullKey == this.selectedKey) { UI_TOKENS.accentWash } else { UI_TOKENS.bgPage })
-                        .alignItems(VerticalAlign.Center)
-                        .onClick({ _ =>
-                            if (item.kind == KEY_TREE_ROW_GROUP) {
-                                this.onTogglePath(item.path)
-                            } else {
-                                this.onSelect(item.fullKey)
-                            }
-                        })
-                    }
-                    .margin(bottom: 6)
-                },
-                keyGenerator: { item: KeyTreeRow, index: Int64 => item.kind + item.path + item.fullKey })
-            if (this.hasMore) {
-                ListItem() {
-                    Button("加载更多")
-                        .fontSize(fsz(12))
-                        .height(36)
-                        .width(100.percent)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(10)
-                        .onClick({ _ => this.onLoadMore() })
-                }
-                .margin(bottom: 6)
+                    },
+                    keyGenerator: { item: KeyTreeRow, index: Int64 =>
+                        // 展开态不进 key：节点重建的话开合旋转动画就没了；
+                        // 展开变化由 @Prop expanded 的重绘驱动属性更新。
+                        if (item.kind == KEY_TREE_ROW_GROUP) {
+                            item.kind + item.path + item.count.toString()
+                        } else {
+                            item.kind + item.fullKey
+                        } })
+                this.listFooter()
             }
+            .width(100.percent)
+            .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)
         .layoutWeight(1)
-        .margin(top: 10)
+        .padding(left: 6, right: 6)
+        .scrollBar(BarState.Auto)
+        .align(Alignment.TopStart)
+    }
+
+    @Builder
+    func listFooter() {
+        Row() {
+            Text(if (!this.hasMore) { "已到底" } else if (this.loading) { "加载中…" } else { "继续加载" })
+                .fontSize(fsz(10.5))
+                .fontColor(UI_TOKENS.textTertiary)
+        }
+        .width(100.percent)
+        .height(40)
+        .justifyContent(FlexAlign.Center)
+        .onClick({ _ =>
+            if (this.hasMore && !this.loading) {
+                this.onLoadMore()
+            }
+        })
     }
 
     @Builder
     func keyListBody() {
         this.keyToolbar()
+        Divider()
+            .color(UI_TOKENS.border)
+            .strokeWidth(1)
 
-        if (this.hasMore) {
-            Text("已加载 ${this.keys.size} 个键（还有更多，可继续加载）")
-                .fontSize(fsz(11))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 8)
-        }
-
-        if (this.keyMode == "tree") {
-            this.treeKeyList()
+        if (this.keys.size == 0) {
+            if (this.error.size > 0 && !this.loading) {
+                this.keyEmptyState("⚠", "键列表没加载出来", this.error, true)
+            } else {
+                this.keyEmptyState("⌗", if (this.loading) { "正在扫描键…" } else { "这里还没有键" },
+                    if (this.loading) { "正在向服务端分页拉取键名，请稍候。" } else {
+                        "换一个过滤条件，或连上实例后点「刷新」重新扫描。"
+                    }, false)
+            }
         } else {
-            this.flatKeyList()
+            if (this.error.size > 0) {
+                Row() {
+                    Text("扫描中断：${this.error}")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.danger)
+                        .layoutWeight(1)
+                        .maxLines(2)
+                        .textOverflow(TextOverflow.Ellipsis)
+                    Text("重试")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.accent)
+                        .margin(left: 8)
+                        .onClick({ _ => this.onScan() })
+                }
+                .width(100.percent)
+                .margin(top: 8)
+                .alignItems(VerticalAlign.Center)
+            }
+
+            if (this.keyMode == "tree") {
+                this.treeKeyList()
+            } else {
+                this.flatKeyList()
+            }
         }
     }
 
     @Builder
     func keyPreviewBody() {
-        Row() {
+        Row(space: 8) {
             Text(this.selectedKey)
-                .fontSize(fsz(16))
+                .fontSize(fsz(12.5))
+                .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
                 .layoutWeight(1)
                 .maxLines(1)
@@ -425,18 +549,23 @@ public class KeyPane {
             Text(if (this.previewKind.size > 0) { this.previewKind } else { "value" })
                 .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textSecondary)
-                .padding(left: 8, right: 8, top: 3, bottom: 3)
+                .padding(left: 6, right: 6, top: 2, bottom: 2)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                .borderRadius(6)
-                .margin(left: 8)
+                .borderRadius(4)
             Text(if (this.readOnly) { "只读" } else { "可写" })
                 .fontSize(fsz(10))
                 .fontColor(if (this.readOnly) { UI_TOKENS.warn } else { UI_TOKENS.accent })
-                .padding(left: 8, right: 8, top: 3, bottom: 3)
+                .padding(left: 6, right: 6, top: 2, bottom: 2)
                 .backgroundColor(if (this.readOnly) { UI_TOKENS.bgSurfaceTertiary } else { UI_TOKENS.accentWash })
-                .borderRadius(6)
-                .margin(left: 6)
+                .borderRadius(4)
                 .onClick({ _ => this.onToggleReadOnly() })
+            if (!this.readOnly) {
+                Text("删除")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.danger)
+                    .padding(left: 8)
+                    .onClick({ _ => this.onDeleteKey() })
+            }
             Text("✕")
                 .fontSize(fsz(14))
                 .fontColor(UI_TOKENS.textTertiary)
@@ -445,12 +574,18 @@ public class KeyPane {
         }
         .width(100.percent)
         .alignItems(VerticalAlign.Center)
-        if (this.previewType.size > 0) {
-            Text(this.previewType)
-                .fontSize(fsz(11))
+        if (this.metaText().size > 0) {
+            Text(this.metaText())
+                .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 8)
+                .margin(top: 6)
+                .width(100.percent)
+                .textAlign(TextAlign.Start)
         }
+        Divider()
+            .color(UI_TOKENS.border)
+            .strokeWidth(1)
+            .margin(top: 8)
         if (this.formatLabels.size > 0) {
             Scroll() {
                 Row() {
@@ -471,6 +606,7 @@ public class KeyPane {
             .width(100.percent)
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
+            .align(Alignment.TopStart)
             .margin(top: 8)
         }
         if (this.previewNote.size > 0) {
@@ -494,10 +630,10 @@ public class KeyPane {
         if (this.previewEditable) {
             Row() {
                 TextInput(placeholder: "值内容", text: this.editText)
-                    .fontSize(fsz(12))
-                    .height(36)
+                    .fontSize(fsz(11))
+                    .height(32)
                     .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
                     .onChange({ value => this.onEditChange(value) })
                 Button("保存")
@@ -546,11 +682,14 @@ public class KeyPane {
                     .padding(top: 14, right: 12, bottom: 14, left: 12)
                     .alignItems(HorizontalAlign.Start)
 
+                    Column()
+                        .width(1)
+                        .height(100.percent)
+                        .backgroundColor(UI_TOKENS.border)
+
                     Column() {
                         if (this.selectedKey.size == 0) {
-                            Text("选择左侧的键查看预览")
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textTertiary)
+                            this.keyEmptyState("⌘", "选择一个键", "在左侧键列表中选择一个键，这里会显示它的类型、TTL 与内容。", false)
                         } else {
                             this.keyPreviewBody()
                         }
@@ -579,8 +718,8 @@ public class KeyPane {
         }
         .width(100.percent)
         .layoutWeight(1)
-        .padding(left: 12, right: 12)
         .alignItems(HorizontalAlign.Start)
+        .backgroundColor(UI_TOKENS.bgSurface)
     }
 }
 
