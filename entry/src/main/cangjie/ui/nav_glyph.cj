@@ -22,12 +22,18 @@ public class NavGlyph {
         let s = Float64(this.size)
         let c = s / 2.0
         this.ctx.clearRect(0.0, 0.0, s, s)
-        this.ctx.lineWidth = 2.0
+        this.ctx.lineWidth = 1.6
         this.ctx.lineCap = "round"
         this.ctx.strokeStyle = this.color
         this.ctx.fillStyle = this.color
         if (this.kind == "pubsub") {
             this.drawBroadcast(c)
+        } else if (this.kind == "folder") {
+            this.drawFolder(s)
+        } else if (this.kind == "connect") {
+            this.drawSwap(s)
+        } else if (this.kind == "terminal") {
+            this.drawPrompt(s)
         } else {
             this.drawGear(s, c)
         }
@@ -51,6 +57,63 @@ public class NavGlyph {
             }
             i += 1
         }
+    }
+
+    /** 线性双向箭头：上箭头向右、下箭头向左，等价 ArkTS 的连接图标。 */
+    private func drawSwap(s: Float64): Unit {
+        let left = s * 0.16
+        let right = s * 0.84
+        let top = s * 0.34
+        let bottom = s * 0.66
+        let head = s * 0.12
+        this.ctx.beginPath()
+        this.ctx.moveTo(left, top)
+        this.ctx.lineTo(right, top)
+        this.ctx.moveTo(right - head, top - head)
+        this.ctx.lineTo(right, top)
+        this.ctx.lineTo(right - head, top + head)
+        this.ctx.stroke()
+        this.ctx.beginPath()
+        this.ctx.moveTo(right, bottom)
+        this.ctx.lineTo(left, bottom)
+        this.ctx.moveTo(left + head, bottom - head)
+        this.ctx.lineTo(left, bottom)
+        this.ctx.lineTo(left + head, bottom + head)
+        this.ctx.stroke()
+    }
+
+    /** 线性终端提示符：左侧 > 加右下方下划线。 */
+    private func drawPrompt(s: Float64): Unit {
+        let left = s * 0.20
+        let mid = s * 0.47
+        this.ctx.beginPath()
+        this.ctx.moveTo(left, s * 0.30)
+        this.ctx.lineTo(mid, s * 0.50)
+        this.ctx.lineTo(left, s * 0.70)
+        this.ctx.stroke()
+        this.ctx.beginPath()
+        this.ctx.moveTo(s * 0.56, s * 0.70)
+        this.ctx.lineTo(s * 0.82, s * 0.70)
+        this.ctx.stroke()
+    }
+
+    /** 实心文件夹：上方标签 + 下方主体，用于键树目录行。 */
+    private func drawFolder(s: Float64): Unit {
+        let left = s * 0.08
+        let right = s * 0.92
+        let top = s * 0.22
+        let tabEnd = s * 0.48
+        let bodyTop = s * 0.34
+        let bottom = s * 0.80
+        this.ctx.beginPath()
+        this.ctx.moveTo(left, top + s * 0.10)
+        this.ctx.lineTo(tabEnd, top)
+        this.ctx.lineTo(tabEnd, bodyTop)
+        this.ctx.lineTo(right, bodyTop)
+        this.ctx.lineTo(right, bottom)
+        this.ctx.lineTo(left, bottom)
+        this.ctx.closePath()
+        this.ctx.fill()
     }
 
     /** 外环 + 中心孔 + 八根短齿，近似 ArkTS 的单线齿轮。 */

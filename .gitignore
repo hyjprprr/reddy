@@ -120,6 +120,7 @@ desktop.ini
 /.tmp-artifacts/
 /.tmp-proto/
 /.tmp_edit/
+/.tmp/
 /.verify-*/
 /.cur-layout.json
 /.layout.json

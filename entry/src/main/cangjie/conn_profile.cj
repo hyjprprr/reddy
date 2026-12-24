@@ -32,8 +32,7 @@ class ConnProfile {
     }
 }
 
+/** 首次启动不预置连接，与 ArkTS 参考版空态一致。 */
 func defaultProfiles(): ArrayList<ConnProfile> {
-    let list = ArrayList<ConnProfile>()
-    list.add(ConnProfile("本机反向端口", "127.0.0.1", 16379, 0, ""))
-    return list
+    return ArrayList<ConnProfile>()
 }

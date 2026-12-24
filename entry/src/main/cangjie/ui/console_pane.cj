@@ -33,11 +33,14 @@ func clipConsole(text: String, limit: Int64): String {
 /**
  * 终端面板：命令输出、输入框、历史。
  * 行模型由引擎给出（kind + indent），这里只按语义上色。
+ * 未连接时整页让位给空态，不显示输入条与历史，与 ArkTS 源码一致。
  */
 @Component
 public class ConsolePane {
     @Prop
     var themeVersion: Int64
+    @Prop
+    var connected: Bool
     @Prop
     var lines: ArrayList<ConsoleLine>
     @Prop
@@ -57,123 +60,188 @@ public class ConsolePane {
     @Prop
     var onSuggest: (String) -> Unit
 
-    func build() {
+    @Builder
+    func emptyState() {
         Column() {
-            List() {
-                ForEach(this.lines,
-                    itemGenerator: { item: ConsoleLine, index: Int64 =>
-                        ListItem() {
-                            Text(item.text)
-                                .fontSize(fsz(12))
-                                .fontColor(consoleLineColor(item.kind))
-                                .width(100.percent)
-                                .textAlign(TextAlign.Start)
-                                .padding(left: Float64(item.indent) * 12.0, right: 0)
-                        }
-                        .margin(bottom: 4)
-                    },
-                    keyGenerator: { item: ConsoleLine, index: Int64 => "${index}-${item.kind}-${item.text}" })
-            }
-            .width(100.percent)
-            .layoutWeight(1)
-            .alignListItem(ListItemAlign.Start)
-
-            if (this.shortcutHints.size > 0) {
-                Scroll() {
-                    Row() {
-                        ForEach(this.shortcutHints,
-                            itemGenerator: { item: String, index: Int64 =>
-                                Button(item)
-                                    .fontSize(fsz(10))
-                                    .height(24)
-                                    .margin(right: 6)
-                                    .backgroundColor(UI_TOKENS.bgSurface)
-                                    .fontColor(UI_TOKENS.textTertiary)
-                                    .borderRadius(6)
-                                    .onClick({ _ => this.onSuggest(item) })
-                            },
-                            keyGenerator: { item: String, index: Int64 => "hint-${index}-${item}" })
-                    }
-                }
-                .width(100.percent)
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-                .margin(top: 8)
-            }
-
-            if (this.suggestions.size > 0) {
-                Scroll() {
-                    Row() {
-                        ForEach(this.suggestions,
-                            itemGenerator: { item: String, index: Int64 =>
-                                Button(item)
-                                    .fontSize(fsz(11))
-                                    .height(28)
-                                    .margin(right: 6)
-                                    .backgroundColor(UI_TOKENS.accentWash)
-                                    .fontColor(UI_TOKENS.accent)
-                                    .borderRadius(8)
-                                    .onClick({ _ => this.onSuggest(item) })
-                            },
-                            keyGenerator: { item: String, index: Int64 => "sug-${index}-${item}" })
-                    }
-                }
-                .width(100.percent)
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-                .margin(top: 6)
-            }
-
-            Text("历史")
-                .fontSize(fsz(12))
+            Text(">_")
+                .fontSize(fsz(28))
                 .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 12)
-
-            List() {
-                ForEach(this.history,
-                    itemGenerator: { item: String, index: Int64 =>
-                        ListItem() {
-                            Text(clipConsole(item, 120))
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .width(100.percent)
-                                .height(34)
-                                .textAlign(TextAlign.Start)
-                                .onClick({ _ => this.onHistory(item) })
-                        }
-                    },
-                    keyGenerator: { item: String, index: Int64 => "${index}-${item}" })
-            }
-            .width(100.percent)
-            .height(120)
-
-            Row() {
-                TextInput(placeholder: "输入命令，例如 GET orders", text: this.cmdText)
-                    .fontSize(fsz(13))
-                    .height(40)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .borderRadius(10)
-                    .onChange({ value => this.onCmdChange(value) })
-                    .onSubmit({ _ => this.onRun() })
-                Button("执行")
-                    .fontSize(fsz(13))
-                    .height(40)
-                    .width(80)
-                    .margin(left: 8)
-                    .backgroundColor(UI_TOKENS.accent)
-                    .fontColor(0xFFFFFFFF)
-                    .borderRadius(10)
-                    .onClick({ _ => this.onRun() })
-            }
-            .width(100.percent)
-            .margin(top: 8)
-            .alignItems(VerticalAlign.Center)
+            Text("未连接")
+                .fontSize(fsz(14))
+                .fontColor(UI_TOKENS.textPrimary)
+                .margin(top: 8)
+            Text("终端会把命令发到当前连接。先在左侧连接列表里连上一个实例。")
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textSecondary)
+                .textAlign(TextAlign.Center)
+                .lineHeight(18)
+                .constraintSize(maxWidth: 360)
+                .margin(top: 8)
         }
         .width(100.percent)
         .layoutWeight(1)
-        .padding(top: 14, right: 20, bottom: 14, left: 20)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+        .padding(16)
+    }
+
+    @Builder
+    func outputArea() {
+        Row() {
+            Text("输出")
+                .fontSize(fsz(11))
+                .fontColor(UI_TOKENS.textTertiary)
+        }
+        .width(100.percent)
+        .padding(left: 12, right: 12, top: 6)
+
+        List() {
+            ForEach(this.lines,
+                itemGenerator: { item: ConsoleLine, index: Int64 =>
+                    ListItem() {
+                        Text(if (item.text.size == 0) { " " } else { item.text })
+                            .fontSize(fsz(12))
+                            .fontColor(consoleLineColor(item.kind))
+                            .width(100.percent)
+                            .textAlign(TextAlign.Start)
+                            .padding(left: Float64(item.indent) * 12.0, right: 0)
+                    }
+                    .margin(bottom: 1)
+                },
+                keyGenerator: { item: ConsoleLine, index: Int64 => "${index}-${item.kind}-${item.text}" })
+        }
+        .width(100.percent)
+        .layoutWeight(1)
+        .alignListItem(ListItemAlign.Start)
+        .padding(left: 12, right: 12, top: 4, bottom: 8)
+    }
+
+    @Builder
+    func suggestionRow() {
+        if (this.shortcutHints.size > 0) {
+            Scroll() {
+                Row() {
+                    ForEach(this.shortcutHints,
+                        itemGenerator: { item: String, index: Int64 =>
+                            Text(item)
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.accent)
+                                .padding(left: 8, right: 8, top: 4, bottom: 4)
+                                .borderRadius(4)
+                                .backgroundColor(UI_TOKENS.accentWash)
+                                .margin(right: 4)
+                                .onClick({ _ => this.onSuggest(item) })
+                        },
+                        keyGenerator: { item: String, index: Int64 => "hint-${index}-${item}" })
+                }
+                .width(100.percent)
+            }
+            .width(100.percent)
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .padding(left: 12, right: 12, bottom: 6)
+        }
+
+        if (this.suggestions.size > 0) {
+            Scroll() {
+                Row() {
+                    ForEach(this.suggestions,
+                        itemGenerator: { item: String, index: Int64 =>
+                            Text(item)
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.accent)
+                                .padding(left: 8, right: 8, top: 4, bottom: 4)
+                                .borderRadius(4)
+                                .backgroundColor(UI_TOKENS.accentWash)
+                                .margin(right: 4)
+                                .onClick({ _ => this.onSuggest(item) })
+                        },
+                        keyGenerator: { item: String, index: Int64 => "sug-${index}-${item}" })
+                }
+                .width(100.percent)
+            }
+            .width(100.percent)
+            .scrollable(ScrollDirection.Horizontal)
+            .scrollBar(BarState.Off)
+            .padding(left: 12, right: 12, bottom: 6)
+        }
+    }
+
+    @Builder
+    func historyRow() {
+        if (this.history.size > 0) {
+            Row() {
+                Text("历史")
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(right: 6)
+                Scroll() {
+                    Row() {
+                        ForEach(this.history,
+                            itemGenerator: { item: String, index: Int64 =>
+                                Text(clipConsole(item, 40))
+                                    .fontSize(fsz(11))
+                                    .fontColor(UI_TOKENS.textSecondary)
+                                    .padding(left: 8, right: 8, top: 4, bottom: 4)
+                                    .borderRadius(4)
+                                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                    .margin(right: 4)
+                                    .onClick({ _ => this.onHistory(item) })
+                            },
+                            keyGenerator: { item: String, index: Int64 => "${index}-${item}" })
+                    }
+                }
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .layoutWeight(1)
+            }
+            .width(100.percent)
+            .padding(left: 12, right: 12, bottom: 6)
+            .alignItems(VerticalAlign.Center)
+        }
+    }
+
+    @Builder
+    func inputBar() {
+        Row() {
+            TextInput(placeholder: "输入命令，↑↓ 历史，Tab 补全", text: this.cmdText)
+                .fontSize(fsz(12))
+                .height(36)
+                .layoutWeight(1)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                .borderRadius(8)
+                .onChange({ value => this.onCmdChange(value) })
+                .onSubmit({ _ => this.onRun() })
+            Button("执行")
+                .fontSize(fsz(12))
+                .height(36)
+                .width(72)
+                .margin(left: 8)
+                .backgroundColor(UI_TOKENS.accent)
+                .fontColor(0xFFFFFFFF)
+                .borderRadius(8)
+                .onClick({ _ => this.onRun() })
+        }
+        .width(100.percent)
+        .alignItems(VerticalAlign.Center)
+        .padding(left: 12, right: 12, top: 8, bottom: 8)
+        .backgroundColor(UI_TOKENS.bgSurface)
+    }
+
+    func build() {
+        Column() {
+            if (!this.connected) {
+                this.emptyState()
+            } else {
+                this.outputArea()
+                this.suggestionRow()
+                this.historyRow()
+                this.inputBar()
+            }
+        }
+        .width(100.percent)
+        .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
+        .backgroundColor(UI_TOKENS.bgPage)
     }
 }
-
