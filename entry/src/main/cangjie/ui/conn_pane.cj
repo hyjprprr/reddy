@@ -72,6 +72,8 @@ public class ConnPane {
     @Prop
     var onDeleteEntry: (Int64) -> Unit
     @Prop
+    var onEditEntry: (Int64) -> Unit
+    @Prop
     var onCycleGroup: (Int64) -> Unit
     @Prop
     var onMoveEntry: (Int64, Int64) -> Unit
@@ -231,22 +233,15 @@ public class ConnPane {
                 .fontColor(UI_TOKENS.textTertiary)
                 .margin(left: 8)
                 .layoutWeight(1)
-            if (!this.composing) {
-                Text("+ 连接")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.accent)
-                    .onClick({ _ => this.onCompose() })
-                Text("+ 文件夹")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.accent)
-                    .margin(left: 14)
-                    .onClick({ _ => this.onCreateFolder() })
-            } else {
-                Text("取消")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .onClick({ _ => this.onCancelCompose() })
-            }
+            Text("+ 连接")
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.accent)
+                .onClick({ _ => this.onCompose() })
+            Text("+ 文件夹")
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.accent)
+                .margin(left: 14)
+                .onClick({ _ => this.onCreateFolder() })
         }
         .width(100.percent)
         .height(44)
@@ -492,31 +487,6 @@ public class ConnPane {
     @Builder
     func connList() {
         Column() {
-            if (this.renamingFolder.size > 0) {
-                Row() {
-                    TextInput(placeholder: "文件夹名", text: this.renameText)
-                        .fontSize(fsz(12))
-                        .height(34)
-                        .layoutWeight(1)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .borderRadius(8)
-                        .onChange({ value => this.onRenameText(value) })
-                    Text("确定")
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.accent)
-                        .margin(left: 10)
-                        .onClick({ _ => this.onCommitRename() })
-                    Text("取消")
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.textTertiary)
-                        .margin(left: 10)
-                        .onClick({ _ => this.onBeginRename("") })
-                }
-                .width(100.percent)
-                .margin(top: 8)
-                .alignItems(VerticalAlign.Center)
-            }
-
             ForEach(this.rows,
                 itemGenerator: { item: ConnRow, index: Int64 =>
                     if (item.kind == "folder") {
@@ -555,21 +525,16 @@ public class ConnPane {
                                 .maxLines(1)
                                 .textOverflow(TextOverflow.Ellipsis)
                                 .padding(left: if (item.indent) { 16.0 } else { 0.0 })
-                            Text("↑")
-                                .fontSize(fsz(14))
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .padding(left: 8)
-                                .onClick({ _ => this.onMoveEntry(item.entryIndex, -1) })
-                            Text("↓")
-                                .fontSize(fsz(14))
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .padding(left: 8)
-                                .onClick({ _ => this.onMoveEntry(item.entryIndex, 1) })
                             Text("连接")
                                 .fontSize(fsz(13))
                                 .fontColor(UI_TOKENS.accent)
                                 .padding(left: 8)
                                 .onClick({ _ => this.onConnectEntry(item.entryIndex) })
+                            Text("编辑")
+                                .fontSize(fsz(12))
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .padding(left: 10)
+                                .onClick({ _ => this.onEditEntry(item.entryIndex) })
                             Text("分组")
                                 .fontSize(fsz(12))
                                 .fontColor(UI_TOKENS.textSecondary)
@@ -609,17 +574,9 @@ public class ConnPane {
                         .margin(top: 4, bottom: 6)
                 }
 
-                if (this.composing) {
-                    this.connForm()
-                    Text("最近连接")
-                        .fontSize(fsz(13))
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .margin(top: 24)
-                    this.connList()
-                } else if (this.rows.size == 0) {
+                if (this.rows.size == 0) {
                     this.emptyState()
                 } else {
-                    this.serverCard()
                     this.connList()
                 }
             }

@@ -6,8 +6,9 @@ import std.collection.ArrayList
 
 /**
  * 订阅 / Stream 工作台：
- * - 订阅：频道/模式订阅、过滤、暂停、消息流。
+ * - 频道：订阅列表、消息流、近期发布三视图切换，底部为紧凑发布条。
  * - Stream：key 列表、条目时间线、加载更多与 XADD 追加。
+ * 单栏结构按 ArkTS `PubSubPane` 的 phone 断点对齐。
  */
 @Component
 public class PubSubPane {
@@ -46,6 +47,18 @@ public class PubSubPane {
     @Prop
     var streamCanMore: Bool
     @Prop
+    var streamView: String
+    @Prop
+    var groupInput: String
+    @Prop
+    var consumerInput: String
+    @Prop
+    var pendingId: String
+    @Prop
+    var groupStatus: String
+    @Prop
+    var groupLines: ArrayList<String>
+    @Prop
     var pubChannel: String
     @Prop
     var pubPayload: String
@@ -78,310 +91,626 @@ public class PubSubPane {
     @Prop
     var onLoadMoreStream: () -> Unit
     @Prop
+    var onStreamView: (String) -> Unit
+    @Prop
+    var onGroupInput: (String) -> Unit
+    @Prop
+    var onConsumerInput: (String) -> Unit
+    @Prop
+    var onPendingId: (String) -> Unit
+    @Prop
+    var onCreateGroup: () -> Unit
+    @Prop
+    var onRefreshGroups: () -> Unit
+    @Prop
+    var onReadGroup: () -> Unit
+    @Prop
+    var onLoadPending: () -> Unit
+    @Prop
+    var onAckPending: () -> Unit
+    @Prop
+    var onClaimPending: () -> Unit
+    @Prop
     var onPubChannel: (String) -> Unit
     @Prop
     var onPubPayload: (String) -> Unit
     @Prop
     var onPublish: () -> Unit
 
+    /** 频道模式内的三视图：订阅 / 消息 / 已发布。 */
+    @State
+    var channelView: String = "subs"
+
     @Builder
-    func tabBar() {
-        Row() {
-            Button("订阅")
-                .fontSize(fsz(12))
-                .height(32)
-                .width(88)
-                .backgroundColor(if (this.tab == "sub") { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                .fontColor(if (this.tab == "sub") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                .borderRadius(8)
-                .onClick({ _ => this.onTab("sub") })
-            Button("Stream")
-                .fontSize(fsz(12))
-                .height(32)
-                .width(88)
-                .margin(left: 8)
-                .backgroundColor(if (this.tab == "stream") { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                .fontColor(if (this.tab == "stream") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                .borderRadius(8)
-                .onClick({ _ => this.onTab("stream") })
-        }
-        .width(100.percent)
-        .margin(bottom: 10)
+    func modeTab(label: String, mode: String) {
+        Text(label)
+            .fontSize(fsz(12))
+            .fontColor(if (this.tab == mode) { UI_TOKENS.textPrimary } else { UI_TOKENS.textSecondary })
+            .padding(left: 16, right: 16, top: 4, bottom: 4)
+            .borderRadius(8)
+            .backgroundColor(if (this.tab == mode) { UI_TOKENS.bgSurface } else { UI_TOKENS.bgSurfaceTertiary })
+            .margin(right: 4)
+            .onClick({ _ => this.onTab(mode) })
     }
 
     @Builder
-    func subBody() {
+    func modeTabs() {
         Row() {
-            TextInput(placeholder: "频道或模式，例如 news.*", text: this.channelInput)
-                .fontSize(fsz(12))
-                .height(36)
-                .layoutWeight(1)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
-                .onChange({ value => this.onInput(value) })
-                .onSubmit({ _ => this.onSubscribe() })
-            Button(if (this.patternMode) { "模式" } else { "精确" })
-                .fontSize(fsz(12))
-                .height(36)
-                .width(56)
-                .margin(left: 8)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .fontColor(UI_TOKENS.textSecondary)
-                .borderRadius(10)
-                .onClick({ _ => this.onToggleMode() })
-            Button("订阅")
-                .fontSize(fsz(12))
-                .height(36)
-                .width(64)
-                .margin(left: 8)
-                .backgroundColor(UI_TOKENS.accent)
-                .fontColor(0xFFFFFFFF)
-                .borderRadius(10)
-                .onClick({ _ => this.onSubscribe() })
+            this.modeTab("频道", "sub")
+            this.modeTab("Stream", "stream")
         }
         .width(100.percent)
-        .alignItems(VerticalAlign.Center)
+        .padding(left: 12, right: 12, top: 8, bottom: 8)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+    }
 
-        if (this.labels.size > 0) {
-            Scroll() {
-                Row() {
-                    ForEach(this.labels,
-                        itemGenerator: { item: String, index: Int64 =>
-                            Button(item + "  ×")
-                                .fontSize(fsz(11))
-                                .height(28)
-                                .margin(right: 6)
-                                .backgroundColor(UI_TOKENS.accentWash)
-                                .fontColor(UI_TOKENS.accent)
-                                .borderRadius(8)
-                                .onClick({ _ => this.onUnsubscribe(index) })
-                        },
-                        keyGenerator: { item: String, index: Int64 => "sub-${index}-${item}" })
-                }
+    @Builder
+    func channelTab(label: String, view: String) {
+        Text(label)
+            .fontSize(fsz(11))
+            .fontColor(if (this.channelView == view) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .padding(left: 10, right: 10, top: 5, bottom: 5)
+            .onClick({ _ => this.channelView = view })
+    }
+
+    @Builder
+    func channelTabs() {
+        Row() {
+            this.channelTab("订阅", "subs")
+            this.channelTab("消息", "messages")
+            this.channelTab("已发布 (${this.pubReceipts.size})", "published")
+        }
+        .width(100.percent)
+        .padding(left: 6, right: 6, top: 6, bottom: 6)
+        .backgroundColor(UI_TOKENS.bgSurface)
+    }
+
+    @Builder
+    func subscriptionColumn() {
+        Column() {
+            Text("订阅 (${this.labels.size})")
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textSecondary)
+                .width(100.percent)
+                .padding(left: 12, right: 12, top: 10, bottom: 6)
+
+            Row() {
+                Text(if (this.patternMode) { "模式" } else { "精确" })
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                    .padding(left: 8, right: 8, top: 4, bottom: 4)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onToggleMode() })
+                TextInput(placeholder: if (this.patternMode) { "模式 sensor:*" } else { "频道名" },
+                    text: this.channelInput)
+                    .fontSize(fsz(12))
+                    .height(36)
+                    .layoutWeight(1)
+                    .margin(left: 8)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onInput(value) })
+                    .onSubmit({ _ => this.onSubscribe() })
+                Text("+")
+                    .fontSize(fsz(16))
+                    .fontColor(UI_TOKENS.accent)
+                    .padding(left: 10, right: 6)
+                    .onClick({ _ => this.onSubscribe() })
             }
             .width(100.percent)
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .margin(top: 8)
-        }
+            .padding(left: 12, right: 12, bottom: 8)
+            .alignItems(VerticalAlign.Center)
 
-        Row() {
-            TextInput(placeholder: "发布频道", text: this.pubChannel)
+            Text(if (this.status.size > 0) { this.status } else { "未连接订阅" })
+                .fontSize(fsz(10))
+                .fontColor(UI_TOKENS.textSecondary)
+                .width(100.percent)
+                .maxLines(2)
+                .padding(left: 12, right: 12, bottom: 6)
+
+            List() {
+                ForEach(this.labels,
+                    itemGenerator: { item: String, index: Int64 =>
+                        ListItem() {
+                            Row() {
+                                Column() {
+                                    Text(item)
+                                        .fontSize(fsz(12))
+                                        .fontColor(UI_TOKENS.textPrimary)
+                                    Text(if (this.patternMode) { "模式订阅" } else { "精确频道" })
+                                        .fontSize(fsz(10))
+                                        .fontColor(UI_TOKENS.textTertiary)
+                                        .margin(top: 2)
+                                }
+                                .layoutWeight(1)
+                                .alignItems(HorizontalAlign.Start)
+                                Text("✕")
+                                    .fontSize(fsz(12))
+                                    .fontColor(UI_TOKENS.textTertiary)
+                                    .padding(8)
+                                    .onClick({ _ => this.onUnsubscribe(index) })
+                            }
+                            .width(100.percent)
+                            .padding(left: 12, right: 8, top: 8, bottom: 8)
+                        }
+                    },
+                    keyGenerator: { item: String, index: Int64 => "sub-${index}-${item}" })
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .alignListItem(ListItemAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .alignItems(HorizontalAlign.Start)
+    }
+
+    @Builder
+    func messageColumn() {
+        Column() {
+            Row() {
+                Text("消息流 (${this.messages.size})")
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .layoutWeight(1)
+                Text(if (this.paused) { "已暂停" } else { "跟随中" })
+                    .fontSize(fsz(11))
+                    .fontColor(if (this.paused) { UI_TOKENS.warn } else { UI_TOKENS.success })
+                    .onClick({ _ => this.onTogglePause() })
+            }
+            .width(100.percent)
+            .padding(left: 12, right: 12, top: 10, bottom: 6)
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+                TextInput(placeholder: "按频道或内容过滤", text: this.filterInput)
+                    .fontSize(fsz(12))
+                    .height(36)
+                    .layoutWeight(1)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onFilter(value) })
+            }
+            .width(100.percent)
+            .padding(left: 12, right: 12, bottom: 8)
+
+            Text(if (this.paused) {
+                "已暂停展示 · 新增 ${this.pausedCount} 条"
+            } else {
+                this.status
+            })
+                .fontSize(fsz(10))
+                .fontColor(UI_TOKENS.textTertiary)
+                .width(100.percent)
+                .padding(left: 12, right: 12, bottom: 6)
+
+            List() {
+                ForEach(this.messages,
+                    itemGenerator: { item: String, index: Int64 =>
+                        ListItem() {
+                            Text(item)
+                                .fontSize(fsz(12))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .width(100.percent)
+                                .textAlign(TextAlign.Start)
+                                .padding(left: 12, right: 12, top: 8, bottom: 8)
+                        }
+                    },
+                    keyGenerator: { item: String, index: Int64 => "msg-${index}-${item}" })
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .alignListItem(ListItemAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .backgroundColor(UI_TOKENS.bgSurface)
+    }
+
+    @Builder
+    func publishedColumn() {
+        Column() {
+            Text("近期发布")
                 .fontSize(fsz(12))
-                .height(32)
-                .layoutWeight(1)
-                .backgroundColor(UI_TOKENS.bgSurface)
+                .fontColor(UI_TOKENS.textSecondary)
+                .width(100.percent)
+                .padding(left: 12, right: 12, top: 10, bottom: 6)
+            List() {
+                ForEach(this.pubReceipts,
+                    itemGenerator: { item: String, index: Int64 =>
+                        ListItem() {
+                            Text(item)
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .width(100.percent)
+                                .maxLines(2)
+                                .textOverflow(TextOverflow.Ellipsis)
+                                .padding(left: 12, right: 12, top: 8, bottom: 8)
+                        }
+                    },
+                    keyGenerator: { item: String, index: Int64 => "pub-${index}-${item}" })
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .alignListItem(ListItemAlign.Start)
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .backgroundColor(UI_TOKENS.bgSurface)
+    }
+
+    @Builder
+    func compactPublishBar() {
+        Row() {
+            TextInput(placeholder: "频道", text: this.pubChannel)
+                .fontSize(fsz(12))
+                .height(36)
+                .width(96)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
                 .onChange({ value => this.onPubChannel(value) })
             TextInput(placeholder: "消息内容", text: this.pubPayload)
                 .fontSize(fsz(12))
-                .height(32)
+                .height(36)
                 .layoutWeight(1)
                 .margin(left: 8)
-                .backgroundColor(UI_TOKENS.bgSurface)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
                 .onChange({ value => this.onPubPayload(value) })
+                .onSubmit({ _ => this.onPublish() })
             Button("发布")
                 .fontSize(fsz(11))
-                .height(32)
-                .width(64)
-                .margin(left: 8)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .fontColor(UI_TOKENS.textSecondary)
-                .borderRadius(8)
-                .onClick({ _ => this.onPublish() })
-        }
-        .width(100.percent)
-        .margin(top: 10)
-        .alignItems(VerticalAlign.Center)
-
-        if (this.pubReceipts.size > 0) {
-            Text(this.pubReceipts[0])
-                .fontSize(fsz(10))
-                .fontColor(UI_TOKENS.textTertiary)
-                .maxLines(1)
-                .textOverflow(TextOverflow.Ellipsis)
-                .margin(top: 6)
-        }
-
-        Row() {
-            TextInput(placeholder: "按频道或内容过滤", text: this.filterInput)
-                .fontSize(fsz(12))
-                .height(32)
-                .layoutWeight(1)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(8)
-                .onChange({ value => this.onFilter(value) })
-            Button(if (this.paused) { "继续" } else { "暂停" })
-                .fontSize(fsz(11))
-                .height(32)
-                .width(64)
-                .margin(left: 8)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .fontColor(UI_TOKENS.textSecondary)
-                .borderRadius(8)
-                .onClick({ _ => this.onTogglePause() })
-        }
-        .width(100.percent)
-        .margin(top: 10)
-        .alignItems(VerticalAlign.Center)
-
-        Text(if (this.paused) {
-            "已暂停展示 · 新增 ${this.pausedCount} 条"
-        } else if (this.status.size > 0) {
-            this.status
-        } else {
-            "共 ${this.messages.size} 条消息"
-        })
-            .fontSize(fsz(11))
-            .fontColor(UI_TOKENS.textTertiary)
-            .margin(top: 8)
-
-        List() {
-            ForEach(this.messages,
-                itemGenerator: { item: String, index: Int64 =>
-                    ListItem() {
-                        Text(item)
-                            .fontSize(fsz(12))
-                            .fontColor(UI_TOKENS.textPrimary)
-                            .width(100.percent)
-                            .textAlign(TextAlign.Start)
-                    }
-                    .margin(bottom: 4)
-                },
-                keyGenerator: { item: String, index: Int64 => "msg-${index}-${item}" })
-        }
-        .width(100.percent)
-        .layoutWeight(1)
-        .alignListItem(ListItemAlign.Start)
-        .margin(top: 8)
-    }
-
-    @Builder
-    func streamBody() {
-        Row() {
-            TextInput(placeholder: "stream key", text: this.streamKeyInput)
-                .fontSize(fsz(12))
                 .height(36)
-                .layoutWeight(1)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(10)
-                .onChange({ value => this.onStreamKeyInput(value) })
-            Button("加载 keys")
-                .fontSize(fsz(12))
-                .height(36)
-                .width(88)
-                .margin(left: 8)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .fontColor(UI_TOKENS.textSecondary)
-                .borderRadius(10)
-                .onClick({ _ => this.onLoadStreamKeys() })
-        }
-        .width(100.percent)
-        .alignItems(VerticalAlign.Center)
-
-        if (this.streamKeyLabels.size > 0) {
-            Scroll() {
-                Row() {
-                    ForEach(this.streamKeyLabels,
-                        itemGenerator: { item: String, index: Int64 =>
-                            Button(item)
-                                .fontSize(fsz(11))
-                                .height(28)
-                                .margin(right: 6)
-                                .backgroundColor(if (this.streamSelected.size > 0 && item.startsWith(this.streamSelected + "  ")) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                                .fontColor(UI_TOKENS.textSecondary)
-                                .borderRadius(8)
-                                .onClick({ _ => this.onSelectStream(index) })
-                        },
-                        keyGenerator: { item: String, index: Int64 => "sk-${index}-${item}" })
-                }
-            }
-            .width(100.percent)
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .margin(top: 8)
-        }
-
-        Row() {
-            TextInput(placeholder: "字段，例如 f1=v1 f2=v2", text: this.streamFields)
-                .fontSize(fsz(12))
-                .height(32)
-                .layoutWeight(1)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .borderRadius(8)
-                .onChange({ value => this.onStreamFields(value) })
-            Button("XADD")
-                .fontSize(fsz(11))
-                .height(32)
-                .width(64)
+                .width(60)
                 .margin(left: 8)
                 .backgroundColor(UI_TOKENS.accent)
                 .fontColor(0xFFFFFFFF)
                 .borderRadius(8)
-                .onClick({ _ => this.onXadd() })
+                .onClick({ _ => this.onPublish() })
         }
         .width(100.percent)
-        .margin(top: 10)
         .alignItems(VerticalAlign.Center)
+        .padding(left: 12, right: 12, top: 12, bottom: 8)
+        .backgroundColor(UI_TOKENS.bgSurface)
+    }
 
-        Text(if (this.streamStatus.size > 0) {
-            this.streamStatus
-        } else if (this.streamSelected.size > 0) {
-            this.streamSelected + " · ${this.streamEntries.size} 条"
-        } else {
-            "先选择或输入一个 stream key"
-        })
-            .fontSize(fsz(11))
-            .fontColor(UI_TOKENS.textTertiary)
-            .margin(top: 8)
-
-        List() {
-            ForEach(this.streamEntries,
-                itemGenerator: { item: String, index: Int64 =>
-                    ListItem() {
-                        Text(item)
-                            .fontSize(fsz(12))
-                            .fontColor(UI_TOKENS.textPrimary)
-                            .width(100.percent)
-                            .textAlign(TextAlign.Start)
-                    }
-                    .margin(bottom: 4)
-                },
-                keyGenerator: { item: String, index: Int64 => "se-${index}-${item}" })
-            if (this.streamCanMore) {
-                ListItem() {
-                    Button("加载更多")
-                        .fontSize(fsz(11))
-                        .height(32)
-                        .width(100.percent)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(8)
-                        .onClick({ _ => this.onLoadMoreStream() })
+    @Builder
+    func channelMode() {
+        Column() {
+            this.channelTabs()
+            if (this.channelView == "subs") {
+                Column() {
+                    this.subscriptionColumn()
                 }
-                .margin(bottom: 4)
+                .layoutWeight(1)
+            } else if (this.channelView == "messages") {
+                Column() {
+                    this.messageColumn()
+                }
+                .layoutWeight(1)
+            } else {
+                Column() {
+                    this.publishedColumn()
+                }
+                .layoutWeight(1)
             }
+            this.compactPublishBar()
         }
         .width(100.percent)
         .layoutWeight(1)
-        .alignListItem(ListItemAlign.Start)
-        .margin(top: 8)
+    }
+
+    @Builder
+    func streamTab(label: String, view: String) {
+        Text(label)
+            .fontSize(fsz(12))
+            .fontColor(if (this.streamView == view) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .padding(left: 10, right: 10, top: 5, bottom: 5)
+            .onClick({ _ => this.onStreamView(view) })
+    }
+
+    @Builder
+    func streamTabs() {
+        Row() {
+            this.streamTab("时间线", "timeline")
+            this.streamTab("消费组", "groups")
+        }
+        .width(100.percent)
+        .margin(top: 6)
+    }
+
+    @Builder
+    func groupPanel() {
+        Column() {
+            Row() {
+                TextInput(placeholder: "消费组名称", text: this.groupInput)
+                    .fontSize(fsz(12))
+                    .height(34)
+                    .layoutWeight(1)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onGroupInput(value) })
+                Button("创建")
+                    .fontSize(fsz(11))
+                    .height(34)
+                    .width(56)
+                    .margin(left: 8)
+                    .backgroundColor(UI_TOKENS.accent)
+                    .fontColor(0xFFFFFFFF)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onCreateGroup() })
+            }
+            .width(100.percent)
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+                TextInput(placeholder: "消费者名称", text: this.consumerInput)
+                    .fontSize(fsz(12))
+                    .height(34)
+                    .layoutWeight(1)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onConsumerInput(value) })
+                Button("读取新消息")
+                    .fontSize(fsz(11))
+                    .height(34)
+                    .width(96)
+                    .margin(left: 8)
+                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .fontColor(UI_TOKENS.accent)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onReadGroup() })
+            }
+            .width(100.percent)
+            .margin(top: 8)
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+                TextInput(placeholder: "消息 ID", text: this.pendingId)
+                    .fontSize(fsz(12))
+                    .height(34)
+                    .layoutWeight(1)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onPendingId(value) })
+                Button("确认")
+                    .fontSize(fsz(11))
+                    .height(34)
+                    .width(64)
+                    .margin(left: 6)
+                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .fontColor(UI_TOKENS.accent)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onAckPending() })
+                Button("认领")
+                    .fontSize(fsz(11))
+                    .height(34)
+                    .width(64)
+                    .margin(left: 6)
+                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .fontColor(UI_TOKENS.accent)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onClaimPending() })
+            }
+            .width(100.percent)
+            .margin(top: 8)
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+                Text(if (this.groupStatus.size > 0) { this.groupStatus } else { "查看消费组、pending 与 ACK" })
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .layoutWeight(1)
+                    .maxLines(2)
+                Text("刷新")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                    .padding(left: 8, right: 8)
+                    .onClick({ _ => this.onRefreshGroups() })
+                Text("pending")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                    .padding(left: 8)
+                    .onClick({ _ => this.onLoadPending() })
+            }
+            .width(100.percent)
+            .margin(top: 10)
+            .alignItems(VerticalAlign.Center)
+
+            Scroll() {
+                Column() {
+                    ForEach(this.groupLines,
+                        itemGenerator: { item: String, index: Int64 =>
+                            Text(item)
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .width(100.percent)
+                                .textAlign(TextAlign.Start)
+                                .margin(bottom: 4)
+                        },
+                        keyGenerator: { item: String, index: Int64 => "grp-${index}-${item}" })
+                }
+                .width(100.percent)
+                .alignItems(HorizontalAlign.Start)
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .margin(top: 8)
+            .align(Alignment.TopStart)
+        }
+        .width(100.percent)
+        .layoutWeight(1)
+        .alignItems(HorizontalAlign.Start)
+    }
+
+    @Builder
+    func streamBody() {
+        Column() {
+            Row() {
+                Column() {
+                    Text(if (this.streamSelected.size > 0) { this.streamSelected } else { "选择 stream key" })
+                        .fontSize(fsz(16))
+                        .fontColor(if (this.streamSelected.size > 0) { UI_TOKENS.textPrimary } else { UI_TOKENS.accent })
+                        .maxLines(1)
+                        .textOverflow(TextOverflow.Ellipsis)
+                    Text("${this.streamKeyLabels.size} 个 key")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .margin(top: 2)
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
+                .onClick({ _ => this.onLoadStreamKeys() })
+                Text("切换")
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.accent)
+                    .padding(8)
+                    .onClick({ _ => this.onLoadStreamKeys() })
+            }
+            .width(100.percent)
+            .padding(top: 8, bottom: 8)
+            .alignItems(VerticalAlign.Center)
+
+            Text(if (this.streamStatus.size > 0) {
+                this.streamStatus
+            } else {
+                "发现 ${this.streamKeyLabels.size} 个 stream key"
+            })
+                .fontSize(fsz(11))
+                .fontColor(UI_TOKENS.textTertiary)
+                .maxLines(2)
+
+            if (this.streamKeyLabels.size > 0) {
+                Scroll() {
+                    Row() {
+                        ForEach(this.streamKeyLabels,
+                            itemGenerator: { item: String, index: Int64 =>
+                                Text(item)
+                                    .fontSize(fsz(11))
+                                    .fontColor(UI_TOKENS.accent)
+                                    .padding(left: 8, right: 8, top: 4, bottom: 4)
+                                    .backgroundColor(UI_TOKENS.accentWash)
+                                    .borderRadius(6)
+                                    .margin(right: 6, top: 6)
+                                    .onClick({ _ => this.onSelectStream(index) })
+                            },
+                            keyGenerator: { item: String, index: Int64 => "sk-${index}-${item}" })
+                    }
+                }
+                .width(100.percent)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+            }
+
+            this.streamTabs()
+
+            if (this.streamView == "groups") {
+                this.groupPanel()
+            } else {
+            Row() {
+                Text("时间线 (${this.streamEntries.size})")
+                    .fontSize(fsz(12))
+                    .fontColor(if (this.streamSelected.size > 0) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                    .layoutWeight(1)
+                Text(if (this.streamCanMore) { "加载更多" } else { "定时跟随" })
+                    .fontSize(fsz(11))
+                    .fontColor(if (this.streamCanMore) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                    .onClick({ _ =>
+                        if (this.streamCanMore) {
+                            this.onLoadMoreStream()
+                        }
+                    })
+            }
+            .width(100.percent)
+            .padding(top: 10, bottom: 6)
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+                TextInput(placeholder: "追加字段，例如 f1=v1 f2=v2", text: this.streamFields)
+                    .fontSize(fsz(11))
+                    .height(32)
+                    .layoutWeight(1)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onStreamFields(value) })
+            }
+            .width(100.percent)
+
+            List() {
+                ForEach(this.streamEntries,
+                    itemGenerator: { item: String, index: Int64 =>
+                        ListItem() {
+                            Text(item)
+                                .fontSize(fsz(12))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .width(100.percent)
+                                .textAlign(TextAlign.Start)
+                                .padding(top: 6, bottom: 6)
+                        }
+                    },
+                    keyGenerator: { item: String, index: Int64 => "se-${index}-${item}" })
+                if (this.streamCanMore) {
+                    ListItem() {
+                        Button("加载更多")
+                            .fontSize(fsz(11))
+                            .height(32)
+                            .width(100.percent)
+                            .backgroundColor(UI_TOKENS.bgSurface)
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .borderRadius(8)
+                            .onClick({ _ => this.onLoadMoreStream() })
+                    }
+                    .margin(bottom: 4)
+                }
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .alignListItem(ListItemAlign.Start)
+            .margin(top: 6)
+            }
+
+            Row() {
+                TextInput(placeholder: "stream key", text: this.streamKeyInput)
+                    .fontSize(fsz(12))
+                    .height(36)
+                    .layoutWeight(1)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onChange({ value => this.onStreamKeyInput(value) })
+                Button("追加")
+                    .fontSize(fsz(11))
+                    .height(36)
+                    .width(64)
+                    .margin(left: 8)
+                    .backgroundColor(UI_TOKENS.accent)
+                    .fontColor(0xFFFFFFFF)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onXadd() })
+            }
+            .width(100.percent)
+            .padding(top: 8)
+            .alignItems(VerticalAlign.Center)
+        }
+        .width(100.percent)
+        .layoutWeight(1)
+        .padding(top: 12, right: 20, bottom: 14, left: 20)
+        .alignItems(HorizontalAlign.Start)
     }
 
     func build() {
         Column() {
-            this.tabBar()
+            this.modeTabs()
             if (this.tab == "sub") {
-                this.subBody()
+                this.channelMode()
             } else {
                 this.streamBody()
             }
         }
         .width(100.percent)
         .layoutWeight(1)
-        .padding(top: 14, right: 20, bottom: 14, left: 20)
         .alignItems(HorizontalAlign.Start)
+        .backgroundColor(UI_TOKENS.bgPage)
     }
 }
-
