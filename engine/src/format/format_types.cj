@@ -31,7 +31,7 @@ public const F_YAML: String = "yaml"
 /** 所有可手动切换的格式，界面据此区分「格式候选」与「值类型视图」。 */
 public let KNOWN_FORMATS: Array<String> = [
     F_TEXT, F_JSON, F_XML, F_HEX, F_BASE64, F_GZIP, F_ZLIB,
-    F_PNG, F_JPEG, F_PDF, F_JWT, F_URL, F_TIMESTAMP, F_BINARY
+    F_PNG, F_JPEG, F_PDF, F_JWT, F_URL, F_TIMESTAMP, F_BINARY, F_YAML
 ]
 
 /** 候选的类别：决定它在列表里的位置与是否算「类型结论」。 */

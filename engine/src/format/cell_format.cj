@@ -1,4 +1,4 @@
-package reddy_engine.format
+﻿package reddy_engine.format
 
 import std.collection.ArrayList
 import reddy_engine.text.utf8Encode
@@ -43,7 +43,7 @@ public func cellViewLabel(id: String): String {
         return "YAML"
     }
     if (id == F_HEX) {
-        return "Hex"
+        return "HEX"
     }
     if (id == F_BASE64) {
         return "Base64"

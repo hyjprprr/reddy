@@ -386,6 +386,11 @@ public class FormatController {
                 F_TEXT
             }
         }
+        // 结构化类型只做「探测结论 + 可选视图」：默认仍展示原文，
+        // 用户主动切到 JSON / YAML 才按对应格式排版与着色。
+        if (best.id == F_JSON || best.id == F_YAML) {
+            return F_TEXT
+        }
         return best.id
     }
 
@@ -452,12 +457,40 @@ public class FormatController {
             }
             let textIsJson = runeCount(text) > 0 && (text.toRuneArray()[0] == r'{' || text.toRuneArray()[0] == r'[')
             if (!parsed.ok || (parsed.top != J_OBJECT && parsed.top != J_ARRAY)) {
+                // JSON5：注释 / 单引号 / 无引号键 / 尾逗号。带注释时直接对原文高亮，
+                // 从结构上保证注释原样可见，而不是解析成树后丢掉。
+                let j5 = parseJson5(text)
+                if (j5.ok && (j5.top == J_OBJECT || j5.top == J_ARRAY)) {
+                    state.text = text
+                    state.rows = flattenJson(j5.node, 2000)
+                    state.lines = json5RichLines(text, 2000)
+                    state.note = appendNote(state.note,
+                        (if (json5HasComments(text)) { "JSON5（含注释）" } else { "JSON5" }) + "，" +
+                        (if (j5.top == J_OBJECT) {
+                            "对象 " + j5.node.size().toString() + " 个字段"
+                        } else {
+                            "数组 " + j5.node.size().toString() + " 项"
+                        }))
+                    return state
+                }
                 // 源值是 YAML 时先转成标准 JSON，再复用同一套树渲染，不显示报错
                 let asJson = yamlTextToJson(text)
                 if (runeCount(asJson) > 0) {
                     let fromYaml = parseJson(asJson)
                     if (fromYaml.ok && (fromYaml.top == J_OBJECT || fromYaml.top == J_ARRAY)) {
                         parsed = fromYaml
+                        // YAML 带注释时把注释搬到 JSON，改走原文高亮保住注释
+                        if (yamlHasComments(text)) {
+                            let withComments = injectKeyComments(asJson, false,
+                                collectKeyComments(text, true))
+                            state.text = withComments
+                            state.rows = flattenJson(fromYaml.node, 2000)
+                            state.lines = json5RichLines(withComments, 2000)
+                            state.note = appendNote(state.note,
+                                "YAML 已转换为 JSON（保留注释），JSON 树共 " +
+                                fromYaml.node.size().toString() + " 个顶层成员")
+                            return state
+                        }
                     }
                 }
             }
@@ -487,6 +520,48 @@ public class FormatController {
             return state
         }
 
+        if (state.format == F_YAML) {
+            let text = utf8Decode(limited)
+            let parsed = parseJson(text)
+            if (parsed.ok && (parsed.top == J_OBJECT || parsed.top == J_ARRAY)) {
+                let yaml = jsonNodeToYaml(parsed.node)
+                if (runeCount(yaml) > 0) {
+                    state.text = yaml
+                    state.lines = yamlRichLines(yaml, 2000)
+                    state.note = appendNote(state.note, "JSON 已转换为 YAML")
+                } else {
+                    state.text = text
+                    state.lines = yamlRichLines(text, 2000)
+                    state.note = appendNote(state.note, "JSON 转 YAML 失败，已按原文着色")
+                }
+                return state
+            }
+            // JSON5（含注释）：转成 YAML 时把注释搬过去，避免切视图后注释消失。
+            let j5 = parseJson5(text)
+            if (j5.ok && (j5.top == J_OBJECT || j5.top == J_ARRAY)) {
+                let yaml = jsonNodeToYaml(j5.node)
+                if (runeCount(yaml) > 0) {
+                    let withComments = if (json5HasComments(text)) {
+                        injectKeyComments(yaml, true, collectKeyComments(text, false))
+                    } else {
+                        yaml
+                    }
+                    state.text = withComments
+                    state.lines = yamlRichLines(withComments, 2000)
+                    state.note = appendNote(state.note, if (json5HasComments(text)) {
+                        "JSON5 已转换为 YAML（保留注释）"
+                    } else {
+                        "JSON5 已转换为 YAML"
+                    })
+                    return state
+                }
+            }
+            state.text = text
+            state.lines = yamlRichLines(text, 2000)
+            state.note = appendNote(state.note, "YAML 原文着色")
+            return state
+        }
+
         if (state.format == F_JWT) {
             let jwt = inspectJwt(utf8Decode(limited))
             if (jwt.valid) {
@@ -501,6 +576,8 @@ public class FormatController {
 
         // 文本 / XML / URL / 时间戳：原样显示，附上识别依据
         state.text = utf8Decode(limited)
+        // 文本视图也给行号，和 JSON/YAML 视图保持同一种阅读节奏。
+        state.lines = textRichLines(state.text, 2000)
         let best = bestCandidate(state.candidates)
         if (state.format == F_URL) {
             state.note = appendNote(state.note, "单行链接，点击可复制")
