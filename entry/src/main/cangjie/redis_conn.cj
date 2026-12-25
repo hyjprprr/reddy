@@ -4,6 +4,7 @@ import std.collection.ArrayList
 import stdx.net.tls.TlsClientConfig
 import ohos_app_cangjie_entry.host.*
 import reddy_engine.StreamEntry
+import reddy_engine.core.RespValue
 
 /*
  * 宿主层会话（reddy_host）的薄封装。
@@ -188,6 +189,19 @@ class RedisConn {
             i += 1
         }
         return this.run(command[0], args)
+    }
+
+    /** 批量执行并返回结构化 RESP 回包；值页按类型解码时使用。 */
+    func runBatch(commands: Array<Array<String>>): Array<RespValue> {
+        if (!this.connected) {
+            return Array<RespValue>()
+        }
+        try {
+            return executeRespBatchOnSession(this.sessionId, commands, this.timeoutMs)
+        } catch (err: Exception) {
+            this.lostConnection = true
+            return Array<RespValue>()
+        }
     }
 
     /** STRLEN；-1 表示键不存在或读取失败。 */

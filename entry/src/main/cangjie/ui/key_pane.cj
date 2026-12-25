@@ -1,22 +1,22 @@
-package ohos_app_cangjie_entry.ui
+﻿package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 import reddy_engine.{KEY_TREE_ROW_GROUP, KeyTreeRow, isExpanded}
+import reddy_engine.{actionsForType, canInspectCell, canAdd, addLabel, allowedViewTypes, W_ADD, W_UPDATE, W_REMOVE, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO}
+import reddy_engine.{REFRESH_PRESETS, refreshLabel, countdownText, parseRefreshSeconds}
+import reddy_engine.format.{CELL_VIEWS, cellViewLabel, cellHasStructure, cellSummary, renderCellValue, profileValue, ValueProfile, FormatState, ChainStep, RichLine, RichSegment, EF_RAW, EF_JSON, EF_YAML, BASE_RAW, BASE_COMPACT_JSON, BASE_PRETTY_JSON, BASE_YAML, detectBaseFormat, formatForEdit, serializeForSaveStrict, editorHighlightSegments, EditorFormatResult, R_KEY, R_STRING, R_NUMBER, R_BOOL, R_NULL, R_PUNCT, R_INDEX, R_COMMENT, R_BRACE, R_TEXT}
 
 
 /**
- * 键面板：SCAN 输入、列表 / 树两种模式、过滤、键列表、值预览。
- * 宽屏（双/三栏）：列表 320vp + 右侧预览并排。
- * 窄屏（单栏）：列表占满，选中键后在下方叠出预览区。
- */
+ * 键面板：SCAN 输入、列�?/ 树两种模式、过滤、键列表、值预览�? * 宽屏（双/三栏）：列表 320vp + 右侧预览并排�? * 窄屏（单栏）：列表占满，选中键后在下方叠出预览区�? */
 
 func keyTreeArrow(expanded: ArrayList<String>, item: KeyTreeRow): String {
     if (item.kind != KEY_TREE_ROW_GROUP) {
         return ""
     }
-    return if (isExpanded(expanded.toArray(), item.path)) { "▾" } else { "▸" }
+        return if (isExpanded(expanded.toArray(), item.path)) { "▸" } else { "▾" }
 }
 
 func keyTreeLabel(item: KeyTreeRow): String {
@@ -26,7 +26,12 @@ func keyTreeLabel(item: KeyTreeRow): String {
     return item.label
 }
 
-/** 列表行的类型标签；分页与过滤后 keys/keyTypes 同步重建，越界时留空。 */
+/** 列表行的类型标签；分页与过滤�?keys/keyTypes 同步重建，越界时留空�?*/
+/** 自动刷新预设档判定：自定义秒数不画勾选。 */
+func refreshIsPreset(seconds: Int64): Bool {
+    return REFRESH_PRESETS.contains(seconds)
+}
+
 func keyTypeAt(types: ArrayList<String>, index: Int64): String {
     if (index >= 0 && index < types.size) {
         return types[index]
@@ -34,7 +39,7 @@ func keyTypeAt(types: ArrayList<String>, index: Int64): String {
     return ""
 }
 
-/** 与 ArkTS KeyPane 的类型着色同一意图：用现有 token 区分 string/hash/list/set/zset/stream。 */
+/** �?ArkTS KeyPane 的类型着色同一意图：用现有 token 区分 string/hash/list/set/zset/stream�?*/
 func keyTypeColor(kind: String): Int64 {
     if (kind == "string") {
         return UI_TOKENS.accent
@@ -91,7 +96,34 @@ public class KeyPane {
     @Prop
     var previewBody: String
     @Prop
+    @Watch[onPreviewLinesChanged]
+    var previewLines: ArrayList<RichLine>
+    @Prop
     var previewNote: String
+    @Prop
+    var valueStructured: Bool
+    @Prop
+    var valueTypeId: String
+    @Prop
+    var valueRawType: String
+    @Prop
+    var valueViewCurrent: String
+    @Prop
+    var valueEpoch: Int64
+    @Prop
+    var valueColumns: ArrayList<String>
+    @Prop
+    var valueRows: ArrayList<ArrayList<String>>
+    @Prop
+    var valueRowIds: ArrayList<String>
+    @Prop
+    var valueText: String
+    @Prop
+    var valueNoteText: String
+    @Prop
+    var valueTotal: Int64
+    @Prop
+    var valueHasMore: Bool
     @Prop
     var previewFormat: String
     @Prop
@@ -114,6 +146,24 @@ public class KeyPane {
     var error: String
     @Prop
     var wide: Bool
+    /** 自动刷新：间隔来自设置中心，倒计时与暂停态由外壳逐秒推进。 */
+    @Prop
+    var refreshSeconds: Int64
+    @Prop
+    var refreshLeft: Int64
+    @Prop
+    var refreshPaused: Bool
+    /** 每次倒计时归零递增，触发刷新胶囊箭头顺时针转一圈。 */
+    @Prop
+    @Watch[onRefreshSpin]
+    var refreshSpinAt: Int64
+    @Prop
+    var onRefresh: () -> Unit
+    @Prop
+    var onSetRefresh: (Int64) -> Unit
+    /** 浮层开关状态：编辑/查看期间外壳暂停自动刷新，避免刷新覆盖草稿。 */
+    @Prop
+    var onOverlayState: (Bool) -> Unit
     @Prop
     var onPatternChange: (String) -> Unit
     @Prop
@@ -131,6 +181,8 @@ public class KeyPane {
     @Prop
     var onSwitchFormat: (String) -> Unit
     @Prop
+    var onSwitchView: (String) -> Unit
+    @Prop
     var onLoadAll: () -> Unit
     @Prop
     var onEditChange: (String) -> Unit
@@ -144,8 +196,152 @@ public class KeyPane {
     var onBack: () -> Unit
     @Prop
     var onClosePreview: () -> Unit
+    @Prop
+    var onValueWrite: (String, String, String, String, String, String) -> Unit
 
-    /** 树叶子行的类型：参考 rowOf 的第二行摘要，取自 KeyTreeRow.row。 */
+    /** 编辑弹窗状态�?*/
+    @State
+    @Watch[onModalChanged]
+    var editOpen: Bool = false
+
+    @State
+    var editKind: String = ""
+
+    @State
+    var editTitleText: String = ""
+
+    @State
+    var editFieldText: String = ""
+
+    @State
+    var editValueDraft: String = ""
+
+    @State
+    var editLatText: String = ""
+
+    @State
+    var editIndexText: String = ""
+
+    @State
+    var editNeedsField: Bool = false
+
+    @State
+    var editNeedsValue: Bool = true
+
+    @State
+    var editNeedsLat: Bool = false
+
+    @State
+    var editNeedsIndex: Bool = false
+
+    @State
+    var editRemove: Bool = false
+
+    @State
+    var editRowId: String = ""
+
+    /** 编辑原文与格式基线：保存时按打开时的结构还原。 */
+    @State
+    var editOriginal: String = ""
+
+    @State
+    var editBase: String = BASE_RAW
+
+    @State
+    var editFormat: String = EF_RAW
+
+    @State
+    var editFormatHint: String = ""
+
+    @State
+    var editStructured: Bool = false
+
+    /** 整键编辑（string/json 单值）与集合行编辑共用同一个浮层。 */
+    @State
+    var editWhole: Bool = false
+
+    /** 值页富文本树的折叠路径；换键/换视图后必须清空。 */
+    @State
+    var previewFolded: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var editHintText: String = ""
+
+    /** 查看弹窗状态（单元格内容）：格式管线与折叠路径都按原版重做。 */
+    @State
+    @Watch[onModalChanged]
+    var inspectOpen: Bool = false
+
+    @State
+    var inspectTitleText: String = ""
+
+    @State
+    var inspectRaw: String = ""
+
+    @State
+    var inspectFormatState: FormatState = FormatState()
+
+    @State
+    var inspectProfile: ValueProfile = ValueProfile()
+
+    @State
+    var inspectFolded: ArrayList<String> = ArrayList<String>()
+
+    /** 自动刷新下拉：预设档与自定义秒数。 */
+    @State
+    var refreshMenuOpen: Bool = false
+
+    @State
+    var refreshCustomOpen: Bool = false
+
+    @State
+    var refreshCustomText: String = ""
+
+    @State
+    var refreshCustomHint: String = ""
+
+    /** 刷新胶囊箭头角度：每次自动刷新累加 360，animateTo 顺时针转一圈。 */
+    @State
+    var refreshSpinAngle: Float32 = 0.0
+
+    /** 编辑区富文本控制器：按格式给每个片段上色，对齐参考版 RichEditor。 */
+    private let editController: RichEditorController = RichEditorController()
+    /** 程序化重建 span 期间跳过 onDidChange，避免回写草稿造成抖动。 */
+    private var editSpansWriting: Bool = false
+
+    /** 左滑返回键页：记录按下起点，抬起时按水平位移判定�?*/
+    @State
+    var swipeStartX: Float64 = 0.0
+
+    @State
+    var swipeStartY: Float64 = 0.0
+
+    @State
+    var swipeTracking: Bool = false
+
+    /** 左滑（负向水平位移）超过阈值且纵向位移小，则退回键页�?*/
+    private func onValueSwipe(event: TouchEvent): Unit {
+        if (event.touches.size == 0) {
+            return
+        }
+        let touch = event.touches[0]
+        if (touch.touchType == TouchType.Down) {
+            this.swipeStartX = touch.screenX
+            this.swipeStartY = touch.screenY
+            this.swipeTracking = true
+        } else if (touch.touchType == TouchType.Up && this.swipeTracking) {
+            this.swipeTracking = false
+            let dx = touch.screenX - this.swipeStartX
+            let dy = touch.screenY - this.swipeStartY
+            if (dx < -70.0 && (if (dy < 0.0) { -dy } else { dy }) < 70.0) {
+                this.onClosePreview()
+            }
+        } else if (touch.touchType == TouchType.Cancel) {
+            this.swipeTracking = false
+        }
+    }
+
+    /** 树叶子行的类型：参�?rowOf 的第二行摘要，取�?KeyTreeRow.row�?*/
     private func treeLeafType(item: KeyTreeRow): String {
         match (item.row) {
             case Some(r) => return r.typeId
@@ -153,12 +349,12 @@ public class KeyPane {
         }
     }
 
-    /** 目录是否展开：绑定层 isExpanded 要 Array，这里统一转换。 */
+    /** 目录是否展开：绑定层 isExpanded �?Array，这里统一转换�?*/
     private func isGroupOpen(path: String): Bool {
         return isExpanded(this.expanded.toArray(), path)
     }
 
-    /** 值页元信息行：类型 · TTL · 编码（缺项自动省略）。 */
+    /** 值页元信息行：类�?· TTL · 编码（缺项自动省略）�?*/
     private func metaText(): String {
         var out = this.previewType
         if (this.previewTtl.size > 0) {
@@ -171,7 +367,63 @@ public class KeyPane {
     }
 
     func onKeysChanged(): Unit {
-        // 列表改用 Scroll+ForEach 直接读 @Prop keys，无需同步数据源。
+        // 列表改用 Scroll+ForEach 直接渲染 @Prop keys，无需同步数据源。
+    }
+
+    /** 编辑/查看浮层开关：通知外壳暂停或恢复自动刷新。 */
+    func onModalChanged(): Unit {
+        this.onOverlayState(this.editOpen || this.inspectOpen)
+    }
+
+    /** 倒计时归零：刷新胶囊箭头顺时针转一圈，提示已发起一次自动刷新。 */
+    func onRefreshSpin(): Unit {
+        getUIContext().animateTo(AnimateParam(duration: 650, curve: Curve.EaseInOut), { =>
+            this.refreshSpinAngle = this.refreshSpinAngle + Float32(360.0)
+        })
+    }
+
+    /** 换键或换视图后行集合整体替换，旧折叠路径失效。 */
+    func onPreviewLinesChanged(): Unit {
+        if (this.previewFolded.size > 0) {
+            this.previewFolded = ArrayList<String>()
+        }
+    }
+
+    private func isPreviewFolded(path: String): Bool {
+        return this.previewFolded.contains(path)
+    }
+
+    private func togglePreviewFold(path: String): Unit {
+        let next = ArrayList<String>()
+        var found = false
+        for (item in this.previewFolded) {
+            if (item == path) {
+                found = true
+            } else {
+                next.add(item)
+            }
+        }
+        if (!found) {
+            next.add(path)
+        }
+        this.previewFolded = next
+    }
+
+    private func previewVisibleLines(): ArrayList<RichLine> {
+        let out = ArrayList<RichLine>()
+        for (line in this.previewLines) {
+            var hidden = false
+            for (parent in line.parents) {
+                if (this.isPreviewFolded(parent)) {
+                    hidden = true
+                    break
+                }
+            }
+            if (!hidden) {
+                out.add(line)
+            }
+        }
+        return out
     }
 
     func onTreeChanged(): Unit {
@@ -179,10 +431,7 @@ public class KeyPane {
     }
 
     /**
-     * 展开集合单独带 @Watch：绑定层按声明顺序逐个套用 @Prop，treeItems 先应用
-     * 并触发重绘时 expanded 还是旧值，箭头/图标会停在收起态（实机复现）。
-     * 给 expanded 挂个空的 @Watch，值落地后再排一次重绘，才能拿到新状态。
-     */
+     * 展开集合单独挂 @Watch；值落地后再排一次重绘，才能拿到新状态。 */
     func onExpandedChanged(): Unit {
     }
 
@@ -286,7 +535,7 @@ public class KeyPane {
 
     @Builder
     func flatKeyList() {
-        // 绑定层问题：ListItem 的自定义子树在 doDeepRender 会抛 NoneValueException，
+        // 绑定层问题：ListItem 的自定义子树在 doDeepRender 会抛 NoneValueException。
         // 列表改用 Scroll + Column 内联行（与 ConnPane 一致）。
         Scroll() {
             Column() {
@@ -348,7 +597,7 @@ public class KeyPane {
                     itemGenerator: { item: KeyTreeRow, index: Int64 =>
                         if (item.kind == KEY_TREE_ROW_GROUP) {
                             Row(space: 8) {
-                                // 与连接页 FolderIcon 同一套几何/配色（ShellParts.ets:923）：
+                                // 与连接页 FolderIcon 同一套几�?配色（ShellParts.ets:923）：
                                 // 19x15 蓝色剪影，展开时主体变矮露出浅色内页。
                                 Stack(alignContent: Alignment.TopStart) {
                                     Column()
@@ -456,7 +705,7 @@ public class KeyPane {
                         }
                     },
                     keyGenerator: { item: KeyTreeRow, index: Int64 =>
-                        // 展开态不进 key：节点重建的话开合旋转动画就没了；
+                        // 展开态不改 key：节点重建的话开合旋转动画就没了。
                         // 展开变化由 @Prop expanded 的重绘驱动属性更新。
                         if (item.kind == KEY_TREE_ROW_GROUP) {
                             item.kind + item.path + item.count.toString()
@@ -503,8 +752,8 @@ public class KeyPane {
             if (this.error.size > 0 && !this.loading) {
                 this.keyEmptyState("⚠", "键列表没加载出来", this.error, true)
             } else {
-                this.keyEmptyState("⌗", if (this.loading) { "正在扫描键…" } else { "这里还没有键" },
-                    if (this.loading) { "正在向服务端分页拉取键名，请稍候。" } else {
+                this.keyEmptyState("⌘", if (this.loading) { "正在扫描键…" } else { "这里还没有键" },
+                    if (this.loading) { "正在向服务端分页拉取键名，请稍候…" } else {
                         "换一个过滤条件，或连上实例后点「刷新」重新扫描。"
                     }, false)
             }
@@ -536,9 +785,431 @@ public class KeyPane {
         }
     }
 
+    /** 类型能力：新�?/ 行编�?/ 行删除�?*/
+    private func capsRowEdit(): Bool {
+        return actionsForType(this.valueTypeId).rowEdit
+    }
+
+    private func capsRowRemove(): Bool {
+        return actionsForType(this.valueTypeId).rowRemove
+    }
+
+    private func rowLastCell(cells: ArrayList<String>): String {
+        return if (cells.size > 0) { cells[cells.size - 1] } else { "" }
+    }
+
+    private func editHintFor(t: String, kind: String): String {
+        if (t == T_ZSET) {
+            return "分值：ZADD 使用字符串原样提交，避免浮点精度改写。"
+        }
+        if (t == T_GEO) {
+            return "经纬度：GEOADD 依次为 经度、纬度、成员；成员用 geohash 存储。"
+        }
+        if (t == T_BITMAP) {
+            return "位偏移与值（0/1）：SETBIT 写入单个位，位偏移从 0 起。"
+        }
+        if (t == T_SET && kind == W_UPDATE) {
+            return "新成员：保存时先 SREM 旧成员再 SADD 新成员。"
+        }
+        if (t == T_STREAM && kind == W_ADD) {
+            return "消息字段名与值：消息 ID 由服务端生成。"
+        }
+        return ""
+    }
+
+    /** 单值键（string/json）的编辑入口：与集合行编辑分开，不共用字段名。 */
+    private func openWholeEdit(): Unit {
+        this.editWhole = true
+        this.editOpen = true
+        this.editKind = ""
+        this.editTitleText = "编辑键值"
+        this.editRemove = false
+        this.editRowId = ""
+        this.editFieldText = ""
+        this.editLatText = ""
+        this.editIndexText = ""
+        this.editNeedsField = false
+        this.editNeedsLat = false
+        this.editNeedsIndex = false
+        this.editNeedsValue = true
+        this.editStructured = true
+        this.editValueDraft = this.editText
+        this.editOriginal = this.editText
+        this.editBase = detectBaseFormat(this.editText)
+        this.editFormat = EF_RAW
+        this.editFormatHint = ""
+        this.editHintText = ""
+    }
+
+    /** 打开「新增」弹窗，按类型决定需要哪些输入框。 */
+    private func openAdd(): Unit {
+        let t = this.valueTypeId
+        this.editWhole = false
+        this.editKind = W_ADD
+        this.editTitleText = "新增" + addLabel(t)
+        this.editFieldText = ""
+        this.editValueDraft = ""
+        this.editLatText = ""
+        this.editIndexText = ""
+        this.editRemove = false
+        this.editRowId = ""
+        this.editNeedsIndex = false
+        this.editNeedsLat = false
+        this.editNeedsValue = true
+        this.editOriginal = ""
+        this.editBase = BASE_RAW
+        this.editFormat = EF_RAW
+        this.editFormatHint = ""
+        this.editHintText = ""
+        // 与参考版一致：只对无附加维度的类型开放结构化编辑。
+        this.editStructured = t != T_ZSET && t != T_GEO && t != T_BITMAP
+        // hash 字段 / stream 字段名 / zset 成员需要名字框；set 成员直接填在值里。
+        this.editNeedsField = t == T_HASH || t == T_STREAM || t == T_ZSET
+        if (t == T_GEO) {
+            this.editNeedsField = true
+            this.editNeedsLat = true
+        } else if (t == T_BITMAP) {
+            this.editNeedsIndex = true
+        }
+        this.editHintText = this.editHintFor(t, this.editKind)
+        this.editOpen = true
+    }
+
+    /** 打开「编辑」弹窗：按类型预填字段与当前值。 */
+    private func openRowEdit(rowIdx: Int64): Unit {
+        if (rowIdx < 0 || rowIdx >= this.valueRows.size) {
+            return
+        }
+        let cells = this.valueRows[rowIdx]
+        let rowId = if (rowIdx < this.valueRowIds.size) { this.valueRowIds[rowIdx] } else { "" }
+        let last = this.rowLastCell(cells)
+        let t = this.valueTypeId
+        this.editWhole = false
+        this.editKind = W_UPDATE
+        this.editTitleText = "编辑 " + rowId
+        this.editRemove = false
+        this.editRowId = rowId
+        this.editLatText = ""
+        this.editIndexText = ""
+        this.editNeedsLat = false
+        this.editNeedsIndex = false
+        this.editNeedsField = false
+        this.editNeedsValue = true
+        this.editFieldText = ""
+        this.editValueDraft = last
+        this.editOriginal = last
+        this.editBase = detectBaseFormat(last)
+        this.editFormat = EF_RAW
+        this.editFormatHint = ""
+        this.editHintText = ""
+        // 与参考版一致：集合类型的普通成员走结构化编辑（原文 / JSON / YAML），
+        // zset 分值、geo 经纬度、bitmap 位值这类附加维度仍用单行输入。
+        this.editStructured = t != T_ZSET && t != T_GEO && t != T_BITMAP
+        if (t == T_HASH) {
+            this.editFieldText = rowId
+            this.editNeedsField = false
+        } else if (t == T_LIST) {
+            this.editIndexText = rowId
+            this.editNeedsIndex = true
+        } else if (t == T_SET) {
+            this.editFieldText = rowId
+            this.editNeedsField = false
+        } else if (t == T_ZSET) {
+            this.editFieldText = rowId
+            this.editNeedsField = false
+        } else if (t == T_GEO) {
+            // geo 行：[成员, 经度, 纬度]。
+            this.editFieldText = if (cells.size > 0) { cells[0] } else { rowId }
+            this.editValueDraft = if (cells.size > 1) { cells[1] } else { "" }
+            this.editLatText = if (cells.size > 2) { cells[2] } else { "" }
+            this.editNeedsField = false
+            this.editNeedsLat = true
+        } else if (t == T_BITMAP) {
+            // 位行：行 id 当作位偏移，值填 0/1。
+            this.editIndexText = rowId
+            this.editValueDraft = "1"
+            this.editNeedsIndex = true
+        }
+        this.editHintText = this.editHintFor(t, this.editKind)
+        this.editOpen = true
+    }
+
+    /** 打开「删除」确认：按类型决定交给写命令的字�?值�?*/
+    private func openRowRemove(rowIdx: Int64): Unit {
+        if (rowIdx < 0 || rowIdx >= this.valueRows.size) {
+            return
+        }
+        let cells = this.valueRows[rowIdx]
+        let rowId = if (rowIdx < this.valueRowIds.size) { this.valueRowIds[rowIdx] } else { "" }
+        let last = this.rowLastCell(cells)
+        let t = this.valueTypeId
+        this.editWhole = false
+        this.editKind = W_REMOVE
+        this.editTitleText = "删除"
+        this.editRemove = true
+        this.editRowId = rowId
+        this.editNeedsField = false
+        this.editNeedsValue = false
+        this.editNeedsLat = false
+        this.editNeedsIndex = false
+        this.editFieldText = ""
+        this.editValueDraft = ""
+        if (t == T_HASH || t == T_ZSET || t == T_GEO) {
+            // HDEL / ZREM 用字段名或成员（行 id）。
+            this.editFieldText = rowId
+        } else if (t == T_STREAM) {
+            // XDEL 用消息 id。
+            this.editValueDraft = rowId
+        } else if (t == T_BITMAP) {
+            // SETBIT 置 0：位偏移走行 id（写时 op.index）。
+            this.editIndexText = rowId
+            this.editValueDraft = rowId
+        } else {
+            // list LREM / set SREM 用元素值。
+            this.editValueDraft = last
+        }
+        this.editOpen = true
+    }
+
+    private func commitEdit(): Unit {
+        var payload = this.editValueDraft
+        if (this.editStructured && !this.editRemove) {
+            // 保存只提交纯文本，并按打开时的基线还原成原结构。
+            let result = serializeForSaveStrict(payload, this.editBase, this.editFormat)
+            if (!result.ok) {
+                this.editFormatHint = result.message
+                return
+            }
+            payload = result.text
+        }
+        this.editOpen = false
+        if (this.editWhole) {
+            this.onEditChange(payload)
+            this.onSaveEdit()
+            return
+        }
+        this.onValueWrite(this.editKind, this.editFieldText, payload, this.editLatText, this.editIndexText,
+            this.editRowId)
+    }
+
+    /** 切换编辑视图格式：JSON / YAML 只是编辑期视图，不改变基线。 */
+    private func applyEditFormat(target: String): Unit {
+        var previous = this.editValueDraft
+        if (this.editFormat != EF_RAW && target == EF_RAW) {
+            previous = this.editOriginal
+        }
+        let result = formatForEdit(if (target == EF_RAW) { this.editOriginal } else { previous }, target)
+        this.editFormatHint = result.message
+        if (result.ok) {
+            this.editValueDraft = result.text
+            this.editFormat = target
+            this.rebuildEditSpans()
+        }
+    }
+
+    /** 按当前编辑格式重刷着色片段；清空+重建，切换视图后立即生效。 */
+    private func rebuildEditSpans(): Unit {
+        this.editSpansWriting = true
+        this.editController.deleteSpans(start: 0, end: 1000000)
+        for (segment in editorHighlightSegments(this.editValueDraft, this.editFormat)) {
+            let style = RichEditorTextStyle(
+                fontColor: this.segmentColor(segment.role),
+                fontSize: fsz(11),
+                fontFamily: "HarmonyOS Sans Mono"
+            )
+            this.editController.addTextSpan(content: segment.text, options: RichEditorTextSpanOptions(style: style))
+        }
+        this.editSpansWriting = false
+        this.editController.setCaretOffset(0)
+    }
+
+    /** 把编辑器里的 span 文本拼回草稿，保存与格式切换都读这份纯文本。 */
+    private func editorPlainText(): String {
+        let sb = StringBuilder()
+        for (span in this.editController.getSpans(start: 0, end: 1000000)) {
+            match (span) {
+                case textSpan: RichEditorTextSpanResult => sb.append(textSpan.value)
+                case _ => ()
+            }
+        }
+        return sb.toString()
+    }
+
+    private func onEditorDidChange(): Unit {
+        if (this.editSpansWriting) {
+            return
+        }
+        this.editValueDraft = this.editorPlainText()
+    }
+
+    /** 自动刷新菜单：选择预设档后立即写回设置并收起。 */
+    private func chooseRefresh(seconds: Int64): Unit {
+        this.refreshMenuOpen = false
+        this.refreshCustomOpen = false
+        this.refreshCustomHint = ""
+        this.onSetRefresh(seconds)
+    }
+
+    private func commitCustomRefresh(): Unit {
+        let seconds = parseRefreshSeconds(this.refreshCustomText)
+        let trimmed = this.refreshCustomText.trimAscii()
+        if (trimmed.size == 0 || seconds <= 0 || trimmed != seconds.toString()) {
+            this.refreshCustomHint = "请输入 1-3600 的整数秒"
+            return
+        }
+        this.chooseRefresh(seconds)
+    }
+
+    /** 打开查看浮层：与参考版一致，先做一次基础画像，再按文本视图渲染。 */
+    private func openInspect(title: String, body: String): Unit {
+        this.inspectTitleText = title
+        this.inspectRaw = body
+        this.inspectProfile = profileValue(body)
+        this.inspectFormatState = renderCellValue(body, "", -1)
+        this.inspectFolded = ArrayList<String>()
+        this.inspectOpen = true
+    }
+
+    private func isInspectFolded(path: String): Bool {
+        return this.inspectFolded.contains(path)
+    }
+
+    private func toggleInspectFold(path: String): Unit {
+        let next = ArrayList<String>()
+        var found = false
+        for (item in this.inspectFolded) {
+            if (item == path) {
+                found = true
+            } else {
+                next.add(item)
+            }
+        }
+        if (!found) {
+            next.add(path)
+        }
+        this.inspectFolded = next
+    }
+
+    /** 折叠后的可见行：父路径被折叠的行整行隐藏。 */
+    private func inspectVisibleLines(): ArrayList<RichLine> {
+        let out = ArrayList<RichLine>()
+        for (line in this.inspectFormatState.lines) {
+            var hidden = false
+            for (parent in line.parents) {
+                if (this.isInspectFolded(parent)) {
+                    hidden = true
+                    break
+                }
+            }
+            if (!hidden) {
+                out.add(line)
+            }
+        }
+        return out
+    }
+
+    /** 富文本语义色：沿用现有 token 中最接近原版 code_* 的一组。 */
+    private func segmentColor(role: String): Int64 {
+        if (role == R_KEY) {
+            return UI_TOKENS.accent
+        }
+        if (role == R_STRING) {
+            return UI_TOKENS.success
+        }
+        if (role == R_NUMBER) {
+            return UI_TOKENS.warn
+        }
+        if (role == R_BOOL) {
+            return UI_TOKENS.danger
+        }
+        if (role == R_NULL) {
+            return UI_TOKENS.textTertiary
+        }
+        if (role == R_INDEX) {
+            return UI_TOKENS.accent
+        }
+        if (role == R_BRACE) {
+            return UI_TOKENS.textSecondary
+        }
+        if (role == R_COMMENT) {
+            return UI_TOKENS.textTertiary
+        }
+        if (role == R_PUNCT) {
+            return UI_TOKENS.textSecondary
+        }
+        return UI_TOKENS.textPrimary
+    }
+
+    private func inspectLinesList(): ArrayList<RichLine> {
+        return this.inspectVisibleLines()
+    }
+
+    private func segmentsList(line: RichLine): ArrayList<RichSegment> {
+        let out = ArrayList<RichSegment>()
+        for (segment in line.segments) {
+            out.add(segment)
+        }
+        return out
+    }
+
+    private func cellViewsList(): ArrayList<String> {
+        let out = ArrayList<String>()
+        for (id in CELL_VIEWS) {
+            out.add(id)
+        }
+        return out
+    }
+
+    private func chainStepsList(): ArrayList<ChainStep> {
+        let out = ArrayList<ChainStep>()
+        for (step in this.inspectFormatState.steps) {
+            out.add(step)
+        }
+        return out
+    }
+
+    private func switchInspectFormat(id: String): Unit {
+        this.inspectFolded = ArrayList<String>()
+        this.inspectFormatState = renderCellValue(this.inspectRaw, id, this.inspectFormatState.layer)
+    }
+
+    private func selectInspectLayer(layer: Int64): Unit {
+        this.inspectFolded = ArrayList<String>()
+        this.inspectFormatState = renderCellValue(this.inspectRaw, "", layer)
+    }
+
+    /** 值页大小/体积行：集合「共 N 项」，单值用 viewer 的体积摘要。 */
+    private func valueMetaLine(): String {
+        var parts = ArrayList<String>()
+        if (this.valueStructured) {
+            if (this.valueTotal >= 0) {
+                parts.add("体积 " + this.valueTotal.toString() + " 项")
+            }
+        } else if (this.previewSize.size > 0) {
+            parts.add(this.previewSize)
+        }
+        if (this.previewEncoding.size > 0) {
+            parts.add("编码 " + this.previewEncoding)
+        }
+        var out = ""
+        for (part in parts) {
+            if (out.size > 0) {
+                out = out + " · "
+            }
+            out = out + part
+        }
+        return out
+    }
+
     @Builder
-    func keyPreviewBody() {
-        Row(space: 8) {
+    func valueHeader() {
+        Row(space: 6) {
+            Text("‹")
+                .fontSize(fsz(24))
+                .fontColor(UI_TOKENS.accent)
+                .width(30)
+                .textAlign(TextAlign.Center)
+                .onClick({ _ => this.onClosePreview() })
             Text(this.selectedKey)
                 .fontSize(fsz(12.5))
                 .fontWeight(FontWeight.Medium)
@@ -546,13 +1217,62 @@ public class KeyPane {
                 .layoutWeight(1)
                 .maxLines(1)
                 .textOverflow(TextOverflow.Ellipsis)
-            Text(if (this.previewKind.size > 0) { this.previewKind } else { "value" })
+            Text(if (this.valueStructured) { this.valueTypeId } else { this.previewKind })
                 .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textSecondary)
                 .padding(left: 6, right: 6, top: 2, bottom: 2)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(4)
-            Text(if (this.readOnly) { "只读" } else { "可写" })
+            if (this.previewTtl.size > 0) {
+                Text(this.previewTtl)
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .maxLines(1)
+            }
+            // 刷新胶囊：整块点击直接展开频率菜单，手动刷新作为菜单第一项。
+            Row(space: 4) {
+                Text("↻")
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.accent)
+                    .rotate(angle: this.refreshSpinAngle)
+                Text(countdownText(this.refreshSeconds, this.refreshLeft, this.refreshPaused))
+                    .fontSize(fsz(9))
+                    .fontColor(UI_TOKENS.accent)
+                    .width(26)
+                    .textAlign(TextAlign.Center)
+                ActionGlyph(kind: "chevronDown", size: 10, color: UI_TOKENS.textSecondary)
+            }
+            .height(24)
+            .padding(left: 6, right: 5)
+            .borderRadius(6)
+            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+            .borderWidth(1)
+            .borderColor(UI_TOKENS.border)
+            .onClick({ _ =>
+                this.refreshCustomOpen = false
+                this.refreshCustomHint = ""
+                this.refreshMenuOpen = !this.refreshMenuOpen
+            })
+            // 单值键单独给编辑入口：正文只读展示，避免把整段值塞在输入框里。
+            if (!this.readOnly && this.previewEditable) {
+                Row() {
+                    ActionGlyph(kind: "pencil", size: 15, color: UI_TOKENS.accent)
+                }
+                .width(26)
+                .height(26)
+                .justifyContent(FlexAlign.Center)
+                .onClick({ _ => this.openWholeEdit() })
+            }
+            if (!this.readOnly && canAdd(this.valueTypeId)) {
+                Row() {
+                    ActionGlyph(kind: "plus", size: 16, color: UI_TOKENS.accent)
+                }
+                .width(26)
+                .height(26)
+                .justifyContent(FlexAlign.Center)
+                .onClick({ _ => this.openAdd() })
+            }
+            Text(if (this.readOnly) { "只读" } else { "读写" })
                 .fontSize(fsz(10))
                 .fontColor(if (this.readOnly) { UI_TOKENS.warn } else { UI_TOKENS.accent })
                 .padding(left: 6, right: 6, top: 2, bottom: 2)
@@ -563,96 +1283,808 @@ public class KeyPane {
                 Text("删除")
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.danger)
-                    .padding(left: 8)
+                    .padding(left: 4)
                     .onClick({ _ => this.onDeleteKey() })
             }
-            Text("✕")
-                .fontSize(fsz(14))
-                .fontColor(UI_TOKENS.textTertiary)
-                .padding(left: 10)
-                .onClick({ _ => this.onClosePreview() })
         }
         .width(100.percent)
+        .height(38)
         .alignItems(VerticalAlign.Center)
-        if (this.metaText().size > 0) {
-            Text(this.metaText())
+        if (this.valueMetaLine().size > 0) {
+            Text(this.valueMetaLine())
                 .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 6)
+                .margin(top: 4, bottom: 4)
                 .width(100.percent)
                 .textAlign(TextAlign.Start)
         }
-        Divider()
-            .color(UI_TOKENS.border)
-            .strokeWidth(1)
-            .margin(top: 8)
-        if (this.formatLabels.size > 0) {
-            Scroll() {
-                Row() {
-                    ForEach(this.formatLabels,
-                        itemGenerator: { label: String, index: Int64 =>
-                            Button(label)
-                                .fontSize(fsz(11))
-                                .height(28)
-                                .margin(right: 6)
-                                .backgroundColor(if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-                                .fontColor(if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                                .borderRadius(8)
-                                .onClick({ _ => this.onSwitchFormat(this.formatIds[index]) })
+    }
+
+    /** 集合类型的表格：列头 + 每行单元格，行尾「操作」列与可查看单元格的「查看」入口�?*/
+    @Builder
+    func valueTable() {
+        Scroll() {
+            Column() {
+                Row(space: 4) {
+                    ForEach(this.valueColumns,
+                        itemGenerator: { column: String, index: Int64 =>
+                            Text(column)
+                                .fontSize(fsz(10))
+                                .fontWeight(FontWeight.Medium)
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .layoutWeight(1)
+                                .maxLines(1)
+                                .textOverflow(TextOverflow.Ellipsis)
                         },
-                        keyGenerator: { label: String, index: Int64 => label + index.toString() })
+                        keyGenerator: { column: String, index: Int64 => "h" + column + index.toString() })
+                    if (!this.readOnly && (this.capsRowEdit() || this.capsRowRemove())) {
+                        Text("操作")
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .width(56)
+                            .textAlign(TextAlign.End)
+                    }
+                }
+                .width(100.percent)
+                .height(28)
+                .padding(left: 8, right: 8)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                ForEach(this.valueRows,
+                    itemGenerator: { row: ArrayList<String>, rowIndex: Int64 =>
+                        Row(space: 4) {
+                            ForEach(row,
+                                itemGenerator: { cell: String, index: Int64 =>
+                                    Row(space: 2) {
+                                        // 与参考版一致：结构化单元格只显示类型摘要，
+                                        // 完整内容留给「查看」浮层，避免整段 JSON 撑爆表格。
+                                        Text(if (cellHasStructure(cell)) { cellSummary(cell) } else { cell })
+                                            .fontSize(fsz(11))
+                                            .fontColor(if (index == 0) { UI_TOKENS.accent } else { UI_TOKENS.textPrimary })
+                                            .layoutWeight(1)
+                                            .maxLines(1)
+                                            .textOverflow(TextOverflow.Ellipsis)
+                                        if (canInspectCell(this.valueTypeId, index, cell)) {
+                                            Row() {
+                                                ActionGlyph(kind: "eye", size: 15, color: UI_TOKENS.accent)
+                                            }
+                                            .width(20)
+                                            .height(20)
+                                            .justifyContent(FlexAlign.Center)
+                                            .onClick({ _ =>
+                                                let rowId = if (rowIndex < this.valueRowIds.size) {
+                                                    this.valueRowIds[rowIndex]
+                                                } else {
+                                                    ""
+                                                }
+                                                let label = if (index < this.valueColumns.size) {
+                                                    this.valueColumns[index]
+                                                } else {
+                                                    "值"
+                                                }
+                                                this.openInspect(label + " · " + rowId, cell)
+                                            })
+                                        }
+                                    }
+                                    .layoutWeight(1)
+                                },
+                                keyGenerator: { cell: String, index: Int64 => "c" + this.valueEpoch.toString() + rowIndex.toString() + index.toString() + (if (cellHasStructure(cell)) { cellSummary(cell) } else { cell }) })
+                            if (!this.readOnly && (this.capsRowEdit() || this.capsRowRemove())) {
+                                Row(space: 10) {
+                                    if (this.capsRowEdit()) {
+                                        Row() {
+                                            ActionGlyph(kind: "pencil", size: 15, color: UI_TOKENS.accent)
+                                        }
+                                        .width(22)
+                                        .height(22)
+                                        .justifyContent(FlexAlign.Center)
+                                        .onClick({ _ => this.openRowEdit(rowIndex) })
+                                    }
+                                    if (this.capsRowRemove()) {
+                                        Row() {
+                                            ActionGlyph(kind: "trash", size: 15, color: UI_TOKENS.danger)
+                                        }
+                                        .width(22)
+                                        .height(22)
+                                        .justifyContent(FlexAlign.Center)
+                                        .onClick({ _ => this.openRowRemove(rowIndex) })
+                                    }
+                                }
+                                .width(56)
+                                .justifyContent(FlexAlign.End)
+                            }
+                        }
+                        .width(100.percent)
+                        .padding(left: 8, right: 8, top: 7, bottom: 7)
+                        .borderWidth(EdgeWidths(bottom: 1))
+                        .borderColor(UI_TOKENS.border)
+                    },
+                    keyGenerator: { row: ArrayList<String>, rowIndex: Int64 => "r" + this.valueEpoch.toString() + "-" + rowIndex.toString() })
+            }
+            .width(100.percent)
+            .alignItems(HorizontalAlign.Start)
+        }
+        .width(100.percent)
+        .layoutWeight(1)
+        .align(Alignment.TopStart)
+        .scrollBar(BarState.Auto)
+    }
+
+    /** 编辑/新增弹窗：沿用参考版 ModalCard 结构（头部 / 限高滚动 / 尾栏）。 */
+    @Builder
+    func valueEditModal() {
+        Stack(alignContent: Alignment.Center) {
+            // 编辑草稿不能被误触丢失：遮罩不响应点击（dismissible=false）。
+            Column()
+                .width(100.percent)
+                .height(100.percent)
+                .backgroundColor(0x66000000)
+            Column() {
+                Row(space: 8) {
+                    Text(this.editTitleText)
+                        .fontSize(fsz(13))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow(TextOverflow.Ellipsis)
+                    Row() {
+                        ActionGlyph(kind: "xmark", size: 16, color: UI_TOKENS.textSecondary)
+                    }
+                    .width(32)
+                    .height(32)
+                    .justifyContent(FlexAlign.Center)
+                    .onClick({ _ => this.editOpen = false })
+                }
+                .width(100.percent)
+                .height(48)
+                .alignItems(VerticalAlign.Center)
+                Scroll() {
+                    Column(space: 10) {
+                        // 参考版把完整键路径放在标题下方，确认写入目标。
+                        Text(this.selectedKey)
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .width(100.percent)
+                            .maxLines(1)
+                            .textOverflow(TextOverflow.Ellipsis)
+                        if (this.editHintText.size > 0) {
+                            Text(this.editHintText)
+                                .fontSize(fsz(10))
+                                .fontColor(UI_TOKENS.textTertiary)
+                                .width(100.percent)
+                        }
+                        if (this.editNeedsField) {
+                            FloatField(label: "成员 / 字段名", initial: this.editFieldText,
+                                onValue: { v => this.editFieldText = v })
+                        }
+                        if (this.editNeedsLat) {
+                            Row(space: 8) {
+                                Column() {
+                                    FloatField(label: "经度", initial: this.editValueDraft,
+                                        onValue: { v => this.editValueDraft = v })
+                                }
+                                .layoutWeight(1)
+                                Column() {
+                                    FloatField(label: "纬度", initial: this.editLatText,
+                                        onValue: { v => this.editLatText = v })
+                                }
+                                .layoutWeight(1)
+                            }
+                            .width(100.percent)
+                        }
+                        if (this.editRemove) {
+                            Text("将删除：" +
+                                (if (this.editFieldText.size > 0) { this.editFieldText } else { this.editValueDraft }))
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .width(100.percent)
+                                .padding(10)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                .borderWidth(1)
+                                .borderColor(UI_TOKENS.border)
+                                .borderRadius(8)
+                        } else if (this.editStructured) {
+                            // 原文 / JSON / YAML 三个格式页签：只影响编辑视图，保存仍按基线还原。
+                            Row(space: 6) {
+                                Text("原文")
+                                    .fontSize(fsz(11))
+                                    .height(28)
+                                    .padding(left: 10, right: 10)
+                                    .borderRadius(7)
+                                    .fontColor(if (this.editFormat == EF_RAW) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                    .backgroundColor(if (this.editFormat == EF_RAW) { UI_TOKENS.accentWashSoft } else { UI_TOKENS.bgSurfaceTertiary })
+                                    .onClick({ _ => this.applyEditFormat(EF_RAW) })
+                                Text("JSON")
+                                    .fontSize(fsz(11))
+                                    .height(28)
+                                    .padding(left: 10, right: 10)
+                                    .borderRadius(7)
+                                    .fontColor(if (this.editFormat == EF_JSON) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                    .backgroundColor(if (this.editFormat == EF_JSON) { UI_TOKENS.accentWashSoft } else { UI_TOKENS.bgSurfaceTertiary })
+                                    .onClick({ _ => this.applyEditFormat(EF_JSON) })
+                                Text("YAML")
+                                    .fontSize(fsz(11))
+                                    .height(28)
+                                    .padding(left: 10, right: 10)
+                                    .borderRadius(7)
+                                    .fontColor(if (this.editFormat == EF_YAML) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                    .backgroundColor(if (this.editFormat == EF_YAML) { UI_TOKENS.accentWashSoft } else { UI_TOKENS.bgSurfaceTertiary })
+                                    .onClick({ _ => this.applyEditFormat(EF_YAML) })
+                            }
+                            .width(100.percent)
+                            RichEditor(this.editController)
+                                .height(180)
+                                .width(100.percent)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                .borderWidth(1)
+                                .borderColor(UI_TOKENS.border)
+                                .borderRadius(7)
+                                .padding(left: 8, right: 8, top: 6, bottom: 6)
+                                .onReady({ => this.rebuildEditSpans() })
+                                .onDidChange({ before, after => this.onEditorDidChange() })
+                            if (this.editFormatHint.size > 0) {
+                                Text(this.editFormatHint)
+                                    .fontSize(fsz(10))
+                                    .fontColor(UI_TOKENS.danger)
+                                    .width(100.percent)
+                            }
+                            Text("直接在上方编辑；保存只提交纯文本，并自动还原为原结构写回 Redis。")
+                                .fontSize(fsz(10))
+                                .fontColor(UI_TOKENS.textTertiary)
+                                .width(100.percent)
+                        } else if (this.editNeedsValue) {
+                            FloatField(label: if (this.valueTypeId == T_ZSET) {
+                                "分值"
+                            } else if (this.valueTypeId == T_BITMAP) {
+                                "位(0/1)"
+                            } else {
+                                "值"
+                            }, initial: this.editValueDraft, onValue: { v => this.editValueDraft = v })
+                        }
+                        if (this.editNeedsIndex) {
+                            FloatField(label: "序号 / 位偏移", initial: this.editIndexText,
+                                onValue: { v => this.editIndexText = v })
+                        }
+                    }
+                    .width(100.percent)
+                    .alignItems(HorizontalAlign.Start)
+                }
+                .width(100.percent)
+                .constraintSize(maxHeight: 460)
+                .scrollBar(BarState.Auto)
+                Row() {
+                    Row(space: 6) {
+                        Button("取消")
+                            .fontSize(fsz(11.5))
+                            .height(30)
+                            .layoutWeight(10)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .borderRadius(8)
+                            .onClick({ _ => this.editOpen = false })
+                        Button(if (this.editRemove) { "删除" } else { "保存" })
+                            .fontSize(fsz(11.5))
+                            .height(30)
+                            .layoutWeight(16)
+                            .backgroundColor(if (this.editRemove) { UI_TOKENS.danger } else { UI_TOKENS.accent })
+                            .fontColor(0xFFFFFFFF)
+                            .borderRadius(8)
+                            .onClick({ _ => this.commitEdit() })
+                    }
+                    .width(100.percent)
+                }
+                .width(100.percent)
+                .constraintSize(minHeight: 44)
+                .alignItems(VerticalAlign.Center)
+            }
+            .width(92.percent)
+            .constraintSize(maxWidth: 640)
+            .padding(16)
+            .backgroundColor(UI_TOKENS.bgSurface)
+            .borderRadius(16)
+        }
+        .width(100.percent)
+        .height(100.percent)
+    }
+
+    /** 查看弹窗里的富文本代码块：行号 + 折叠箭头 + 语义分色。 */
+    @Builder
+    func inspectRichContent() {
+        Column(space: 0) {
+            ForEach(this.inspectLinesList(),
+                itemGenerator: { line: RichLine, lineIndex: Int64 =>
+                    Row(space: 6) {
+                        Text(line.no.toString())
+                            .fontSize(fsz(9))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .width(26)
+                            .textAlign(TextAlign.End)
+                        Text(if (line.collapsible) {
+                            if (this.isInspectFolded(line.path)) { "▸" } else { "▾" }
+                        } else {
+                            " "
+                        })
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .width(10)
+                            .textAlign(TextAlign.Center)
+                            .onClick({ _ =>
+                                if (line.collapsible) {
+                                    this.toggleInspectFold(line.path)
+                                }
+                            })
+                        Text() {
+                            ForEach(this.segmentsList(line),
+                                itemGenerator: { segment: RichSegment, segmentIndex: Int64 =>
+                                    Span(segment.text)
+                                        .fontSize(fsz(11))
+                                        .fontColor(this.segmentColor(segment.role))
+                                },
+                                keyGenerator: { segment: RichSegment, segmentIndex: Int64 =>
+                                    "seg-" + line.no.toString() + "-" + segmentIndex.toString() })
+                        }
+                        .layoutWeight(1)
+                        if (line.collapsible && this.isInspectFolded(line.path)) {
+                            Text("// " + line.foldedCount.toString() + " items")
+                                .fontSize(fsz(9))
+                                .fontColor(UI_TOKENS.textTertiary)
+                        }
+                    }
+                    .width(100.percent)
+                    .padding(top: 1, bottom: 1)
+                    .alignItems(VerticalAlign.Top)
+                },
+                keyGenerator: { line: RichLine, lineIndex: Int64 =>
+                    "rich-" + this.inspectFormatState.format + "-" + this.inspectFormatState.layer.toString() +
+                    "-" + line.no.toString() })
+        }
+        .width(100.percent)
+        .padding(8)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+        .borderWidth(1)
+        .borderColor(UI_TOKENS.border)
+        .borderRadius(6)
+    }
+
+    /** 查看弹窗：编码/类型徽章 + 视图页签 + 富文本代码块（对齐参考 ValueOverlay）。 */
+    @Builder
+    func valueInspectModal() {
+        Stack(alignContent: Alignment.Center) {
+            Column()
+                .width(100.percent)
+                .height(100.percent)
+                .backgroundColor(0x66000000)
+                .onClick({ _ => this.inspectOpen = false })
+            Column() {
+                Row(space: 8) {
+                    Text(this.inspectTitleText)
+                        .fontSize(fsz(13))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .layoutWeight(1)
+                        .maxLines(1)
+                        .textOverflow(TextOverflow.Ellipsis)
+                    Row() {
+                        ActionGlyph(kind: "xmark", size: 16, color: UI_TOKENS.textSecondary)
+                    }
+                    .width(32)
+                    .height(32)
+                    .justifyContent(FlexAlign.Center)
+                    .onClick({ _ => this.inspectOpen = false })
+                }
+                .width(100.percent)
+                .height(48)
+                .alignItems(VerticalAlign.Center)
+                Scroll() {
+                    Column(space: 10) {
+                        Row(space: 6) {
+                            Text(this.inspectProfile.encoding)
+                                .fontSize(fsz(8))
+                                .fontColor(UI_TOKENS.accent)
+                                .padding(left: 5, right: 5, top: 2, bottom: 2)
+                                .borderRadius(4)
+                                .backgroundColor(UI_TOKENS.accentWashSoft)
+                            Text(this.inspectProfile.typeName)
+                                .fontSize(fsz(8))
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .padding(left: 5, right: 5, top: 2, bottom: 2)
+                                .borderRadius(4)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        }
+                        .width(100.percent)
+                        if (this.inspectFormatState.steps.size > 1) {
+                            Scroll() {
+                                Row(space: 6) {
+                                    ForEach(this.chainStepsList(),
+                                        itemGenerator: { step: ChainStep, stepIndex: Int64 =>
+                                            Text(step.label)
+                                                .fontSize(fsz(10))
+                                                .fontColor(if (stepIndex == this.inspectFormatState.layer) {
+                                                    UI_TOKENS.accent
+                                                } else {
+                                                    UI_TOKENS.textSecondary
+                                                })
+                                                .padding(left: 7, right: 7, top: 4, bottom: 4)
+                                                .borderRadius(5)
+                                                .backgroundColor(if (stepIndex == this.inspectFormatState.layer) {
+                                                    UI_TOKENS.accentWashSoft
+                                                } else {
+                                                    UI_TOKENS.bgSurfaceTertiary
+                                                })
+                                                .onClick({ _ => this.selectInspectLayer(stepIndex) })
+                                        },
+                                        keyGenerator: { step: ChainStep, stepIndex: Int64 =>
+                                            "layer-" + stepIndex.toString() })
+                                }
+                            }
+                            .width(100.percent)
+                            .scrollable(ScrollDirection.Horizontal)
+                            .scrollBar(BarState.Off)
+                            .align(Alignment.TopStart)
+                        }
+                        Scroll() {
+                            Row(space: 6) {
+                                ForEach(this.cellViewsList(),
+                                    itemGenerator: { id: String, viewIndex: Int64 =>
+                                        Text(cellViewLabel(id))
+                                            .fontSize(fsz(10))
+                                            .fontColor(if (id == this.inspectFormatState.format) {
+                                                UI_TOKENS.accent
+                                            } else {
+                                                UI_TOKENS.textSecondary
+                                            })
+                                            .padding(left: 7, right: 7, top: 4, bottom: 4)
+                                            .borderRadius(5)
+                                            .backgroundColor(if (id == this.inspectFormatState.format) {
+                                                UI_TOKENS.accentWashSoft
+                                            } else {
+                                                UI_TOKENS.bgSurfaceTertiary
+                                            })
+                                            .onClick({ _ => this.switchInspectFormat(id) })
+                                    },
+                                    keyGenerator: { id: String, viewIndex: Int64 => "ovview-" + id })
+                            }
+                        }
+                        .width(100.percent)
+                        .scrollable(ScrollDirection.Horizontal)
+                        .scrollBar(BarState.Off)
+                        .align(Alignment.TopStart)
+                        if (this.inspectFormatState.note.size > 0) {
+                            Text(this.inspectFormatState.note)
+                                .fontSize(fsz(10))
+                                .fontColor(UI_TOKENS.textTertiary)
+                                .width(100.percent)
+                        }
+                        if (this.inspectFormatState.lines.size > 0) {
+                            this.inspectRichContent()
+                        } else {
+                            Text(this.inspectFormatState.text)
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .width(100.percent)
+                                .padding(6)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                .borderWidth(1)
+                                .borderColor(UI_TOKENS.border)
+                                .borderRadius(8)
+                        }
+                    }
+                    .width(100.percent)
+                    .alignItems(HorizontalAlign.Start)
+                }
+                .width(100.percent)
+                .constraintSize(maxHeight: 520)
+                .align(Alignment.TopStart)
+                .scrollBar(BarState.Auto)
+            }
+            .width(92.percent)
+            .constraintSize(maxWidth: 720)
+            .padding(16)
+            .backgroundColor(UI_TOKENS.bgSurface)
+            .borderRadius(16)
+        }
+        .width(100.percent)
+        .height(100.percent)
+    }
+
+    /** 自动刷新下拉：预设档 + 自定义秒数，与参考 ValuePane.refreshMenuPanel 对齐。 */
+    @Builder
+    func refreshMenuPanel() {
+        Column(space: 0) {
+            Text(if (this.refreshSeconds <= 0) {
+                "自动刷新（当前关闭）"
+            } else if (this.refreshPaused) {
+                "自动刷新（已暂停 " + refreshLabel(this.refreshSeconds) + "）"
+            } else {
+                "自动刷新（倒计时 " + this.refreshLeft.toString() + "s）"
+            })
+                .fontSize(fsz(10))
+                .fontColor(UI_TOKENS.textSecondary)
+                .width(100.percent)
+                .height(32)
+                .padding(bottom: 6)
+                .borderWidth(EdgeWidths(bottom: 1))
+                .borderColor(UI_TOKENS.border)
+            Row(space: 6) {
+                Text("↻")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                Text("立即刷新")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                    .layoutWeight(1)
+            }
+            .width(100.percent)
+            .height(32)
+            .onClick({ _ =>
+                this.refreshMenuOpen = false
+                this.onRefresh()
+            })
+            if (this.refreshCustomOpen) {
+                Row(space: 6) {
+                    TextInput(placeholder: "1-3600", text: this.refreshCustomText)
+                        .fontSize(fsz(10))
+                        .placeholderFont(size: fsz(9), weight: FontWeight.Normal)
+                        .placeholderColor(UI_TOKENS.textTertiary)
+                        .height(26)
+                        .width(88)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .borderRadius(6)
+                        .onChange({ v =>
+                            this.refreshCustomText = v
+                            this.refreshCustomHint = ""
+                        })
+                    Text("确定")
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.accent)
+                        .onClick({ _ => this.commitCustomRefresh() })
+                    Text("取消")
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .onClick({ _ =>
+                            this.refreshCustomOpen = false
+                            this.refreshCustomHint = ""
+                        })
+                }
+                .width(100.percent)
+                .padding(top: 6)
+                if (this.refreshCustomHint.size > 0) {
+                    Text(this.refreshCustomHint)
+                        .fontSize(fsz(9))
+                        .fontColor(UI_TOKENS.danger)
+                        .width(100.percent)
+                        .padding(top: 4)
+                }
+            } else {
+                ForEach(REFRESH_PRESETS,
+                    itemGenerator: { seconds: Int64, presetIndex: Int64 =>
+                        Row() {
+                            Text(refreshLabel(seconds))
+                                .fontSize(fsz(11))
+                                .fontColor(UI_TOKENS.textPrimary)
+                                .layoutWeight(1)
+                            if (seconds == this.refreshSeconds) {
+                                Text("✓")
+                                    .fontSize(fsz(11))
+                                    .fontColor(UI_TOKENS.accent)
+                            }
+                        }
+                        .width(100.percent)
+                        .height(32)
+                        .onClick({ _ => this.chooseRefresh(seconds) })
+                    },
+                    keyGenerator: { seconds: Int64, presetIndex: Int64 => "refresh-preset-" + seconds.toString() })
+                Row() {
+                    Text(if (this.refreshSeconds > 0 && !refreshIsPreset(this.refreshSeconds)) {
+                        "自定义 " + refreshLabel(this.refreshSeconds)
+                    } else {
+                        "自定义…"
+                    })
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .layoutWeight(1)
+                }
+                .width(100.percent)
+                .height(32)
+                .onClick({ _ =>
+                    this.refreshCustomText = if (this.refreshSeconds > 0) { this.refreshSeconds.toString() } else { "" }
+                    this.refreshCustomHint = ""
+                    this.refreshCustomOpen = true
+                })
+            }
+        }
+        .width(100.percent)
+    }
+
+    /** 同族视图切换 chips：string↔bitmap↔hll、zset↔geo（由引擎 allowedViewTypes 决定）。 */
+    @Builder
+    func valueViewSwitcher() {
+        if (allowedViewTypes(this.valueRawType).size > 1) {
+            Scroll() {
+                Row(space: 6) {
+                    ForEach(allowedViewTypes(this.valueRawType),
+                        itemGenerator: { id: String, index: Int64 =>
+                            Text(id)
+                                .fontSize(fsz(10))
+                                .fontColor(if (id == this.valueViewCurrent) {
+                                    UI_TOKENS.accent
+                                } else {
+                                    UI_TOKENS.textSecondary
+                                })
+                                .padding(left: 8, right: 8, top: 4, bottom: 4)
+                                .borderRadius(6)
+                                .backgroundColor(if (id == this.valueViewCurrent) {
+                                    UI_TOKENS.accentWash
+                                } else {
+                                    UI_TOKENS.bgSurfaceTertiary
+                                })
+                                .onClick({ _ =>
+                                    if (id != this.valueViewCurrent) {
+                                        this.onSwitchView(id)
+                                    }
+                                })
+                        },
+                        keyGenerator: { id: String, index: Int64 => "vt" + id })
                 }
             }
             .width(100.percent)
             .scrollable(ScrollDirection.Horizontal)
             .scrollBar(BarState.Off)
             .align(Alignment.TopStart)
-            .margin(top: 8)
+            .margin(top: 6)
         }
-        if (this.previewNote.size > 0) {
-            Text(this.previewNote)
-                .fontSize(fsz(11))
-                .fontColor(UI_TOKENS.textTertiary)
-                .margin(top: 6)
-                .maxLines(4)
-                .textOverflow(TextOverflow.Ellipsis)
+    }
+
+    /** 值页正文富文本：行号 + 折叠箭头 + 语义分色，和查看浮层同一套 token。 */
+    @Builder
+    func previewRichContent() {
+        Column(space: 0) {
+            ForEach(this.previewVisibleLines(),
+                itemGenerator: { line: RichLine, lineIndex: Int64 =>
+                    Row(space: 6) {
+                        Text(line.no.toString())
+                            .fontSize(fsz(9))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .width(26)
+                            .textAlign(TextAlign.End)
+                        Text(if (line.collapsible) {
+                            if (this.isPreviewFolded(line.path)) { "▸" } else { "▾" }
+                        } else {
+                            " "
+                        })
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .width(10)
+                            .textAlign(TextAlign.Center)
+                            .onClick({ _ =>
+                                if (line.collapsible) {
+                                    this.togglePreviewFold(line.path)
+                                }
+                            })
+                        Text() {
+                            ForEach(this.segmentsList(line),
+                                itemGenerator: { segment: RichSegment, segmentIndex: Int64 =>
+                                    Span(segment.text)
+                                        .fontSize(fsz(11.5))
+                                        .fontColor(this.segmentColor(segment.role))
+                                },
+                                keyGenerator: { segment: RichSegment, segmentIndex: Int64 =>
+                                    "pvseg-" + this.previewFormat + "-" + line.no.toString() + "-" +
+                                    segmentIndex.toString() })
+                        }
+                        .layoutWeight(1)
+                        if (line.collapsible && this.isPreviewFolded(line.path)) {
+                            Text("// " + line.foldedCount.toString() + " items")
+                                .fontSize(fsz(9))
+                                .fontColor(UI_TOKENS.textTertiary)
+                        }
+                    }
+                    .width(100.percent)
+                    .padding(top: 1, bottom: 1)
+                    .alignItems(VerticalAlign.Top)
+                },
+                keyGenerator: { line: RichLine, lineIndex: Int64 =>
+                    "pvrich-" + this.previewFormat + "-" + line.no.toString() })
         }
-        if (this.previewCanLoadAll) {
-            Button("加载全部")
-                .fontSize(fsz(11))
-                .height(28)
-                .margin(top: 6)
-                .backgroundColor(UI_TOKENS.bgSurface)
-                .fontColor(UI_TOKENS.textSecondary)
-                .borderRadius(8)
-                .onClick({ _ => this.onLoadAll() })
-        }
-        if (this.previewEditable) {
-            Row() {
-                TextInput(placeholder: "值内容", text: this.editText)
+        .width(100.percent)
+        .padding(8)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+        .borderWidth(1)
+        .borderColor(UI_TOKENS.border)
+        .borderRadius(6)
+    }
+
+    @Builder
+    func keyPreviewBody() {
+        Column() {
+            this.valueHeader()
+            Divider()
+                .color(UI_TOKENS.border)
+                .strokeWidth(1)
+            this.valueViewSwitcher()
+            if (this.previewNote.size > 0) {
+                Text(this.previewNote)
                     .fontSize(fsz(11))
-                    .height(32)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                    .borderRadius(8)
-                    .onChange({ value => this.onEditChange(value) })
-                Button("保存")
-                    .fontSize(fsz(11))
-                    .height(32)
-                    .width(64)
-                    .margin(left: 8)
-                    .backgroundColor(UI_TOKENS.accent)
-                    .fontColor(0xFFFFFFFF)
-                    .borderRadius(8)
-                    .enabled(!this.readOnly)
-                    .onClick({ _ => this.onSaveEdit() })
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(top: 6)
+                    .maxLines(4)
+                    .textOverflow(TextOverflow.Ellipsis)
             }
-            .width(100.percent)
-            .margin(top: 8)
-            .alignItems(VerticalAlign.Center)
-        } else {
-            Scroll() {
-                Column() {
+            if (this.valueNoteText.size > 0) {
+                Text(this.valueNoteText)
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(top: 6)
+                    .width(100.percent)
+                    .textAlign(TextAlign.Start)
+            }
+            if (this.formatLabels.size > 0) {
+                Scroll() {
+                    Row() {
+                        ForEach(this.formatLabels,
+                            itemGenerator: { label: String, index: Int64 =>
+                                Button(label)
+                                    .fontSize(fsz(11))
+                                    .height(28)
+                                    .margin(right: 6)
+                                    .backgroundColor(if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
+                                    .fontColor(if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                    .borderRadius(8)
+                                    .onClick({ _ => this.onSwitchFormat(this.formatIds[index]) })
+                            },
+                            keyGenerator: { label: String, index: Int64 => label + index.toString() })
+                    }
+                }
+                .width(100.percent)
+                .scrollable(ScrollDirection.Horizontal)
+                .scrollBar(BarState.Off)
+                .align(Alignment.TopStart)
+                .margin(top: 8)
+            }
+            if (this.previewCanLoadAll) {
+                Button("加载全部")
+                    .fontSize(fsz(11))
+                    .height(28)
+                    .margin(top: 6)
+                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .borderRadius(8)
+                    .onClick({ _ => this.onLoadAll() })
+            }
+            if (this.valueStructured) {
+                if (this.valueRows.size > 0) {
+                    this.valueTable()
+                } else if (this.valueText.size > 0) {
+                    Scroll() {
+                        Text(this.valueText)
+                            .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .width(100.percent)
+                            .textAlign(TextAlign.Start)
+                    }
+                    .width(100.percent)
+                    .layoutWeight(1)
+                    .align(Alignment.TopStart)
+                    .margin(top: 8)
+                } else {
+                    Text("该类型暂无内容视图")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .margin(top: 12)
+                }
+            } else if (this.previewLines.size > 0) {
+                Scroll() {
+                    Column() {
+                        this.previewRichContent()
+                    }
+                    .width(100.percent)
+                }
+                .width(100.percent)
+                .layoutWeight(1)
+                .align(Alignment.TopStart)
+                .margin(top: 8)
+            } else {
+                Scroll() {
                     Text(this.previewBody)
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
@@ -660,16 +2092,18 @@ public class KeyPane {
                         .textAlign(TextAlign.Start)
                 }
                 .width(100.percent)
-                .alignItems(HorizontalAlign.Start)
+                .layoutWeight(1)
+                .align(Alignment.TopStart)
+                .margin(top: 8)
             }
-            .width(100.percent)
-            .layoutWeight(1)
-            .align(Alignment.TopStart)
-            .margin(top: 12)
         }
+        .width(100.percent)
+        .height(100.percent)
+        .alignItems(HorizontalAlign.Start)
     }
 
     func build() {
+        Stack(alignContent: Alignment.Center) {
         Column() {
             if (this.wide) {
                 Row() {
@@ -714,12 +2148,48 @@ public class KeyPane {
                 .layoutWeight(1)
                 .padding(top: 8, right: 12, bottom: 14, left: 12)
                 .alignItems(HorizontalAlign.Start)
+                .onTouch({ event =>
+                    if (this.selectedKey.size > 0) {
+                        this.onValueSwipe(event)
+                    }
+                })
             }
         }
         .width(100.percent)
-        .layoutWeight(1)
+        .height(100.percent)
         .alignItems(HorizontalAlign.Start)
         .backgroundColor(UI_TOKENS.bgSurface)
+        if (this.editOpen) {
+            this.valueEditModal()
+        }
+        if (this.inspectOpen) {
+            this.valueInspectModal()
+        }
+        if (this.refreshMenuOpen) {
+            Stack(alignContent: Alignment.TopEnd) {
+                Column()
+                    .width(100.percent)
+                    .height(100.percent)
+                    .onClick({ _ =>
+                        this.refreshMenuOpen = false
+                        this.refreshCustomOpen = false
+                    })
+                Column() {
+                    this.refreshMenuPanel()
+                }
+                .width(200)
+                .margin(top: 60, right: 12)
+                .padding(10)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderWidth(1)
+                .borderColor(UI_TOKENS.border)
+                .borderRadius(10)
+            }
+            .width(100.percent)
+            .height(100.percent)
+        }
+        }
+        .width(100.percent)
+        .layoutWeight(1)
     }
 }
-

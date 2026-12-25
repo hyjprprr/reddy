@@ -1,4 +1,4 @@
-package reddy_engine.format
+﻿package reddy_engine.format
 
 import reddy_engine.text.utf8Decode
 import reddy_engine.text.hasInvalidUtf8
@@ -79,7 +79,7 @@ public class ProbePipeline {
     public func probe(bytes: Array<UInt8>, truncated: Bool): Array<Candidate> {
         var candidates = ArrayList<Candidate>()
         if (bytes.size == 0) {
-            let empty = Candidate(F_HEX, "十六进制", KIND_FALLBACK, 0.0)
+            let empty = Candidate(F_HEX, "HEX", KIND_FALLBACK, 0.0)
             empty.note = "值为空"
             candidates.add(empty)
             return candidates.toArray()
@@ -122,7 +122,7 @@ public class ProbePipeline {
             }
         }
 
-        let hex = Candidate(F_HEX, "十六进制", KIND_FALLBACK, 0.05)
+        let hex = Candidate(F_HEX, "HEX", KIND_FALLBACK, 0.05)
         hex.note = "按 " + bytes.size.toString() + " 字节展示"
         candidates.add(hex)
 
@@ -149,8 +149,21 @@ public class ProbePipeline {
                 }
                 candidate.bytes = bytes.size
             } else {
-                candidate.confidence = 0.3
-                candidate.note = (if (truncated) { "头部被截断，" } else { "" }) + "解析失败：" + parsed.error
+                // 严格 JSON 失败时再试 JSON5：注释 / 单引号 / 无引号键 / 尾逗号
+                let j5 = parseJson5(trimmed)
+                if (j5.ok && (j5.top == J_OBJECT || j5.top == J_ARRAY)) {
+                    candidate.confidence = 0.97
+                    candidate.note = (if (json5HasComments(trimmed)) { "JSON5（含注释），" } else { "JSON5，" }) +
+                        (if (j5.top == J_OBJECT) {
+                            "对象 " + j5.node.size().toString() + " 个字段"
+                        } else {
+                            "数组 " + j5.node.size().toString() + " 项"
+                        })
+                    candidate.bytes = bytes.size
+                } else {
+                    candidate.confidence = 0.3
+                    candidate.note = (if (truncated) { "头部被截断，" } else { "" }) + "解析失败：" + parsed.error
+                }
             }
             candidates.add(candidate)
         } else if (head == r'"') {
@@ -183,6 +196,27 @@ public class ProbePipeline {
                 candidate.note = (if (truncated) { "头部被截断，" } else { "" }) + "结构不完整：" + check.error
             }
             candidates.add(candidate)
+        }
+
+        // YAML：JSON / XML / 引号字符串之外的块映射、块序列。
+        // 只认能转成对象/数组的文档，`hello` 这类标量不会被误判成 YAML。
+        if (head != r'{' && head != r'[' && head != r'<' && head != r'"') {
+            if (containsAscii(trimmed, "\n") || containsAscii(trimmed, ": ")) {
+                let asJson = yamlTextToJson(trimmed)
+                if (runeCount(asJson) > 0) {
+                    let parsed = parseJson(asJson)
+                    if (parsed.ok && (parsed.top == J_OBJECT || parsed.top == J_ARRAY)) {
+                        let candidate = Candidate(F_YAML, "YAML", KIND_STRUCT, 0.9)
+                        candidate.note = if (parsed.top == J_OBJECT) {
+                            "解析成功，对象 " + parsed.node.size().toString() + " 个字段"
+                        } else {
+                            "解析成功，数组 " + parsed.node.size().toString() + " 项"
+                        }
+                        candidate.bytes = bytes.size
+                        candidates.add(candidate)
+                    }
+                }
+            }
         }
 
         let jwt = inspectJwt(trimmed)
@@ -274,7 +308,7 @@ public func displayOrder(candidates: Array<Candidate>): Array<Candidate> {
 /** 最高置信度的候选；空输入时返回兜底项。 */
 public func bestCandidate(candidates: Array<Candidate>): Candidate {
     if (candidates.size == 0) {
-        return Candidate(F_HEX, "十六进制", KIND_FALLBACK, 0.0)
+        return Candidate(F_HEX, "HEX", KIND_FALLBACK, 0.0)
     }
     return candidates[0]
 }

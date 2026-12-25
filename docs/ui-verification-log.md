@@ -409,3 +409,30 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
    改为 `Scroll + Scroller + Animator`：`onAreaChange` 实测视口宽，内容超出时每两帧 `scrollBy(0.7)`，
    到尾部 `scrollTo(0)` 循环；不超出时按实测宽度偏移居中。
 5. 构建通过、21 项单测通过、Smoke PASS（截图 `k-mid2.png` / `k-col-mid.png` / `ov-c.png`）。
+
+## 28. 值页摘要/查看与编辑浮层对齐 + 自动刷新接回（2026-12-25）
+
+1. **对照原版重读**：先读 `reddy-v102` 的 `ValuePane.ets` / `ValueOverlay.ets` / `ValueOverlayModel.ets` /
+   `EditorFormat.ets` / `RefreshInterval.ets`，按真实功能逐项落地，而不是只补视觉。
+2. **表格摘要**：成员单元格改用引擎 `cellHasStructure/cellSummary`，JSON 对象/数组显示
+   `{ N 个字段 } / [ N 项 ]`；元信息行改为「体积 N 项 · 编码 …」，TTL 回到标题栏。
+3. **查看浮层**：标题 `值 · <成员>`，编码/类型徽章，文本/ASCII/二进制/JSON 视图/Unicode/YAML/Hex 页签，
+   代码块带行号、折叠箭头与语义分色；数据走 `renderCellValue`，与整键视图共用同一条格式管线。
+4. **编辑浮层**：标题 `编辑 <成员>` + 键路径；hash/list/set/stream 提供原文/JSON/YAML 页签和多行编辑区，
+   编辑区改用 `RichEditor + RichEditorController` 按 `editorHighlightSegments` 逐段着色（JSON 键/字符串/数字/括号、
+   YAML 键/标量/注释），切视图后立即重刷并回到顶部；保存走 `serializeForSaveStrict` 按打开时的基线还原
+   （YAML 编辑保存后仍是紧凑 JSON）；zset/geo/bitmap 保留单行附加维度输入与类型提示。
+5. **自动刷新**：值页刷新胶囊显示「手动/暂停/Ns」，下拉含 0/1/3/5/10s 与自定义 1–3600s，
+   写回 `refresh.interval`；1s 心跳到点重读当前键，编辑/查看浮层打开时暂停，关闭后恢复。
+6. **YAML 识别与视图入口**：Probe 增加 YAML 候选（块映射/块序列转 JSON 校验，置信度 90%），
+   值页页签固定为「文本 / 探测到的其它格式 / JSON / YAML / HEX」，HEX 全英文；Formatter 补 `F_YAML`
+   渲染（JSON 转 YAML，或原文着色）。YAML 键实测显示「判定为 YAML（90%）」并可在 JSON/YAML 间切换。
+7. **单值键独立编辑**：string 值页正文改为只读展示，标题栏新增铅笔入口，点击打开「编辑键值」浮层；
+   编辑拿链路原始字节而不是当前视图文本，保存仍按打开时基线还原（YAML 基线不会被 JSON 视图覆盖）。
+8. **结构体默认原文 + 富文本正文**：JSON/YAML 即使探测命中，初次进入仍停在「文本」原文；
+   用户切到 JSON/YAML 才按该格式排版。值页正文改用与查看浮层同源的富文本行（行号、折叠箭头、
+   语义分色），文本视图也给行号，避免只有一坨纯色文本。
+9. **实机验证**：模拟器逐项走通查看、编辑（JSON/YAML 互转与保存）、外部改值后 5s 内自动刷新、
+   刷新菜单开关、YAML 键识别与单值键编辑入口；构建通过（`entry-default-unsigned.hap`，
+   本机签名材料在 `local.properties`）。
+   截图：`.tmp-artifacts/v2-inspect.png`、`v3-edit-json.png`、`v3-refresh-menu.png`、`v5-edit-json.png`。

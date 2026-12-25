@@ -24,7 +24,7 @@ import ohos_app_cangjie_entry.ui.connStatusColor
 import ohos_app_cangjie_entry.ui.fsz
 import ohos_app_cangjie_entry.ui.BRAND_MARK_URI
 import reddy_engine.*
-import reddy_engine.format.{formatBytes, F_TEXT, FormatState}
+import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine}
 import ohos_app_cangjie_entry.host.StreamKeyStat
 import reddy_logic.uicore.TaskToken
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows}
@@ -273,6 +273,10 @@ class EntryView {
     @State
     var previewBody: String = ""
 
+    /** 当前视图的富文本行：值页正文按行号 + 语义分色渲染。 */
+    @State
+    var previewLines: ArrayList<RichLine> = ArrayList<RichLine>()
+
     @State
     var previewNote: String = ""
 
@@ -300,6 +304,47 @@ class EntryView {
 
     @State
     var previewEncoding: String = ""
+
+    /** 值页：是否为集合类型的结构化表格（hash/list/set/zset/stream）。 */
+    @State
+    var valueStructured: Bool = false
+
+    /** 结构化值的逻辑类型与列/行；string 等走 previewBody 文本。 */
+    @State
+    var valueTypeId: String = ""
+
+    /** 用户手选的同族视图（空串=按 TYPE 自动判定）：string→bitmap/hll、zset→geo。 */
+    @State
+    var valueViewTypeId: String = ""
+
+    /** 值页当前高亮的基础视图类型（用于类型片选中态）。 */
+    @State
+    var valueViewCurrent: String = ""
+
+    /** 值视图版本号：ValueView 非响应式，换视图/重载时递增以强制重建行节点。 */
+    @State
+    var valueEpoch: Int64 = 0
+
+    @State
+    var valueColumns: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var valueRows: ArrayList<ArrayList<String>> = ArrayList<ArrayList<String>>()
+
+    @State
+    var valueRowIds: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var valueText: String = ""
+
+    @State
+    var valueNoteText: String = ""
+
+    @State
+    var valueTotal: Int64 = -1
+
+    @State
+    var valueHasMore: Bool = false
 
     @State
     var editText: String = ""
@@ -530,6 +575,14 @@ class EntryView {
     @State
     var pressedDock: String = ""
 
+    /** dock 是否被上滑手势隐藏；隐藏时内容铺满整屏。 */
+    @State
+    var dockHidden: Bool = false
+
+    private var dockStartX: Float64 = 0.0
+    private var dockStartY: Float64 = 0.0
+    private var dockTracking: Bool = false
+
     /** 连接页「新建/编辑连接」弹窗是否打开（对应原版 CustomDialog）。 */
     @State
     var composingForm: Bool = false
@@ -624,8 +677,27 @@ class EntryView {
     private var pendingSnapshot: ?ServerSnapshot = None
     private var pendingClusterNodes: Array<ClusterNodeView> = Array<ClusterNodeView>()
     private var settingsDoc: SettingsDocument = SettingsDocument()
-    private var refreshSeconds: Int64 = 0
+    /** 自动刷新间隔（来自设置中心 refresh.interval）；值页与概览共用。 */
+    @State
+    var refreshSeconds: Int64 = 0
+    /** 值页倒计时剩余秒数；暂停时冻结在剩余值上。 */
+    @State
+    var refreshLeft: Int64 = 0
+    @State
+    var refreshPaused: Bool = false
     private var lastRefreshMs: Int64 = 0
+    /** 值页自动刷新的 1 秒节拍基准（毫秒）。 */
+    private var lastValueTickMs: Int64 = 0
+    /** 编辑/查看浮层打开时暂停自动刷新，避免刷新把草稿顶掉。 */
+    private var valueOverlayOpen: Bool = false
+    /** 自动刷新静默标记：为真时不清空正文，且内容签名未变则跳过重渲染。 */
+    private var previewSilent: Bool = false
+    /** 当前值内容签名，用于判断自动刷新读回数据是否变化。 */
+    private var valueSignature: String = ""
+    private var pendingSignature: String = ""
+    /** 每次倒计时归零递增，驱动刷新胶囊箭头转一圈。 */
+    @State
+    var refreshSpinAt: Int64 = 0
     private var pendingDiagLines: ArrayList<String> = ArrayList<String>()
     private let logBuffer: LogBuffer = LogBuffer()
     private var feedbackAll: ArrayList<String> = ArrayList<String>()
@@ -651,6 +723,15 @@ class EntryView {
     private var pendingRawType: String = ""
     private var pendingTtl: String = ""
     private var pendingEncoding: String = ""
+    private var pendingStructured: Bool = false
+    private var pendingColumns: ArrayList<String> = ArrayList<String>()
+    private var pendingRows: ArrayList<ArrayList<String>> = ArrayList<ArrayList<String>>()
+    private var pendingRowIds: ArrayList<String> = ArrayList<String>()
+    private var pendingValueText: String = ""
+    private var pendingValueNote: String = ""
+    private var pendingValueTotal: Int64 = -1
+    private var pendingValueHasMore: Bool = false
+    private var pendingValueTypeId: String = ""
     private var pendingConsole: ?ConsoleExecution = None
     private var pendingConsoleLine: String = ""
     /** 危险命令二次确认：记住上一次待确认的原文，再执行一次才真正下发。 */
@@ -746,6 +827,13 @@ class EntryView {
                 } else {
                     this.previewNote = value
                 }
+            } else if (token.scope == "keys:value:write") {
+                if (value.size == 0) {
+                    this.selectKey(this.selectedKey)
+                    this.previewNote = "已保存并刷新"
+                } else {
+                    this.previewNote = "写入失败：" + value
+                }
             } else if (token.scope == "console:run") {
                 this.applyConsoleRun()
             } else if (token.scope == "stream:keys") {
@@ -775,6 +863,7 @@ class EntryView {
         })
         this.drainSubscriptions()
         this.maybeRefreshServer()
+        this.tickValueAutoRefresh()
         if (this.conn.lostConnection) {
             this.conn.lostConnection = false
             this.conn.connected = false
@@ -1267,6 +1356,35 @@ class EntryView {
         return "跟随系统"
     }
 
+    /** 全局竖滑：上滑隐藏 dock、下滑显示 dock（阈值判定，忽略纯点击）。 */
+    private func onPageTouch(event: TouchEvent): Unit {
+        if (!this.phoneDock || event.touches.size == 0) {
+            return
+        }
+        let touch = event.touches[0]
+        if (touch.touchType == TouchType.Down) {
+            this.dockStartX = touch.screenX
+            this.dockStartY = touch.screenY
+            this.dockTracking = true
+            return
+        }
+        if (touch.touchType == TouchType.Up && this.dockTracking) {
+            this.dockTracking = false
+            let dy = touch.screenY - this.dockStartY
+            let dx = touch.screenX - this.dockStartX
+            let absDx = if (dx < 0.0) { -dx } else { dx }
+            if (absDx < 80.0) {
+                if (dy < -80.0 && !this.dockHidden) {
+                    this.dockHidden = true
+                } else if (dy > 80.0 && this.dockHidden) {
+                    this.dockHidden = false
+                }
+            }
+        } else if (touch.touchType == TouchType.Cancel) {
+            this.dockTracking = false
+        }
+    }
+
     /** 键/服务器是连接工作区子页：dock 高亮仍落在「连接」。 */
     private func dockActive(key: String): Bool {
         if (key == NAV_CONN) {
@@ -1301,6 +1419,8 @@ class EntryView {
         this.dangerConfirm = this.settingsValue(KEY_DANGER_CONFIRM)
         this.refreshSeconds = parseRefreshSeconds(this.settingsValue(KEY_REFRESH_INTERVAL))
         this.refreshIntervalText = this.refreshSeconds.toString()
+        this.refreshLeft = this.refreshSeconds
+        this.lastValueTickMs = 0
     }
 
     private func saveSettings(): Unit {
@@ -1321,8 +1441,12 @@ class EntryView {
         } else {
             "已更新 " + key
         }
+        if (key == KEY_REFRESH_INTERVAL) {
+            this.refreshLeft = this.refreshSeconds
+        }
         if (this.refreshSeconds > 0) {
             this.lastRefreshMs = 0
+            this.lastValueTickMs = 0
             this.ensureTick()
         }
         this.logEvent("I", "ui", this.settingsStatus)
@@ -1444,6 +1568,62 @@ class EntryView {
         }
         this.lastRefreshMs = now
         this.loadServerInfo()
+    }
+
+    /**
+     * 值页自动刷新节拍：每秒递减倒计时，归零后重读当前键。
+     * 与参考版一致——不在键页、未选中键或未连接时暂停，避免后台空跑。
+     */
+    private func tickValueAutoRefresh(): Unit {
+        if (this.refreshSeconds <= 0) {
+            if (this.refreshLeft != 0) {
+                this.refreshLeft = 0
+            }
+            return
+        }
+        let now = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+        if (this.nav != NAV_KEYS || this.selectedKey.size == 0 || !this.conn.connected ||
+            this.valueOverlayOpen) {
+            this.refreshPaused = true
+            this.lastValueTickMs = now
+            return
+        }
+        this.refreshPaused = false
+        if (this.lastValueTickMs == 0 || now < this.lastValueTickMs) {
+            this.lastValueTickMs = now
+            return
+        }
+        if (now - this.lastValueTickMs < 1000) {
+            return
+        }
+        this.lastValueTickMs = now
+        this.refreshLeft = this.refreshLeft - 1
+        if (this.refreshLeft <= 0) {
+            this.refreshLeft = this.refreshSeconds
+            this.refreshSpinAt = this.refreshSpinAt + 1
+            if (!this.tasks.isBusy()) {
+                this.selectKeySilently(this.selectedKey)
+            }
+        }
+    }
+
+    /** 值页手动刷新：重置倒计时后重读当前键，避免刚点完又立刻自动刷一次。 */
+    private func refreshValueManually(): Unit {
+        this.refreshLeft = this.refreshSeconds
+        this.lastValueTickMs = 0
+        if (this.selectedKey.size > 0) {
+            this.selectKey(this.selectedKey)
+        }
+    }
+
+    /** 值页下拉改档：写回设置中心，设置页与倒计时同步更新。 */
+    private func setValueRefreshSeconds(seconds: Int64): Unit {
+        this.applySettingValue(KEY_REFRESH_INTERVAL, seconds.toString())
+        this.refreshLeft = this.refreshSeconds
+        this.lastValueTickMs = 0
+        if (this.refreshSeconds > 0) {
+            this.ensureTick()
+        }
     }
 
     /** 建立订阅连接并恢复既有订阅；在连接成功后的后台任务里调用。 */
@@ -1954,6 +2134,7 @@ class EntryView {
         this.previewType = ""
         this.previewSize = ""
         this.previewBody = ""
+        this.previewLines = ArrayList<RichLine>()
         this.previewNote = ""
         this.previewFormat = ""
         this.previewFormatIds = ArrayList<String>()
@@ -1967,25 +2148,50 @@ class EntryView {
     }
 
     private func selectKey(key: String): Unit {
+        this.previewSilent = false
+        this.selectKeyInternal(key)
+    }
+
+    /** 自动刷新专用：不清空正文，读回内容签名一致时跳过重渲染，避免折叠区闪烁抖动。 */
+    private func selectKeySilently(key: String): Unit {
+        this.previewSilent = true
+        this.selectKeyInternal(key)
+    }
+
+    private func selectKeyInternal(key: String): Unit {
+        let keyChanged = key != this.selectedKey
+        if (keyChanged) {
+            this.valueViewTypeId = ""
+        }
         this.selectedKey = key
-        this.previewType = ""
-        this.previewSize = ""
-        this.previewBody = ""
-        this.previewNote = ""
-        this.previewFormat = ""
-        this.previewFormatIds = ArrayList<String>()
-        this.previewFormatLabels = ArrayList<String>()
-        this.previewCanLoadAll = false
-        this.previewEditable = false
-        this.previewRawType = ""
-        this.previewTtl = ""
-        this.previewEncoding = ""
-        this.editText = ""
+        if (!this.previewSilent) {
+            this.previewType = ""
+            this.previewSize = ""
+            this.previewBody = ""
+            this.previewLines = ArrayList<RichLine>()
+            this.previewNote = ""
+            this.previewFormat = ""
+            this.previewFormatIds = ArrayList<String>()
+            this.previewFormatLabels = ArrayList<String>()
+            this.previewCanLoadAll = false
+            this.previewEditable = false
+            this.previewRawType = ""
+            this.previewTtl = ""
+            this.previewEncoding = ""
+            this.editText = ""
+            this.valueStructured = false
+            this.valueTypeId = ""
+            this.valueColumns = ArrayList<String>()
+            this.valueRows = ArrayList<ArrayList<String>>()
+            this.valueRowIds = ArrayList<String>()
+            this.valueText = ""
+            this.valueNoteText = ""
+            this.valueTotal = -1
+            this.valueHasMore = false
+        }
         this.submitTask("keys:preview", { =>
             let rawType = keyType(this.conn, key)
-            let state = this.viewer.open(this.conn, key)
             this.pendingRawType = rawType
-            this.pendingState = Some(state)
             let ttlArgs = ArrayList<String>()
             ttlArgs.add(key)
             let ttl = this.conn.run("TTL", ttlArgs).trimAscii()
@@ -1995,11 +2201,110 @@ class EntryView {
             encArgs.add(key)
             let enc = this.conn.run("OBJECT", encArgs).trimAscii()
             this.pendingEncoding = if (enc.startsWith("ERR")) { "" } else { enc }
+            if (isCollectionType(rawType)) {
+                // 集合类型默认按自身读；若手选了同族视图（如 zset→geo）则带上 override。
+                let ov = if (this.valueViewTypeId.size > 0 && this.valueViewTypeId != rawType &&
+                    canSwitchView(rawType, this.valueViewTypeId)) {
+                    this.valueViewTypeId
+                } else {
+                    ""
+                }
+                let loaded = loadCollectionValue(this.conn, key, rawType, ov)
+                this.pendingStructured = true
+                this.pendingValueTypeId = loaded.typeId
+                this.pendingColumns = loaded.columns
+                this.pendingRows = loaded.rows
+                this.pendingRowIds = loaded.rowIds
+                this.pendingValueText = loaded.text
+                this.pendingValueNote = loaded.note
+                this.pendingValueTotal = loaded.total
+                this.pendingValueHasMore = loaded.hasMore
+            } else if (this.valueViewTypeId.size > 0 && this.valueViewTypeId != rawType &&
+                canSwitchView(rawType, this.valueViewTypeId)) {
+                // 手动切换到同族视图（bitmap / hll / geo）：走类型处理器读原生列/行。
+                let loaded = loadCollectionValue(this.conn, key, rawType, this.valueViewTypeId)
+                this.pendingStructured = true
+                this.pendingValueTypeId = loaded.typeId
+                this.pendingColumns = loaded.columns
+                this.pendingRows = loaded.rows
+                this.pendingRowIds = loaded.rowIds
+                this.pendingValueText = loaded.text
+                this.pendingValueNote = loaded.note
+                this.pendingValueTotal = loaded.total
+                this.pendingValueHasMore = loaded.hasMore
+            } else {
+                let state = this.viewer.open(this.conn, key)
+                this.pendingStructured = false
+                this.pendingState = Some(state)
+            }
+            this.pendingSignature = this.computePendingSignature()
             return "OK"
         })
     }
 
+    /** 把本轮读回的原始类型/正文/集合行压成内容签名，供自动刷新判断是否有变化。 */
+    private func computePendingSignature(): String {
+        var sig = this.pendingRawType + "|" + this.pendingTtl + "|" + this.pendingEncoding
+        if (this.pendingStructured) {
+            sig = sig + "|S|" + this.pendingValueTypeId + "|" + this.pendingValueTotal.toString()
+            sig = sig + "|" + this.pendingValueNote + "|" + this.pendingValueText
+            for (id in this.pendingRowIds) {
+                sig = sig + "|" + id
+            }
+            for (row in this.pendingRows) {
+                for (cell in row) {
+                    sig = sig + "|" + cell
+                }
+            }
+        } else {
+            match (this.pendingState) {
+                case Some(state) =>
+                    sig = sig + "|T|" + state.format + "|" + state.total.toString() + "|" +
+                        state.loaded.toString() + "|" + state.truncated.toString() + "|" + state.note +
+                        "|" + state.text
+                case None => sig = sig + "|N"
+            }
+        }
+        return sig
+    }
+
+    /** 同族视图切换：string↔bitmap↔hll、zset↔geo，同一份字节换一种看法。 */
+    private func switchValueView(target: String): Unit {
+        if (target == this.valueViewCurrent) {
+            return
+        }
+        this.valueViewTypeId = if (target == this.previewRawType) { "" } else { target }
+        this.selectKey(this.selectedKey)
+    }
+
     private func applyPreview(): Unit {
+        let silent = this.previewSilent
+        this.previewSilent = false
+        if (silent && this.pendingSignature == this.valueSignature) {
+            return
+        }
+        this.valueSignature = this.pendingSignature
+        this.valueEpoch = this.valueEpoch + 1
+        this.previewRawType = this.pendingRawType
+        this.previewTtl = this.pendingTtl
+        this.previewEncoding = this.pendingEncoding
+        if (this.pendingStructured) {
+            this.valueStructured = true
+            this.valueTypeId = this.pendingValueTypeId
+            this.valueColumns = this.pendingColumns
+            this.valueRows = this.pendingRows
+            this.valueRowIds = this.pendingRowIds
+            this.valueText = this.pendingValueText
+            this.valueNoteText = this.pendingValueNote
+            this.valueTotal = this.pendingValueTotal
+            this.valueHasMore = this.pendingValueHasMore
+            this.previewType = this.pendingValueTypeId
+            this.valueViewCurrent = this.pendingValueTypeId
+            this.previewEditable = false
+            this.editText = ""
+            return
+        }
+        this.valueStructured = false
         match (this.pendingState) {
             case Some(state) => this.applyPreviewState(state)
             case None => ()
@@ -2008,8 +2313,13 @@ class EntryView {
 
     private func applyPreviewState(state: FormatState): Unit {
         this.previewType = valueSummary(state)
-        this.previewSize = ""
+        this.previewSize = "体积 " + formatBytes(state.total)
         this.previewBody = valueBody(state)
+        let lineList = ArrayList<RichLine>()
+        for (line in state.lines) {
+            lineList.add(line)
+        }
+        this.previewLines = lineList
         this.previewNote = valueNote(state)
         this.previewFormat = state.format
         this.previewFormatIds = valueFormatIds(state)
@@ -2018,8 +2328,45 @@ class EntryView {
         this.previewRawType = this.pendingRawType
         this.previewTtl = this.pendingTtl
         this.previewEncoding = this.pendingEncoding
-        this.previewEditable = this.pendingRawType == "string" && state.format == F_TEXT && !state.truncated
-        this.editText = if (this.previewEditable) { state.text } else { "" }
+        this.valueViewCurrent = this.pendingRawType
+        this.previewEditable = this.pendingRawType == "string" && !state.truncated
+        // 编辑入口必须拿库里的原文，而不是当前视图的格式化文本（JSON/YAML 切换后尤其关键）。
+        this.editText = if (this.previewEditable) { valueRawText(state) } else { "" }
+    }
+
+    /** 集合类型行级写：新增 / 修改 / 删除统一走引擎写计划，成功后重载值页。 */
+    private func doValueWrite(kind: String, field: String, value: String, lat: String, indexText: String,
+        rowId: String): Unit {
+        if (this.selectedKey.size == 0) {
+            return
+        }
+        let key = this.selectedKey
+        let typeId = this.valueTypeId
+        let readOnly = this.readOnly
+        this.submitTask("keys:value:write", { =>
+            let op = WriteOp(kind, key)
+            op.field = field
+            op.value = value
+            op.lat = lat
+            op.index = if (indexText.size > 0) { parseCount(indexText) } else { -1 }
+            if (typeId == T_ZSET && (kind == W_ADD || kind == W_UPDATE)) {
+                // zset 的分值走 op.score，成员走 op.field。
+                op.score = value
+            }
+            let guard = guardWrite(readOnly, typeId, op)
+            if (guard.size > 0) {
+                return guard
+            }
+            match (handlerFor(typeId, false)) {
+                case Some(handler) =>
+                    let outcome = ValueWriter(readOnly).apply(handler, op, ConnCommandExecutor(this.conn))
+                    if (outcome.ok) {
+                        return ""
+                    }
+                    return outcome.message
+                case None => return "当前类型不支持编辑"
+            }
+        })
     }
 
     /** 删除当前键：DEL 成功后关闭值页并重扫列表。 */
@@ -2445,7 +2792,20 @@ class EntryView {
             previewTtl: this.previewTtl,
             previewEncoding: this.previewEncoding,
             previewBody: this.previewBody,
+            previewLines: this.previewLines,
             previewNote: this.previewNote,
+            valueStructured: this.valueStructured,
+            valueTypeId: this.valueTypeId,
+            valueRawType: this.previewRawType,
+            valueViewCurrent: this.valueViewCurrent,
+            valueEpoch: this.valueEpoch,
+            valueColumns: this.valueColumns,
+            valueRows: this.valueRows,
+            valueRowIds: this.valueRowIds,
+            valueText: this.valueText,
+            valueNoteText: this.valueNoteText,
+            valueTotal: this.valueTotal,
+            valueHasMore: this.valueHasMore,
             previewFormat: this.previewFormat,
             formatIds: this.previewFormatIds,
             formatLabels: this.previewFormatLabels,
@@ -2457,6 +2817,13 @@ class EntryView {
             loading: this.scanLoading,
             error: this.scanError,
             wide: this.wideFlag,
+            refreshSeconds: this.refreshSeconds,
+            refreshLeft: this.refreshLeft,
+            refreshPaused: this.refreshPaused,
+            refreshSpinAt: this.refreshSpinAt,
+            onRefresh: { => this.refreshValueManually() },
+            onSetRefresh: { seconds => this.setValueRefreshSeconds(seconds) },
+            onOverlayState: { open => this.valueOverlayOpen = open },
             onPatternChange: { value =>
                 this.scanPattern = value
                 this.rebuildKeyViews()
@@ -2472,13 +2839,16 @@ class EntryView {
             onToggleMode: { => this.toggleKeyMode() },
             onTogglePath: { path => this.toggleKeyPath(path) },
             onSwitchFormat: { formatId => this.switchPreviewFormat(formatId) },
+            onSwitchView: { viewId => this.switchValueView(viewId) },
             onLoadAll: { => this.loadAllPreview() },
             onEditChange: { value => this.editText = value },
             onSaveEdit: { => this.saveEditedValue() },
             onDeleteKey: { => this.deleteSelectedKey() },
             onToggleReadOnly: { => this.toggleReadOnly() },
             onBack: { => this.selectNav(NAV_CONN) },
-            onClosePreview: { => this.clearSelectedKey() })
+            onClosePreview: { => this.clearSelectedKey() },
+            onValueWrite: { kind, field, value, lat, indexText, rowId =>
+                this.doValueWrite(kind, field, value, lat, indexText, rowId) })
     }
 
     /** 顶栏状态：没有连接档案且未连接时显示「无连接」，与 ArkTS 顶栏一致。 */
@@ -3270,6 +3640,7 @@ class EntryView {
                 .backgroundColor(UI_TOKENS.bgSurface)
             this.topBar()
 
+            Stack(alignContent: Alignment.Bottom) {
             Row() {
                 // ---- 左侧导航轨（宽屏） ----
                 if (!this.phoneDock) {
@@ -3460,19 +3831,17 @@ class EntryView {
                 .backgroundColor(UI_TOKENS.bgPage)
             }
             .width(100.percent)
-            .layoutWeight(1)
+            .height(100.percent)
+            .onTouch({ event => this.onPageTouch(event) })
 
-            // 多栏布局没有底部胶囊，单独补手势条留白，保证列表能滚到底
-            // （同样用属性而非 if 分支，保证 ForEach 复用条目时也能生效）
-            Row()
-                .width(100.percent)
-                .height(if (this.phoneDock) { 0 } else { this.insetBottom })
-                .backgroundColor(UI_TOKENS.bgPage)
-
-            // 键盘弹起时收起底部胶囊：窗口已随键盘收缩，胶囊留着只会压在键盘上
-            if (this.phoneDock) {
-                this.dockBar()
+                // dock 作为浮层压在内容之上，内容铺满整屏并可从胶囊下方滚过；
+                // 上滑隐藏后内容自然铺满到手势区。
+                if (this.phoneDock && !this.dockHidden) {
+                    this.dockBar()
+                }
             }
+            .width(100.percent)
+            .layoutWeight(1)
                     }
                     .width(100.percent)
                     .height(100.percent)

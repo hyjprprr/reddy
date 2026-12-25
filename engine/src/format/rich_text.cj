@@ -574,7 +574,7 @@ public func yamlRichLines(yaml: String, maxLines: Int64): Array<RichLine> {
                 parts.add(seg(" " + runesToText(itemRunes, 0, colon + 1), R_KEY))
                 pushYamlValue(runesToText(itemRunes, colon + 1, itemRunes.size), parts)
             } else {
-                pushYamlValue(item, parts)
+                pushYamlValue(" " + item, parts)
             }
         } else {
             let trimmedRunes = trimmed.toRuneArray()

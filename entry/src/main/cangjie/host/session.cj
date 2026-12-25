@@ -5,6 +5,7 @@ import std.collection.HashMap
 import std.convert.Parsable
 import std.sync.Mutex
 import reddy_engine.*
+import reddy_engine.core.*
 import redis_sdk.client.*
 import redis_sdk.client.api.*
 import stdx.net.tls.*
@@ -899,6 +900,43 @@ public func executeBatchOnSession(id: String, commands: Array<Array<String>>, ti
         results.add(reply)
     }
     return results.toArray()
+}
+
+/** 把 SDK 的 RedisMessage 还原成引擎数据层的 RespValue，保留数组/整数/二进制结构。 */
+func toRespValue(message: RedisMessage): RespValue {
+    match (message) {
+        case m: IntegerRedisMessage => return RespInteger(m.getValue(), m.getValue().toString())
+        case m: BulkStringRedisMessage =>
+            match (m.getByteArray()) {
+                case Some(bytes) => return RespBulk(bytes)
+                case None => return RespNull
+            }
+        case m: StringRedisMessage => return RespSimple(m.getValue())
+        case m: ErrorRedisMessage => return RespError(m.getValue())
+        case m: ArraysRedisMessage =>
+            match (m.getValue()) {
+                case Some(children) =>
+                    let items = ArrayList<RespValue>()
+                    for (child in children) {
+                        items.add(toRespValue(child))
+                    }
+                    return RespArray(items.toArray())
+                case None => return RespNull
+            }
+        case _: NullRedisMessage => return RespNull
+        case _: NullArraysRedisMessage => return RespNull
+        case _ => return RespSimple(message.toString())
+    }
+}
+
+/** 批量执行命令并返回结构化回包；供值页按类型解码（ValueReader）使用。 */
+public func executeRespBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs: Int64): Array<RespValue> {
+    let messages = executeBatchOnSession(id, commands, timeoutMs)
+    let out = ArrayList<RespValue>()
+    for (message in messages) {
+        out.add(toRespValue(message))
+    }
+    return out.toArray()
 }
 
 public class SessionKeyMeta {

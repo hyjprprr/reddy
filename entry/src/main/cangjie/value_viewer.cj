@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry
+﻿package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
 import reddy_engine.*
@@ -127,6 +127,15 @@ func joinLines(lines: ArrayList<String>): String {
     return out
 }
 
+/** 编辑入口拿原始文本：不看当前视图，始终解码当前链路层的原始字节。 */
+public func valueRawText(state: FormatState): String {
+    if (state.steps.size == 0) {
+        return state.text
+    }
+    let layer = if (state.layer >= 0 && state.layer < state.steps.size) { state.layer } else { 0 }
+    return String.fromUtf8(state.steps[layer].bytes)
+}
+
 /** 当前视图的正文：优先单值文本，其次富文本行，最后结构化行。 */
 public func valueBody(state: FormatState): String {
     if (state.text.size > 0) {
@@ -162,18 +171,51 @@ public func valueNote(state: FormatState): String {
     return state.note
 }
 
+/**
+ * 值页视图页签：文本 / 探测到的其它格式 / JSON / YAML / HEX 常驻。
+ *
+ * 参考版只列探测候选，YAML 未被识别时用户就找不到入口；这里把 JSON/YAML
+ * 作为可手动切换的固定视图，HEX 用英文简称，避免出现「十六进制」。
+ */
 public func valueFormatIds(state: FormatState): ArrayList<String> {
     let ids = ArrayList<String>()
+    ids.add(F_TEXT)
     for (candidate in state.viewCandidates) {
-        ids.add(candidate.id)
+        if (candidate.id != F_TEXT && candidate.id != F_JSON && candidate.id != F_YAML &&
+            candidate.id != F_HEX && !ids.contains(candidate.id)) {
+            ids.add(candidate.id)
+        }
     }
+    if (!ids.contains(F_JSON)) {
+        ids.add(F_JSON)
+    }
+    if (!ids.contains(F_YAML)) {
+        ids.add(F_YAML)
+    }
+    ids.add(F_HEX)
     return ids
 }
 
 public func valueFormatLabels(state: FormatState): ArrayList<String> {
     let labels = ArrayList<String>()
-    for (candidate in state.viewCandidates) {
-        labels.add(candidate.label)
+    for (id in valueFormatIds(state)) {
+        if (id == F_JSON) {
+            labels.add("JSON")
+        } else if (id == F_YAML) {
+            labels.add("YAML")
+        } else if (id == F_HEX) {
+            labels.add("HEX")
+        } else if (id == F_TEXT) {
+            labels.add("文本")
+        } else {
+            var label = id
+            for (candidate in state.viewCandidates) {
+                if (candidate.id == id) {
+                    label = candidate.label
+                }
+            }
+            labels.add(label)
+        }
     }
     return labels
 }
