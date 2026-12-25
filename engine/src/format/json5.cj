@@ -252,6 +252,84 @@ public func json5ToStrict(text: String): String {
     return out.toString()
 }
 
+/**
+ * JSON5 数字 → 严格 JSON 数字：允许 `+` 前缀、`.5`、`5.` 与指数。
+ * 不能直接沿用 `isYamlNumber` 的原样输出——`+1024`、`.015` 对 JSON 都是非法，
+ * 会让整段 JSON5 被误判为「无法按 JSON 展示」。
+ */
+func json5NumberToStrict(token: String): String {
+    let runes = token.toRuneArray()
+    if (runes.size == 0) {
+        return ""
+    }
+    var i: Int64 = 0
+    var negative = false
+    if (runes[0] == r'+' || runes[0] == r'-') {
+        negative = runes[0] == r'-'
+        i = 1
+    }
+    let intStart = i
+    var intDigits: Int64 = 0
+    while (i < runes.size && runes[i] >= r'0' && runes[i] <= r'9') {
+        intDigits += 1
+        i += 1
+    }
+    var hasDot = false
+    var fracStart = i
+    var fracDigits: Int64 = 0
+    if (i < runes.size && runes[i] == r'.') {
+        hasDot = true
+        i += 1
+        fracStart = i
+        while (i < runes.size && runes[i] >= r'0' && runes[i] <= r'9') {
+            fracDigits += 1
+            i += 1
+        }
+    }
+    if (intDigits == 0 && fracDigits == 0) {
+        return ""
+    }
+    var expText = ""
+    if (i < runes.size && (runes[i] == r'e' || runes[i] == r'E')) {
+        let expStart = i
+        i += 1
+        if (i < runes.size && (runes[i] == r'+' || runes[i] == r'-')) {
+            i += 1
+        }
+        var expDigits: Int64 = 0
+        while (i < runes.size && runes[i] >= r'0' && runes[i] <= r'9') {
+            expDigits += 1
+            i += 1
+        }
+        if (expDigits == 0) {
+            return ""
+        }
+        expText = runesToText(runes, expStart, i)
+    }
+    if (i != runes.size) {
+        return ""
+    }
+    let out = StringBuilder()
+    if (negative) {
+        out.append("-")
+    }
+    if (intDigits > 0) {
+        out.append(runesToText(runes, intStart, intStart + intDigits))
+    } else {
+        out.append("0")
+    }
+    if (hasDot) {
+        out.append(".")
+        if (fracDigits > 0) {
+            out.append(runesToText(runes, fracStart, fracStart + fracDigits))
+        } else {
+            out.append("0")
+        }
+    }
+    out.append(expText)
+    return out.toString()
+}
+
 func pushJson5BareToken(out: StringBuilder, token: String): Unit {
     if (runeCount(token) == 0) {
         return
@@ -264,8 +342,9 @@ func pushJson5BareToken(out: StringBuilder, token: String): Unit {
         out.append("null")
         return
     }
-    if (isYamlNumber(token)) {
-        out.append(token)
+    let number = json5NumberToStrict(token)
+    if (number.size > 0) {
+        out.append(number)
         return
     }
     out.append(jsonString(token))

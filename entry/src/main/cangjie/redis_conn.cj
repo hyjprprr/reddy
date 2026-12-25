@@ -191,6 +191,21 @@ class RedisConn {
         return this.run(command[0], args)
     }
 
+    /** 单条命令的结构化回包：保留数组/映射结构，命令行按行逐项展开。 */
+    func runCommandResp(args: Array<String>): RespValue {
+        if (!this.connected) {
+            return RespValue.RespError("not connected")
+        }
+        if (args.size == 0) {
+            return RespValue.RespError("empty command")
+        }
+        let replies = this.runBatch([args])
+        if (replies.size > 0) {
+            return replies[0]
+        }
+        return RespValue.RespError("no reply")
+    }
+
     /** 批量执行并返回结构化 RESP 回包；值页按类型解码时使用。 */
     func runBatch(commands: Array<Array<String>>): Array<RespValue> {
         if (!this.connected) {

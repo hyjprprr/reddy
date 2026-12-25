@@ -224,14 +224,53 @@ public func replyLines(reply: RespValue, indent: Int64): Array<ConsoleLine> {
     }
 }
 
+func isScalarReply(value: RespValue): Bool {
+    match (value) {
+        case RespArray(_) => return false
+        case RespSet(_) => return false
+        case RespPush(_) => return false
+        case RespMap(_) => return false
+        case _ => return true
+    }
+}
+
 func collectionLines(items: Array<RespValue>, label: String, indent: Int64): Array<ConsoleLine> {
     let out = ArrayList<ConsoleLine>()
     if (items.size == 0) {
-        out.add(ConsoleLine("空列表", "empty", indent))
+        out.add(ConsoleLine("(empty array)", "empty", indent))
+        return out.toArray()
+    }
+    let limit = if (items.size < MAX_CONSOLE_CHILDREN) { items.size } else { MAX_CONSOLE_CHILDREN }
+    // 扁平标量数组（KEYS / LRANGE / SMEMBERS 等）按 redis-cli 习惯一行一个元素，
+    // 不再套「数组[N] + 1. 「」」这层调试包装。
+    var allScalar = true
+    var s: Int64 = 0
+    while (s < items.size) {
+        if (!isScalarReply(items[s])) {
+            allScalar = false
+            break
+        }
+        s += 1
+    }
+    if (allScalar) {
+        var i: Int64 = 0
+        while (i < limit) {
+            let text = replyText(items[i])
+            if (text.size == 0) {
+                out.add(ConsoleLine("(nil)", "nil", indent))
+            } else {
+                for (part in text.split("\n")) {
+                    out.add(ConsoleLine(part, "value", indent))
+                }
+            }
+            i += 1
+        }
+        if (items.size > limit) {
+            out.add(ConsoleLine("… 已省略 " + (items.size - limit).toString() + " 项", "note", indent))
+        }
         return out.toArray()
     }
     out.add(ConsoleLine(label + "[" + items.size.toString() + "]", "meta", indent))
-    let limit = if (items.size < MAX_CONSOLE_CHILDREN) { items.size } else { MAX_CONSOLE_CHILDREN }
     var i: Int64 = 0
     while (i < limit) {
         let child = replyLines(items[i], indent + 1)

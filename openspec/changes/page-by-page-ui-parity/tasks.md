@@ -78,8 +78,13 @@
       - `refresh.interval` 设置驱动 1s 倒计时：手动刷新、暂停态、预设档 0/1/3/5/10 与自定义 1–3600s；
         编辑/查看浮层打开时暂停，关闭后恢复
 - [ ] 5.5 验收：string/hash/list/set/zset/stream 各一例 + 浅深截图
-- [ ] 5.7 值页工具条：字段搜索（MATCH）、排序、list 分页、复制入口
-      - 复制仍受限于仓颉 pasteboard 绑定；搜索/排序/分页待逐项对齐参考 ValuePane
+- [x] 5.7 值页工具条：字段搜索（MATCH）、排序、list 分页、复制入口
+      - 已落地：hash/list 工具栏「搜索（*? 通配，服务端 MATCH）+ 排序（字段/值、索引/值）+ ↑↓」，
+        排序只作用于当前页展示顺序，行编辑/删除仍按原始下标定位；
+        list 底部「‹ 第 N 页 ›」按 `VALUE_PAGE_LIMIT` 偏移翻页（`LRANGE`）
+      - 复制：仓颉 SDK 26.0 无 `ohos.pasteboard` 绑定，新增 `ffi/copy_text.cj` 直连 native
+        `libpasteboard` + `libudmf`（UDMF 纯文本记录）；值页头「复制」复制单值正文，
+        查看浮层头「复制」复制当前单元格原文，结果用 toast 反馈
       - YAML 识别、JSON/YAML 固定视图、HEX 命名已接回
 - [x] 5.8 JSON5 与注释保真
       - 新增 `engine/src/format/json5.cj`：`json5ToStrict`/`parseJson5`/`json5HasComments`/`yamlHasComments`/
@@ -88,6 +93,8 @@
       - 视图：JSON/YAML 视图带注释时改走原文高亮/注释搬运，注释不再因切视图消失；纯 JSON 仍走折叠树
       - 编辑：`detectBaseFormat` 认 JSON5；`formatForEdit` 切 JSON/YAML 保注释；保存按基线做保留注释互转，转不动则原样保存
       - 实机验证：`demo:json5:test`/`demo:yaml:test`（JSON5→JSON/YAML 注释保留、YAML→JSON 注释保留、编辑保存后注释保留）
+      - 修复：JSON5 数字归一化（`.015`→`0.015`、`+1024`→`1024`、`5.`→`5.0`）；此前 `.015` 原样输出导致严格 JSON 解析失败、JSON 视图回退纯文本无高亮
+      - 修复：单元格 JSON 视图补 JSON5 分支（`cell_format`），带注释走 `json5RichLines` 原文高亮
       - 待办（TODO）
         - [ ] 标量列表项「整行注释」（锚点用元素值，行尾注释已支持；整行前置注释在值重复时可能错位）
         - [ ] 多行块注释 `/* ... */` 跨行搬运：目前按行首 `/*` 起 accumulate，跨行场景未逐行精确还原
@@ -102,6 +109,13 @@
 - [x] 6.3 建议 chips、历史行、↑↓/Tab 行为
       - ↑↓ 走 `onKeyEvent`（KeyType.Down + keyCode 4096/2048）在历史里前后翻；Tab 沿用「输入即出补全 chips」，
         未单捕 Tab 键（参考版同样只提供 chips 点击）
+      - 按参考版修正：删除独立「历史」行（历史只走 ↑↓）；快捷指令与补全候选互斥单行显示
+        （空输入=快捷 Top5，输入中=补全）；新增「复制全部」；输出改 Scroll+Scroller 贴底、
+        HarmonyOS Sans Mono 等宽；命令回显统一 `dbN> ` 前缀
+      - 键盘态：输入条改为悬浮层（Stack 覆盖在输出区上），按键盘高度上浮；dock 自动收起；
+        顶栏在输入时让位，输出区保持满高、最后一行始终在输入条之上。
+        说明：系统对全屏窗口走 OFFSET 避让，仓颉 SDK 未暴露 `setKeyboardAvoidMode`，
+        无法让顶栏在键盘态保留；故采用「收起顶栏 + 悬浮输入」的等价方案
 - [x] 6.4 终端内切库与顶栏联动
       - `dbN>` 胶囊打开切库浮层，确认后走统一 `doSelectDb`，顶栏状态/键列表随之更新
 - [ ] 6.5 验收：PING/INFO/SCAN/SELECT 实测 + 浅深截图

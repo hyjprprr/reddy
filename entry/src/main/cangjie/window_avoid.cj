@@ -38,6 +38,33 @@ func currentInsetBottom(): Int64 {
 /** 键盘是否弹起（供日志与后续扩展使用）。 */
 var windowKeyboardUp: Bool = false
 
+/** 键盘高度（vp）：键盘回调给出 px，这里换算好供终端输入条让位。 */
+var windowKeyboardHeightVp: Int64 = 0
+
+/** 主窗口引用：构建期读取键盘避让高度，避免依赖窗口回调写可观察状态。 */
+var windowRef: ?Window = None
+
+/** 当前键盘高度（vp）：优先用键盘回调值（实测准确），避让区兜底，0 表示未弹起。 */
+func currentKeyboardInset(): Int64 {
+    if (windowKeyboardHeightVp > 0) {
+        return windowKeyboardHeightVp
+    }
+    match (windowRef) {
+        case Some(win) =>
+            try {
+                let px = win.getWindowAvoidArea(AvoidAreaType.TypeKeyboard).bottomRect.height
+                let vp = pxToVpValue(px)
+                if (vp > 0 && vp < 600) {
+                    return vp
+                }
+            } catch (err: Exception) {
+                ()
+            }
+        case None => ()
+    }
+    return 0
+}
+
 /** px 换算 vp：避让区给的是 px，界面尺寸用 vp。 */
 func pxToVpValue(px: UInt32): Int64 {
     try {
@@ -82,12 +109,13 @@ class KeyboardHeightObserver <: Callback1Argument<UInt32> {
 
     public override func invoke(err: ?BusinessException, arg: UInt32): Unit {
         windowKeyboardUp = arg > 0
+        windowKeyboardHeightVp = pxToVpValue(arg)
         if (arg > 0) {
             windowInsetBottom = 0
         } else {
             refreshWindowInsets(this.win)
         }
-        Hilog.info(1, "ReddyCJ", "keyboard=${windowKeyboardUp} bottom=${windowInsetBottom}")
+        Hilog.info(1, "ReddyCJ", "keyboard=${windowKeyboardUp} height=${windowKeyboardHeightVp}")
     }
 }
 
@@ -97,6 +125,7 @@ func setupWindowAvoid(): Unit {
         case Some(ctx) =>
             try {
                 let win = getLastWindow(ctx)
+                windowRef = Some(win)
                 win.setWindowLayoutFullScreen(true)
                 win.on(WindowCallbackType.KeyboardHeightChange, KeyboardHeightObserver(win))
                 refreshWindowInsets(win)

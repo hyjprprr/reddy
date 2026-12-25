@@ -166,24 +166,41 @@ public func renderCellValue(text: String, format: String, layer: Int64): FormatS
         let decoded = utf8Decode(limited)
         var parsed = parseJson(decoded)
         var jsonText = decoded
+        var json5Mode = false
         if (!parsed.ok || (parsed.top != J_OBJECT && parsed.top != J_ARRAY)) {
-            // JSON 视图不该只认 JSON 文本：YAML 本身就是 JSON 的超集式表达，
-            // 源值是 YAML 时先转成标准 JSON，再复用同一套树渲染，不显示报错。
-            let asJson = yamlTextToJson(decoded)
-            if (runeCount(asJson) > 0) {
-                let fromYaml = parseJson(asJson)
-                if (fromYaml.ok && (fromYaml.top == J_OBJECT || fromYaml.top == J_ARRAY)) {
-                    parsed = fromYaml
-                    jsonText = asJson
+            // JSON5 先于 YAML：注释 / 单引号 / 无引号键 / 尾逗号 / .015 都无法被严格 JSON 解析。
+            let j5 = parseJson5(decoded)
+            if (j5.ok && (j5.top == J_OBJECT || j5.top == J_ARRAY)) {
+                parsed = j5
+                json5Mode = true
+            } else {
+                // 源值是 YAML 时先转成标准 JSON，再复用同一套树渲染，不显示报错。
+                let asJson = yamlTextToJson(decoded)
+                if (runeCount(asJson) > 0) {
+                    let fromYaml = parseJson(asJson)
+                    if (fromYaml.ok && (fromYaml.top == J_OBJECT || fromYaml.top == J_ARRAY)) {
+                        parsed = fromYaml
+                        jsonText = asJson
+                    }
                 }
             }
         }
         state.text = jsonText
         if (parsed.ok && (parsed.top == J_OBJECT || parsed.top == J_ARRAY)) {
             state.rows = flattenJson(parsed.node, CELL_JSON_ROWS)
-            state.lines = jsonRichLines(parsed.node, CELL_JSON_ROWS)
-            notes.add((if (jsonText != decoded) { "YAML 已转换为 JSON，" } else { "" }) +
-                "JSON 树共 " + parsed.node.size().toString() + " 个顶层成员")
+            // JSON5 带注释时直接对原文高亮，避免转树后丢注释。
+            state.lines = if (json5Mode) {
+                json5RichLines(decoded, CELL_JSON_ROWS)
+            } else {
+                jsonRichLines(parsed.node, CELL_JSON_ROWS)
+            }
+            notes.add((if (json5Mode) {
+                (if (json5HasComments(decoded)) { "JSON5（含注释）" } else { "JSON5" }) + "，"
+            } else if (jsonText != decoded) {
+                "YAML 已转换为 JSON，"
+            } else {
+                ""
+            }) + "JSON 树共 " + parsed.node.size().toString() + " 个顶层成员")
         } else {
             state.lines = textRichLines(decoded, CELL_JSON_ROWS)
             notes.add("无法按 JSON 展示：" + (if (parsed.ok) { "顶层不是对象或数组" } else { parsed.error }))
