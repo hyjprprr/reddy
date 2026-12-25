@@ -18,6 +18,9 @@ public const T_GEO: String = "geo"
 public const T_JSON: String = "json"
 public const T_UNKNOWN: String = "unknown"
 
+/** 值页单页条数：list 分页偏移与 zset/hash 扫描 COUNT 共用，界面页码也按它换算。 */
+public const VALUE_PAGE_LIMIT: Int64 = 100
+
 /** 体积估算的两种含义：字节数，或元素个数。混为一谈会让用户误判容量。 */
 public const SIZE_BYTES: String = "bytes"
 public const SIZE_COUNT: String = "count"

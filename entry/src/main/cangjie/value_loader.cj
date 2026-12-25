@@ -40,15 +40,33 @@ func isCollectionType(typeId: String): Bool {
     return typeId == T_HASH || typeId == T_LIST || typeId == T_SET || typeId == T_ZSET || typeId == T_STREAM
 }
 
-/** 读取一页结构化值；rawType 来自 TYPE，override 为空表示按类型自动判定。 */
-func loadCollectionValue(conn: RedisConn, key: String, rawType: String, override: String): LoadedValue {
+/** 用户输入的子串改成 MATCH 模式：空串不限，否则两端补 `*`，与参考版 valueQuery 一致。 */
+func valueMatchPattern(query: String): String {
+    let trimmed = query.trimAscii()
+    if (trimmed.size == 0) {
+        return ""
+    }
+    return "*" + trimmed + "*"
+}
+
+/**
+ * 读取一页结构化值；rawType 来自 TYPE，override 为空表示按类型自动判定。
+ *
+ * `pattern` 走服务端 MATCH（hash/set 的 SCAN 族支持，其余类型忽略），`offset` 只对
+ * list 的 LRANGE 区间有意义；hash/set/zset 仍由游标翻页，第一页传 0 即可。
+ */
+func loadCollectionValue(conn: RedisConn, key: String, rawType: String, override: String,
+    pattern: String, limit: Int64, offset: Int64): LoadedValue {
     let loaded = LoadedValue()
     let meta = KeyMeta()
     meta.key = key
     meta.rawType = rawType
     meta.typeId = rawType
     let reader = ValueReader(ConnBatchExecutor(conn), false)
-    let view = reader.read(meta, PageRequest.first(100), override)
+    let page = PageRequest.first(if (limit > 0) { limit } else { VALUE_PAGE_LIMIT })
+    page.pattern = pattern
+    page.offset = if (offset > 0) { offset } else { 0 }
+    let view = reader.read(meta, page, override)
     loaded.typeId = view.typeId
     loaded.label = view.label
     loaded.text = view.text

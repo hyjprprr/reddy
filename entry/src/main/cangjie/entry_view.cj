@@ -346,6 +346,27 @@ class EntryView {
     @State
     var valueHasMore: Bool = false
 
+    /** 值页工具栏：服务端 MATCH 子串查询（hash/set 生效）与 list 分页偏移。 */
+    @State
+    var valueQuery: String = ""
+
+    @State
+    var valuePageOffset: Int64 = 0
+
+    /** 系统返回键/边缘手势递增：让 KeyPane 逐层关闭值页浮层。 */
+    @State
+    var closeOverlaySignal: Int64 = 0
+
+    /** 终端输入框是否聚焦：键盘弹起时隐藏 dock，并给输入条让出键盘高度。 */
+    @State
+    var consoleInputFocused: Bool = false
+
+    /** 键盘高度（vp）；聚焦期间按帧轮询，绕开「窗口回调写不进可观察状态」。 */
+    @State
+    var keyboardInset: Int64 = 0
+
+    private var keyboardPollFrames: Int64 = 0
+
     @State
     var editText: String = ""
 
@@ -807,6 +828,15 @@ class EntryView {
 
     /** 后台任务结果回主线程后的应用（由 vsync 滴答驱动）。 */
     private func drainTasks(): Unit {
+        // 聚焦期间按帧读取键盘高度：窗口回调写不进 @State，只能靠这里搬到 UI 线程。
+        if (this.keyboardPollFrames > 0) {
+            let inset = currentKeyboardInset()
+            // 键盘高度尚未就绪时不要用 0 覆盖聚焦时的占位高度，否则输入条会沉到键盘后面。
+            if (inset > 0 && this.keyboardInset != inset) {
+                this.keyboardInset = inset
+            }
+            this.keyboardPollFrames -= 1
+        }
         this.tasks.drain({ token, value =>
             if (token.scope == "conn:open") {
                 this.applyConnResult(value)
@@ -872,7 +902,8 @@ class EntryView {
             this.detailText = ""
             this.autoReconnect()
         }
-        if (!this.tasks.isBusy() && this.subscriptions.size() == 0 && this.refreshSeconds == 0) {
+        if (!this.tasks.isBusy() && this.subscriptions.size() == 0 && this.refreshSeconds == 0 &&
+            this.keyboardPollFrames == 0) {
             this.stopTick()
         }
     }
@@ -1323,6 +1354,26 @@ class EntryView {
         this.refreshTheme()
     }
 
+    /**
+     * 系统返回键与屏幕边缘返回手势：按当前层级逐级后退，而不是直接退出前台。
+     * 顺序为「值页浮层 → 值详情 → 连接页」，已在连接页时才放行系统默认退出。
+     */
+    public func onBackPress(): Bool {
+        if (this.valueOverlayOpen) {
+            this.closeOverlaySignal = this.closeOverlaySignal + 1
+            return true
+        }
+        if (this.nav == NAV_KEYS && this.selectedKey.size > 0) {
+            this.clearSelectedKey()
+            return true
+        }
+        if (this.nav != NAV_CONN) {
+            this.selectNav(NAV_CONN)
+            return true
+        }
+        return false
+    }
+
     private func systemDark(): Bool {
         return this.systemColorMode == ColorMode.Dark
     }
@@ -1391,6 +1442,23 @@ class EntryView {
             return this.nav == NAV_CONN || this.nav == NAV_KEYS
         }
         return this.nav == key
+    }
+
+    /**
+     * 终端输入条让位：
+     * - 输入框聚焦（键盘弹起）：按键盘高度上抬，令输入条停在键盘上沿，避免系统 PAN 把顶部推出去；
+     * - 未聚焦：dock 可见时抬到胶囊之上；宽屏无 dock 时只让系统手势条。
+     */
+    private func consoleBottomInset(): Int64 {
+        if (this.consoleInputFocused) {
+            // 直接按键盘高度把输入条抬到键盘之上，避免输入框被遮挡。
+            return this.keyboardInset
+        }
+        let safe = currentInsetBottom()
+        if (this.phoneDock && !this.dockHidden) {
+            return 70 + safe
+        }
+        return safe
     }
 
     private func cycleTheme(): Unit {
@@ -2079,7 +2147,7 @@ class EntryView {
             return
         }
         this.submitTask("console:run", { =>
-            let execution = consoleRun(line, { args => ConnCommandExecutor(this.conn).execute(args) }, this.readOnly)
+            let execution = consoleRun(line, { args => this.conn.runCommandResp(args) }, this.readOnly)
             this.pendingConsole = Some(execution)
             this.pendingConsoleLine = line
             return "OK"
@@ -2111,6 +2179,11 @@ class EntryView {
         this.persistSetting(KEY_CONSOLE_HISTORY, encodeHistory(this.history))
     }
 
+    /** 命令行提示符：`dbN>`，命令回显按执行时的库号写入行文本。 */
+    private func consolePrompt(): String {
+        return "db" + this.dbText.trimAscii() + ">"
+    }
+
     private func appendConsole(item: ConsoleLine): Unit {
         let next = ArrayList<ConsoleLine>()
         let start = if (this.consoleLines.size > 500) { this.consoleLines.size - 500 } else { 0 }
@@ -2119,7 +2192,16 @@ class EntryView {
             next.add(this.consoleLines[i])
             i += 1
         }
-        next.add(item)
+        // 命令回显补 `dbN> ` 前缀，输出区看起来才是命令行；引擎若已带 `> ` 则先剥掉。
+        var normalized = item
+        if (item.kind == "cmd") {
+            var body = item.text
+            if (body.startsWith("> ")) {
+                body = body[2..]
+            }
+            normalized = ConsoleLine(this.consolePrompt() + " " + body, item.kind, item.indent)
+        }
+        next.add(normalized)
         this.consoleLines = next
     }
 
@@ -2162,6 +2244,8 @@ class EntryView {
         let keyChanged = key != this.selectedKey
         if (keyChanged) {
             this.valueViewTypeId = ""
+            // 换键回到第一页；查询子串沿用（与参考版 PageRequest 保留 match 一致）。
+            this.valuePageOffset = 0
         }
         this.selectedKey = key
         if (!this.previewSilent) {
@@ -2209,7 +2293,10 @@ class EntryView {
                 } else {
                     ""
                 }
-                let loaded = loadCollectionValue(this.conn, key, rawType, ov)
+                let isList = rawType == T_LIST
+                let pageOffset = if (isList) { this.valuePageOffset } else { 0 }
+                let loaded = loadCollectionValue(this.conn, key, rawType, ov,
+                    valueMatchPattern(this.valueQuery), VALUE_PAGE_LIMIT, pageOffset)
                 this.pendingStructured = true
                 this.pendingValueTypeId = loaded.typeId
                 this.pendingColumns = loaded.columns
@@ -2222,7 +2309,8 @@ class EntryView {
             } else if (this.valueViewTypeId.size > 0 && this.valueViewTypeId != rawType &&
                 canSwitchView(rawType, this.valueViewTypeId)) {
                 // 手动切换到同族视图（bitmap / hll / geo）：走类型处理器读原生列/行。
-                let loaded = loadCollectionValue(this.conn, key, rawType, this.valueViewTypeId)
+                let loaded = loadCollectionValue(this.conn, key, rawType, this.valueViewTypeId,
+                    "", VALUE_PAGE_LIMIT, 0)
                 this.pendingStructured = true
                 this.pendingValueTypeId = loaded.typeId
                 this.pendingColumns = loaded.columns
@@ -2806,6 +2894,8 @@ class EntryView {
             valueNoteText: this.valueNoteText,
             valueTotal: this.valueTotal,
             valueHasMore: this.valueHasMore,
+            valueQuery: this.valueQuery,
+            valuePageOffset: this.valuePageOffset,
             previewFormat: this.previewFormat,
             formatIds: this.previewFormatIds,
             formatLabels: this.previewFormatLabels,
@@ -2821,6 +2911,7 @@ class EntryView {
             refreshLeft: this.refreshLeft,
             refreshPaused: this.refreshPaused,
             refreshSpinAt: this.refreshSpinAt,
+            closeOverlaySignal: this.closeOverlaySignal,
             onRefresh: { => this.refreshValueManually() },
             onSetRefresh: { seconds => this.setValueRefreshSeconds(seconds) },
             onOverlayState: { open => this.valueOverlayOpen = open },
@@ -2847,6 +2938,19 @@ class EntryView {
             onToggleReadOnly: { => this.toggleReadOnly() },
             onBack: { => this.selectNav(NAV_CONN) },
             onClosePreview: { => this.clearSelectedKey() },
+            onValueQuery: { query =>
+                this.valueQuery = query
+                this.valuePageOffset = 0
+                if (this.selectedKey.size > 0) {
+                    this.selectKeySilently(this.selectedKey)
+                }
+            },
+            onValuePage: { offset =>
+                this.valuePageOffset = if (offset < 0) { 0 } else { offset }
+                if (this.selectedKey.size > 0) {
+                    this.selectKeySilently(this.selectedKey)
+                }
+            },
             onValueWrite: { kind, field, value, lat, indexText, rowId =>
                 this.doValueWrite(kind, field, value, lat, indexText, rowId) })
     }
@@ -3678,7 +3782,21 @@ class EntryView {
                         onHistory: { item => this.reuseHistory(item) },
                         onSuggest: { item => this.applySuggestion(item) },
                         dbText: this.dbText,
-                        onToggleDbPicker: { => this.openDbPicker() })
+                        bottomInset: this.consoleBottomInset(),
+                        onToggleDbPicker: { => this.openDbPicker() },
+                        onKeyboardActive: { active =>
+                            this.consoleInputFocused = active
+                            if (active) {
+                                // 先沿用上次键盘高度（首次给 320vp 兜底），随后轮询用真实高度校正。
+                                let known = currentKeyboardInset()
+                                this.keyboardInset = if (known > 0) { known } else { 320 }
+                                this.keyboardPollFrames = 120
+                                this.ensureTick()
+                            } else {
+                                this.keyboardPollFrames = 0
+                                this.keyboardInset = 0
+                            }
+                        })
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -3836,7 +3954,8 @@ class EntryView {
 
                 // dock 作为浮层压在内容之上，内容铺满整屏并可从胶囊下方滚过；
                 // 上滑隐藏后内容自然铺满到手势区。
-                if (this.phoneDock && !this.dockHidden) {
+                // 键盘弹起（终端输入框聚焦）时自动收起 dock，给输出与输入条腾出空间。
+                if (this.phoneDock && !this.dockHidden && !this.consoleInputFocused) {
                     this.dockBar()
                 }
             }

@@ -436,3 +436,109 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
    刷新菜单开关、YAML 键识别与单值键编辑入口；构建通过（`entry-default-unsigned.hap`，
    本机签名材料在 `local.properties`）。
    截图：`.tmp-artifacts/v2-inspect.png`、`v3-edit-json.png`、`v3-refresh-menu.png`、`v5-edit-json.png`。
+
+## 29. 值页工具条 + 系统剪贴板（5.7，2026-12-25）
+
+1. **字段搜索（MATCH）**：hash/list 表格顶部新增搜索框，输入子串按参考版包成 `*子串*`，
+   `PageRequest.pattern` 走服务端 `HSCAN ... MATCH`；换键保留查询、回到第一页。
+2. **当前页排序**：`排序：字段/值`（hash）与 `排序：索引/值`（list）+ `↑/↓` 切换；
+   只改展示顺序，`displayOrder()` 返回原始行下标，行编辑/删除与 list 绝对索引都不受排序影响。
+3. **list 分页**：表格底部 `‹ 第 N 页 ›`，按 `VALUE_PAGE_LIMIT = 100` 调整 `PageRequest.offset`，
+   `LRANGE` 取页；`valueHasMore` 控制下一页入口。
+4. **系统剪贴板（关键结论）**：仓颉 SDK 26.0 未提供 `ohos.pasteboard` / `kit.BasicServicesKit` 的
+   Cangjie 绑定（全量检索 `.cj.d`/`.cjo` 无 `Pasteboard`），因此 ArkTS 的
+   `getSystemPasteboard/createData` 写法在本工程不可编译。改为新增
+   `entry/src/main/cangjie/ffi/copy_text.cj`，用 `foreign` 直连 native
+   `libpasteboard.so` + `libudmf.so`：`OH_UdsPlainText_Create/SetContent` →
+   `OH_UdmfRecord_AddPlainText` → `OH_UdmfData_AddRecord` → `OH_Pasteboard_SetData`，
+   指针释放收敛在同一封装层的 `finally`。`cjpm.toml` 两个 target 的 link-option 加 `-lpasteboard -ludmf`。
+   C 类型与 unsafe 不出 FFI 包，业务层仅调用 `copyPlainText(text): String`。
+5. **复制入口**：值页头「复制」复制单值正文（优先链路原文），查看浮层头「复制」复制当前单元格原文；
+   结果用 `PromptAction.showToast` 提示成功/失败原因。
+6. 构建：`devecocli build` 通过；重新配置签名后华为畅享 100 Pro Max 安装启动 Smoke PASS。
+   实机点「复制」（`app:geo:city` → 成员 Shanghai → 查看浮层 → 复制），剪贴板服务日志：
+   `OH_Pasteboard_SetData# enter` → `GetPasteboardServiceProxy succeed` → `OH_Pasteboard_SetData# leave`，
+   随后 `Toast node mount to root node` / `pop toast`，复制成功且反馈正常。
+   构建产物 `libohos_app_cangjie_entry.so` 的 `NEEDED` 已含 `libpasteboard.so`、`libudmf.so`。
+
+## 30. JSON5 转 JSON 视图无高亮修复（5.8，2026-12-25）
+
+现象：`demo:json5:complex`（含 `.015`、`+1024`）切到 JSON 视图时，提示
+「无法按 JSON 展示：第 1 个字符无法识别：/」，正文回退纯文本，无行号/分色。
+
+根因：`json5ToStrict` 用 `isYamlNumber` 判定数字并原样输出，`.015` 变成严格 JSON 里非法的
+`:.015`（`+1024` 也被当字符串）。整段 JSON5 解析失败，`formatter` 走报错回退分支，
+`state.lines` 为空 → 值页用纯 `Text(previewBody)` 渲染，自然没有高亮。
+
+修复：
+- 新增 `json5NumberToStrict`：支持 `+` 前缀、`.5`、`5.`、指数，统一归一成合法 JSON 数字
+  （`.015`→`0.015`、`+1024`→`1024`、`5.`→`5.0`）；非数字返回空串再按标识符处理。
+- `pushJson5BareToken` 改用该函数；非法 JSON5 数字不再污染严格 JSON。
+- `cell_format` 的 JSON 视图补 JSON5 分支：解析成功时用 `json5RichLines(原文)` 保留注释与高亮，
+  失败才退回纯文本。
+- 回归单测：`format_pipeline_test.testJson5NumbersNormalize` 钉死上述归一化与注释剥离。
+
+实机验证：`demo:json5:complex` → JSON 视图，提示变为「JSON5（含注释），对象 6 个字段」，
+正文带行号、注释灰、键/字符串/数字/布尔分色，`.015`/`+1024` 正常着色。
+截图 `.tmp-artifacts/json-view-fixed.png`（本地临时产物）。
+
+## 31. 系统返回键/边缘手势分层后退（2026-12-25）
+
+现象：值详情页从屏幕边缘左滑，App 直接退到后台，而不是回到键页。
+
+根因：边缘左滑是**系统返回手势**，由页面 `onBackPress` 决定是否消费；`EntryView` 未实现
+`onBackPress`，系统按默认行为把 Ability 退到后台。值页原有的 `onValueSwipe` 只处理内容区
+触摸（`onTouch`），收不到系统边缘手势。
+
+修复：
+- `EntryView` 实现 `public func onBackPress(): Bool`，按层级消费：
+  值页浮层（编辑/查看/刷新菜单）→ 值详情 → 连接页；已在连接页才 `return false` 放行默认退出。
+- `KeyPane` 新增 `@Prop closeOverlaySignal`（`@Watch`）：外壳递增时关闭 `editOpen`/`inspectOpen`/
+  `refreshMenuOpen`；`refreshMenuOpen` 也纳入 `onOverlayState`，暂停自动刷新并参与返回分层。
+
+实机验证（华为畅享 100 Pro Max，`devecocli ui swipe 2,1500 → 520,1500`）：
+1. 刷新菜单打开时返回 → 菜单关闭，值页仍在；
+2. 再返回 → 回到键列表；
+3. 再返回 → 回到连接页；
+全程 App 保持前台。
+
+## 32. 终端页对齐参考版（6.1–6.3，2026-12-25）
+
+对照 `docs/reference/arkts-source/ets/view/ConsolePane.ets`，修正 6 处偏差：
+
+| 参考版 | 修正前 | 修正后 |
+| --- | --- | --- |
+| 无独立历史行，历史只在 ↑↓ 中翻 | 底部多一整行「历史」chips | 删除该行，仅保留 ↑↓ |
+| 建议行二选一（空输入=快捷、输入中=补全） | 快捷与补全两行同时显示 | `suggestionItems()` 二选一单行 |
+| 输出头「复制全部」 | 无 | 新增，走 `copyPlainText` FFI + toast |
+| 输出区 `Scroll` 新行贴底 | `List` 无自动贴底 | `Scroll(Scroller)` + 内容 `onAreaChange` 贴底 |
+| 等宽字体 | 系统默认字体 | `HarmonyOS Sans Mono`（输出/输入/提示符） |
+| `bottomInset` 让位 | 输入条被悬浮 dock 压住 | 外壳传 `70 + 安全区`，键盘弹起传 0 |
+
+其余：输出区底色改为代码底 `bgSurfaceTertiary`，输入条 `bgSurface` + 顶边；
+`note` 用次级色、`meta/nil/empty` 三级色。
+
+实机验证（华为畅享 100 Pro Max）：连接 → 终端，输入条停在 dock 之上；执行 `PING`
+得到 `PING / PONG / 耗时 13 ms` 分色输出；空输入显示快捷 chip「PING」；点「复制全部」
+日志出现 `OH_Pasteboard_SetData# enter/leave` 与成功 Toast。
+已知遗留：本机键盘避让为系统 PAN 模式（Cangjie 未暴露 `setKeyboardAvoidMode`），
+键盘弹起时窗口整体上移，顶部标题暂时移出视口，非终端布局问题。
+
+## 33. 终端键盘态：悬浮输入条 + 自动收 dock（6.1–6.3，2026-12-25）
+
+按「输入框悬浮在输出窗口之上」的思路重做键盘态：
+
+1. **悬浮输入条**：`ConsolePane` 用 `Stack(alignContent: Bottom)` 承载输入组（建议 chips + 输入条），
+   主输出区保持满高；输入组按 `bottomInset` 上浮（聚焦时=键盘高度，未聚焦时=70+安全区）。
+   输出区末尾按 `bottomInset + 180` 留白，最后一行始终在输入条之上。
+2. **dock 自动收起**：终端输入框 `onFocus/onBlur` → 外壳 `consoleInputFocused`，dock 在键盘态隐藏。
+3. **键盘高度**：窗口 `keyboardHeightChange` 回调写模块变量（避免「窗口回调写不进 @State」的坑），
+   UI 线程用 vsync 逐帧搬运到 `@State keyboardInset`（120 帧后停）驱动上浮。
+4. **顶栏让位**：全屏窗口在系统 OFFSET 避让下必然被整页上移，顶栏会被推出视口；
+   键盘态直接收起顶栏，露出纯输出/输入工作区，避免半截标题的突兀。
+5. **命令行前缀**：命令回显统一补 `dbN> `（引擎已带 `> ` 时先剥离），输出区像终端。
+6. **贴底**：`@Watch lines` + 输出内容 `onAreaChange` 双重 `scrollEdge(Bottom)`，多行输出最后一行可见。
+
+实机验证（华为畅享 100 Pro Max）：聚焦输入 → dock 收起、输入条浮在键盘上、顶栏让位；
+执行 `KEYS *` / `COMMAND` 输出带 `db0> ` 前缀，最后一行在输入条上方可见；
+失焦后 dock 与顶栏恢复。

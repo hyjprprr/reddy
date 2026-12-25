@@ -4,9 +4,10 @@ import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 import reddy_engine.{KEY_TREE_ROW_GROUP, KeyTreeRow, isExpanded}
-import reddy_engine.{actionsForType, canInspectCell, canAdd, addLabel, allowedViewTypes, W_ADD, W_UPDATE, W_REMOVE, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO}
+import reddy_engine.{actionsForType, canInspectCell, canAdd, addLabel, allowedViewTypes, W_ADD, W_UPDATE, W_REMOVE, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO, VALUE_PAGE_LIMIT}
 import reddy_engine.{REFRESH_PRESETS, refreshLabel, countdownText, parseRefreshSeconds}
 import reddy_engine.format.{CELL_VIEWS, cellViewLabel, cellHasStructure, cellSummary, renderCellValue, profileValue, ValueProfile, FormatState, ChainStep, RichLine, RichSegment, EF_RAW, EF_JSON, EF_YAML, BASE_RAW, BASE_COMPACT_JSON, BASE_PRETTY_JSON, BASE_YAML, detectBaseFormat, formatForEdit, serializeForSaveStrict, editorHighlightSegments, EditorFormatResult, R_KEY, R_STRING, R_NUMBER, R_BOOL, R_NULL, R_PUNCT, R_INDEX, R_COMMENT, R_BRACE, R_TEXT}
+import ohos_app_cangjie_entry.ffi.copyPlainText
 
 
 /**
@@ -103,6 +104,7 @@ public class KeyPane {
     @Prop
     var valueStructured: Bool
     @Prop
+    @Watch[onValueTypeChanged]
     var valueTypeId: String
     @Prop
     var valueRawType: String
@@ -124,6 +126,15 @@ public class KeyPane {
     var valueTotal: Int64
     @Prop
     var valueHasMore: Bool
+    /** 值页工具栏：MATCH 查询子串（hash/set 生效）与 list 分页偏移。 */
+    @Prop
+    var valueQuery: String
+    @Prop
+    var valuePageOffset: Int64
+    @Prop
+    var onValueQuery: (String) -> Unit
+    @Prop
+    var onValuePage: (Int64) -> Unit
     @Prop
     var previewFormat: String
     @Prop
@@ -157,6 +168,10 @@ public class KeyPane {
     @Prop
     @Watch[onRefreshSpin]
     var refreshSpinAt: Int64
+    /** 系统返回键/边缘返回手势递增：先关值页浮层，而不是直接退出应用。 */
+    @Prop
+    @Watch[onCloseOverlaySignal]
+    var closeOverlaySignal: Int64
     @Prop
     var onRefresh: () -> Unit
     @Prop
@@ -289,6 +304,7 @@ public class KeyPane {
 
     /** 自动刷新下拉：预设档与自定义秒数。 */
     @State
+    @Watch[onModalChanged]
     var refreshMenuOpen: Bool = false
 
     @State
@@ -303,6 +319,13 @@ public class KeyPane {
     /** 刷新胶囊箭头角度：每次自动刷新累加 360，animateTo 顺时针转一圈。 */
     @State
     var refreshSpinAngle: Float32 = 0.0
+
+    /** 当前页排序（仅 hash/list 可见）：空串=原始顺序，字段/索引/值 + 升降序。 */
+    @State
+    var sortBy: String = ""
+
+    @State
+    var sortDesc: Bool = false
 
     /** 编辑区富文本控制器：按格式给每个片段上色，对齐参考版 RichEditor。 */
     private let editController: RichEditorController = RichEditorController()
@@ -370,9 +393,9 @@ public class KeyPane {
         // 列表改用 Scroll+ForEach 直接渲染 @Prop keys，无需同步数据源。
     }
 
-    /** 编辑/查看浮层开关：通知外壳暂停或恢复自动刷新。 */
+    /** 编辑/查看/刷新菜单浮层开关：通知外壳暂停或恢复自动刷新，并供系统返回逐层关闭。 */
     func onModalChanged(): Unit {
-        this.onOverlayState(this.editOpen || this.inspectOpen)
+        this.onOverlayState(this.editOpen || this.inspectOpen || this.refreshMenuOpen)
     }
 
     /** 倒计时归零：刷新胶囊箭头顺时针转一圈，提示已发起一次自动刷新。 */
@@ -380,6 +403,40 @@ public class KeyPane {
         getUIContext().animateTo(AnimateParam(duration: 650, curve: Curve.EaseInOut), { =>
             this.refreshSpinAngle = this.refreshSpinAngle + Float32(360.0)
         })
+    }
+
+    /** 复制并给出明确结果反馈：没提示的复制等于没告诉用户成没成。 */
+    private func doCopy(text: String, label: String): Unit {
+        if (text.size == 0) {
+            return
+        }
+        let failure = copyPlainText(text)
+        let message = if (failure.size == 0) { label + "已复制" } else { label + "复制失败：" + failure }
+        getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
+    }
+
+    /** 系统返回：优先关闭编辑/查看/刷新菜单浮层，保留底下的值页。 */
+    func onCloseOverlaySignal(): Unit {
+        if (this.editOpen) {
+            this.editOpen = false
+        }
+        if (this.inspectOpen) {
+            this.inspectOpen = false
+        }
+        if (this.refreshMenuOpen) {
+            this.refreshMenuOpen = false
+            this.refreshCustomOpen = false
+        }
+    }
+
+    /** 换类型后排序维度失效（list 的 index / hash 的 field），回到原始顺序。 */
+    func onValueTypeChanged(): Unit {
+        if (this.sortBy.size > 0) {
+            this.sortBy = ""
+        }
+        if (this.sortDesc) {
+            this.sortDesc = false
+        }
     }
 
     /** 换键或换视图后行集合整体替换，旧折叠路径失效。 */
@@ -1201,6 +1258,149 @@ public class KeyPane {
         return out
     }
 
+    /** 工具栏只在 hash/list 出现：这两类的字段/元素可搜可排，其余结构保持原样。 */
+    private func valueSortable(): Bool {
+        return this.valueTypeId == T_HASH || this.valueTypeId == T_LIST
+    }
+
+    private func sortLabel(): String {
+        if (this.sortBy == "field") {
+            return "排序：字段"
+        }
+        if (this.sortBy == "value") {
+            return "排序：值"
+        }
+        if (this.sortBy == "index") {
+            return "排序：索引"
+        }
+        return "排序"
+    }
+
+    /** 循环维度与参考版一致：list 在索引/值间切换，hash 在字段/值间切换。 */
+    private func cycleSort(): Unit {
+        if (this.valueTypeId == T_LIST) {
+            this.sortBy = if (this.sortBy == "index") { "value" } else { "index" }
+        } else {
+            this.sortBy = if (this.sortBy == "field") { "value" } else { "field" }
+        }
+    }
+
+    /** 行比较：索引维度用原始行号，字段/值维度取第一/第二列文本。 */
+    private func compareRowAt(ai: Int64, bi: Int64): Int64 {
+        if (this.sortBy == "index") {
+            return if (ai < bi) { -1 } else if (ai > bi) { 1 } else { 0 }
+        }
+        let col: Int64 = if (this.sortBy == "value") { 1 } else { 0 }
+        let a = this.valueRows[ai]
+        let b = this.valueRows[bi]
+        let av = if (col < a.size) { a[col] } else { "" }
+        let bv = if (col < b.size) { b[col] } else { "" }
+        if (av < bv) {
+            return -1
+        }
+        if (av > bv) {
+            return 1
+        }
+        return 0
+    }
+
+    /**
+     * 表格显示顺序：返回原始行下标，排序只影响展示，不改变 valueRows / valueRowIds，
+     * 行内编辑与删除仍按原始下标定位，list 的绝对索引不会因排序错位。
+     */
+    private func displayOrder(): ArrayList<Int64> {
+        let order = ArrayList<Int64>()
+        var i: Int64 = 0
+        while (i < this.valueRows.size) {
+            order.add(i)
+            i += 1
+        }
+        if (this.sortBy.size == 0) {
+            return order
+        }
+        var a: Int64 = 1
+        while (a < order.size) {
+            let current = order[a]
+            var b = a - 1
+            while (b >= 0 && this.compareRowAt(order[b], current) > 0) {
+                order[b + 1] = order[b]
+                b -= 1
+            }
+            order[b + 1] = current
+            a += 1
+        }
+        if (this.sortDesc) {
+            var left: Int64 = 0
+            var right: Int64 = order.size - 1
+            while (left < right) {
+                let tmp = order[left]
+                order[left] = order[right]
+                order[right] = tmp
+                left += 1
+                right -= 1
+            }
+        }
+        return order
+    }
+
+    /** 值页工具栏：字段/元素搜索（服务端 MATCH）+ 排序 + 升降序。 */
+    @Builder
+    func valueToolbar() {
+        if (this.valueSortable()) {
+            Row(space: 8) {
+                TextInput(placeholder: if (this.valueTypeId == T_HASH) {
+                    "搜索字段名（* ? 通配）"
+                } else {
+                    "搜索元素（* ? 通配）"
+                }, text: this.valueQuery)
+                    .fontSize(fsz(10))
+                    .placeholderFont(size: fsz(10), weight: FontWeight.Normal)
+                    .placeholderColor(UI_TOKENS.textTertiary)
+                    .height(28)
+                    .width(180)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(6)
+                    .onChange({ v => this.onValueQuery(v) })
+                Text(this.sortLabel())
+                    .fontSize(fsz(10.5))
+                    .fontColor(UI_TOKENS.accent)
+                    .onClick({ _ => this.cycleSort() })
+                Text(if (this.sortDesc) { "↓" } else { "↑" })
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                    .onClick({ _ => this.sortDesc = !this.sortDesc })
+            }
+            .width(100.percent)
+            .padding(bottom: 6)
+        }
+    }
+
+    /** list 分页：LRANGE 按偏移取页，上一页/下一页写入外壳的 valuePageOffset。 */
+    @Builder
+    func valuePager() {
+        Row(space: 12) {
+            Text("‹")
+                .fontSize(fsz(12))
+                .fontColor(if (this.valuePageOffset > 0) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                .onClick({ _ =>
+                    if (this.valuePageOffset > 0) {
+                        this.onValuePage(this.valuePageOffset - VALUE_PAGE_LIMIT)
+                    }
+                })
+            Text("第 " + (this.valuePageOffset / VALUE_PAGE_LIMIT + 1).toString() + " 页")
+                .fontSize(fsz(10))
+                .fontColor(UI_TOKENS.textSecondary)
+            if (this.valueHasMore) {
+                Text("›")
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.accent)
+                    .onClick({ _ => this.onValuePage(this.valuePageOffset + VALUE_PAGE_LIMIT) })
+            }
+        }
+        .width(100.percent)
+        .padding(top: 8)
+    }
+
     @Builder
     func valueHeader() {
         Row(space: 6) {
@@ -1279,6 +1479,15 @@ public class KeyPane {
                 .backgroundColor(if (this.readOnly) { UI_TOKENS.bgSurfaceTertiary } else { UI_TOKENS.accentWash })
                 .borderRadius(4)
                 .onClick({ _ => this.onToggleReadOnly() })
+            if (this.previewBody.size > 0) {
+                Text("复制")
+                    .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.accent)
+                    .padding(left: 4)
+                    .onClick({ _ =>
+                        this.doCopy(if (this.editText.size > 0) { this.editText } else { this.previewBody }, "值")
+                    })
+            }
             if (!this.readOnly) {
                 Text("删除")
                     .fontSize(fsz(11))
@@ -1305,6 +1514,7 @@ public class KeyPane {
     func valueTable() {
         Scroll() {
             Column() {
+                this.valueToolbar()
                 Row(space: 4) {
                     ForEach(this.valueColumns,
                         itemGenerator: { column: String, index: Int64 =>
@@ -1329,10 +1539,10 @@ public class KeyPane {
                 .height(28)
                 .padding(left: 8, right: 8)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                ForEach(this.valueRows,
-                    itemGenerator: { row: ArrayList<String>, rowIndex: Int64 =>
+                ForEach(this.displayOrder(),
+                    itemGenerator: { originalIndex: Int64, displayIndex: Int64 =>
                         Row(space: 4) {
-                            ForEach(row,
+                            ForEach(this.valueRows[originalIndex],
                                 itemGenerator: { cell: String, index: Int64 =>
                                     Row(space: 2) {
                                         // 与参考版一致：结构化单元格只显示类型摘要，
@@ -1351,8 +1561,8 @@ public class KeyPane {
                                             .height(20)
                                             .justifyContent(FlexAlign.Center)
                                             .onClick({ _ =>
-                                                let rowId = if (rowIndex < this.valueRowIds.size) {
-                                                    this.valueRowIds[rowIndex]
+                                                let rowId = if (originalIndex < this.valueRowIds.size) {
+                                                    this.valueRowIds[originalIndex]
                                                 } else {
                                                     ""
                                                 }
@@ -1367,7 +1577,7 @@ public class KeyPane {
                                     }
                                     .layoutWeight(1)
                                 },
-                                keyGenerator: { cell: String, index: Int64 => "c" + this.valueEpoch.toString() + rowIndex.toString() + index.toString() + (if (cellHasStructure(cell)) { cellSummary(cell) } else { cell }) })
+                                keyGenerator: { cell: String, index: Int64 => "c" + this.valueEpoch.toString() + originalIndex.toString() + index.toString() + (if (cellHasStructure(cell)) { cellSummary(cell) } else { cell }) })
                             if (!this.readOnly && (this.capsRowEdit() || this.capsRowRemove())) {
                                 Row(space: 10) {
                                     if (this.capsRowEdit()) {
@@ -1377,7 +1587,7 @@ public class KeyPane {
                                         .width(22)
                                         .height(22)
                                         .justifyContent(FlexAlign.Center)
-                                        .onClick({ _ => this.openRowEdit(rowIndex) })
+                                        .onClick({ _ => this.openRowEdit(originalIndex) })
                                     }
                                     if (this.capsRowRemove()) {
                                         Row() {
@@ -1386,7 +1596,7 @@ public class KeyPane {
                                         .width(22)
                                         .height(22)
                                         .justifyContent(FlexAlign.Center)
-                                        .onClick({ _ => this.openRowRemove(rowIndex) })
+                                        .onClick({ _ => this.openRowRemove(originalIndex) })
                                     }
                                 }
                                 .width(56)
@@ -1398,7 +1608,12 @@ public class KeyPane {
                         .borderWidth(EdgeWidths(bottom: 1))
                         .borderColor(UI_TOKENS.border)
                     },
-                    keyGenerator: { row: ArrayList<String>, rowIndex: Int64 => "r" + this.valueEpoch.toString() + "-" + rowIndex.toString() })
+                    keyGenerator: { originalIndex: Int64, displayIndex: Int64 =>
+                        "r" + this.valueEpoch.toString() + "-" + (if (this.sortDesc) { "d" } else { "a" }) +
+                        this.sortBy + "-" + displayIndex.toString() + "-" + originalIndex.toString() })
+                if (this.valueTypeId == T_LIST) {
+                    this.valuePager()
+                }
             }
             .width(100.percent)
             .alignItems(HorizontalAlign.Start)
@@ -1664,6 +1879,11 @@ public class KeyPane {
                         .layoutWeight(1)
                         .maxLines(1)
                         .textOverflow(TextOverflow.Ellipsis)
+                    Text("复制")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.accent)
+                        .padding(left: 4, right: 4)
+                        .onClick({ _ => this.doCopy(this.inspectRaw, "内容") })
                     Row() {
                         ActionGlyph(kind: "xmark", size: 16, color: UI_TOKENS.textSecondary)
                     }

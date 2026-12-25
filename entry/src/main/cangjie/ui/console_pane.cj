@@ -4,6 +4,7 @@ import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 import reddy_engine.ConsoleLine
+import ohos_app_cangjie_entry.ffi.copyPlainText
 
 /** 终端行着色：命令回显 / 错误 / 提示 / 普通输出。 */
 func consoleLineColor(kind: String): Int64 {
@@ -16,7 +17,10 @@ func consoleLineColor(kind: String): Int64 {
     if (kind == "warn") {
         return UI_TOKENS.warn
     }
-    if (kind == "note" || kind == "nil" || kind == "empty") {
+    if (kind == "note") {
+        return UI_TOKENS.textSecondary
+    }
+    if (kind == "meta" || kind == "nil" || kind == "empty") {
         return UI_TOKENS.textTertiary
     }
     return UI_TOKENS.textPrimary
@@ -42,6 +46,7 @@ public class ConsolePane {
     @Prop
     var connected: Bool
     @Prop
+    @Watch[onLinesChanged]
     var lines: ArrayList<ConsoleLine>
     @Prop
     var history: ArrayList<String>
@@ -61,8 +66,26 @@ public class ConsolePane {
     var onSuggest: (String) -> Unit
     @Prop
     var dbText: String
+    /** 输入条下方让位高度（vp）：由外壳按「dock 是否可见 / 键盘是否弹起」算好传入。 */
+    @Prop
+    var bottomInset: Int64
     @Prop
     var onToggleDbPicker: () -> Unit
+    /** 输入框聚焦/失焦：通知外壳收起 dock 并给输入条让出键盘高度。 */
+    @Prop
+    var onKeyboardActive: (Bool) -> Unit
+
+    /** 输出区滚动控制器：新行进入布局后贴底。 */
+    private let outputScroller: Scroller = Scroller()
+
+    /** 新行追加后立刻尝试贴底；布局完成后再由内容 onAreaChange 校正。 */
+    func onLinesChanged(): Unit {
+        try {
+            this.outputScroller.scrollEdge(Edge.Bottom)
+        } catch (err: Exception) {
+            ()
+        }
+    }
 
     /** 历史导航游标：-1 表示不在历史里（新输入）。历史按「新→旧」存放。 */
     @State
@@ -90,6 +113,28 @@ public class ConsolePane {
         if (this.histIndex >= 0 && this.histIndex < this.history.size) {
             this.onHistory(this.history[this.histIndex])
         }
+    }
+
+    /** 建议行数据源：空输入给快捷指令，输入中给补全候选，二者互斥。 */
+    private func suggestionItems(): ArrayList<String> {
+        return if (this.cmdText.size == 0) { this.shortcutHints } else { this.suggestions }
+    }
+
+    /** 复制全部输出：逐行拼接后写系统剪贴板，结果用 toast 反馈。 */
+    private func copyAllOutput(): Unit {
+        var text = ""
+        for (line in this.lines) {
+            if (text.size > 0) {
+                text = text + "\n"
+            }
+            text = text + line.text
+        }
+        if (text.size == 0) {
+            return
+        }
+        let failure = copyPlainText(text)
+        let message = if (failure.size == 0) { "输出已复制" } else { "复制失败：" + failure }
+        getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
     }
 
     @Builder
@@ -123,78 +168,58 @@ public class ConsolePane {
             Text("输出")
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textTertiary)
+            Blank()
+            Text("复制全部")
+                .fontSize(fsz(11))
+                .fontColor(UI_TOKENS.accent)
+                .onClick({ _ => this.copyAllOutput() })
         }
         .width(100.percent)
-        .padding(left: 12, right: 12, top: 6)
+        .padding(left: 12, right: 12, top: 4)
 
-        List() {
-            ForEach(this.lines,
-                itemGenerator: { item: ConsoleLine, index: Int64 =>
-                    ListItem() {
+        Scroll(this.outputScroller) {
+            Column(space: 1) {
+                ForEach(this.lines,
+                    itemGenerator: { item: ConsoleLine, index: Int64 =>
                         Text(if (item.text.size == 0) { " " } else { item.text })
-                            .fontSize(fsz(12))
+                            .fontSize(fsz(if (item.kind == "meta") { 11 } else { 12 }))
+                            .fontFamily("HarmonyOS Sans Mono")
                             .fontColor(consoleLineColor(item.kind))
                             .width(100.percent)
                             .textAlign(TextAlign.Start)
                             .padding(left: Float64(item.indent) * 12.0, right: 0)
-                    }
-                    .margin(bottom: 1)
-                },
-                keyGenerator: { item: ConsoleLine, index: Int64 => "${index}-${item.kind}-${item.text}" })
-            if (this.lines.size == 0) {
-                ListItem() {
-                    Column() {
-                        Text("输入任意命令开始，比如 PING / INFO / SCAN 0 COUNT 20")
-                            .fontSize(fsz(11))
-                            .fontColor(UI_TOKENS.textTertiary)
-                            .textAlign(TextAlign.Center)
-                            .width(100.percent)
-                    }
-                    .width(100.percent)
-                    .padding(top: 24, bottom: 24)
-                    .alignItems(HorizontalAlign.Center)
+                    },
+                    keyGenerator: { item: ConsoleLine, index: Int64 => "${index}-${item.kind}-${item.text}" })
+                if (this.lines.size == 0) {
+                    Text("输入任意命令开始，比如 PING / INFO / SCAN 0 COUNT 20")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .textAlign(TextAlign.Center)
+                        .width(100.percent)
+                        .padding(top: 24, bottom: 24)
                 }
             }
+            .width(100.percent)
+            .padding(left: 12, right: 12, top: 8, bottom: 12)
+            .alignItems(HorizontalAlign.Start)
+            // 新行进入布局后内容高度变化，此时贴底才落到真正的最后一行。
+            .onAreaChange({ oldArea, area => this.outputScroller.scrollEdge(Edge.Bottom) })
         }
         .width(100.percent)
         .layoutWeight(1)
-        .alignListItem(ListItemAlign.Start)
-        .padding(left: 12, right: 12, top: 4, bottom: 8)
+        .align(Alignment.Top)
     }
 
     @Builder
     func suggestionRow() {
-        if (this.shortcutHints.size > 0) {
+        if (this.suggestionItems().size > 0) {
             Scroll() {
                 Row() {
-                    ForEach(this.shortcutHints,
+                    ForEach(this.suggestionItems(),
                         itemGenerator: { item: String, index: Int64 =>
                             Text(item)
                                 .fontSize(fsz(11))
-                                .fontColor(UI_TOKENS.accent)
-                                .padding(left: 8, right: 8, top: 4, bottom: 4)
-                                .borderRadius(4)
-                                .backgroundColor(UI_TOKENS.accentWash)
-                                .margin(right: 4)
-                                .onClick({ _ => this.onSuggest(item) })
-                        },
-                        keyGenerator: { item: String, index: Int64 => "hint-${index}-${item}" })
-                }
-                .width(100.percent)
-            }
-            .width(100.percent)
-            .scrollable(ScrollDirection.Horizontal)
-            .scrollBar(BarState.Off)
-            .padding(left: 12, right: 12, bottom: 6)
-        }
-
-        if (this.suggestions.size > 0) {
-            Scroll() {
-                Row() {
-                    ForEach(this.suggestions,
-                        itemGenerator: { item: String, index: Int64 =>
-                            Text(item)
-                                .fontSize(fsz(11))
+                                .fontFamily("HarmonyOS Sans Mono")
                                 .fontColor(UI_TOKENS.accent)
                                 .padding(left: 8, right: 8, top: 4, bottom: 4)
                                 .borderRadius(4)
@@ -214,44 +239,11 @@ public class ConsolePane {
     }
 
     @Builder
-    func historyRow() {
-        if (this.history.size > 0) {
-            Row() {
-                Text("历史")
-                    .fontSize(fsz(10))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(right: 6)
-                Scroll() {
-                    Row() {
-                        ForEach(this.history,
-                            itemGenerator: { item: String, index: Int64 =>
-                                Text(clipConsole(item, 40))
-                                    .fontSize(fsz(11))
-                                    .fontColor(UI_TOKENS.textSecondary)
-                                    .padding(left: 8, right: 8, top: 4, bottom: 4)
-                                    .borderRadius(4)
-                                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                                    .margin(right: 4)
-                                    .onClick({ _ => this.onHistory(item) })
-                            },
-                            keyGenerator: { item: String, index: Int64 => "${index}-${item}" })
-                    }
-                }
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-                .layoutWeight(1)
-            }
-            .width(100.percent)
-            .padding(left: 12, right: 12, bottom: 6)
-            .alignItems(VerticalAlign.Center)
-        }
-    }
-
-    @Builder
     func inputBar() {
         Row() {
             Text("db${this.dbText.trimAscii()}>")
                 .fontSize(fsz(12))
+                .fontFamily("HarmonyOS Sans Mono")
                 .fontColor(UI_TOKENS.accent)
                 .padding(left: 8, right: 8, top: 4, bottom: 4)
                 .borderRadius(4)
@@ -260,10 +252,13 @@ public class ConsolePane {
                 .onClick({ _ => this.onToggleDbPicker() })
             TextInput(placeholder: "输入命令，↑↓ 历史，Tab 补全", text: this.cmdText)
                 .fontSize(fsz(12))
+                .fontFamily("HarmonyOS Sans Mono")
                 .height(36)
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
+                .onFocus({ => this.onKeyboardActive(true) })
+                .onBlur({ => this.onKeyboardActive(false) })
                 .onChange({ value =>
                     this.histIndex = -1
                     this.onCmdChange(value)
@@ -293,8 +288,12 @@ public class ConsolePane {
         }
         .width(100.percent)
         .alignItems(VerticalAlign.Center)
+        // 输入条是整页最后一行：底部补上外壳算好的让位高度，才停在悬浮 dock 之上；
+        // 键盘弹起时让位为 0，正好贴住键盘上沿。
         .padding(left: 12, right: 12, top: 8, bottom: 8)
         .backgroundColor(UI_TOKENS.bgSurface)
+        .borderWidth(EdgeWidths(top: 1))
+        .borderColor(UI_TOKENS.border)
     }
 
     func build() {
@@ -302,15 +301,42 @@ public class ConsolePane {
             if (!this.connected) {
                 this.emptyState()
             } else {
-                this.outputArea()
-                this.suggestionRow()
-                this.historyRow()
-                this.inputBar()
+                // 输入条做成悬浮层：主输出区始终保持满高，只有输入条按 bottomInset 上浮，
+                // 键盘弹起时不再带动整页重排（避免顶部被推出视口）。
+                Stack(alignContent: Alignment.Bottom) {
+                    Column() {
+                        this.outputArea()
+                        // 给悬浮输入条（含建议行）留出高度，保证最后一行不被覆盖：
+                        // bottomInset 是输入条离容器底的距离（dock / 键盘高度），再叠加输入组自身高度。
+                        Row()
+                            .width(100.percent)
+                            .height(this.bottomInset + 180)
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+
+                    // 输入条下方到下沿的空置区铺成输入条同色：
+                    // 键盘上浮后这段就是键盘上沿，和输入条连成一片，不会出现灰色隔离带。
+                    Row()
+                        .width(100.percent)
+                        .height(this.bottomInset)
+                        .backgroundColor(UI_TOKENS.bgSurface)
+
+                    Column() {
+                        this.suggestionRow()
+                        this.inputBar()
+                    }
+                    .width(100.percent)
+                    .margin(bottom: this.bottomInset)
+                }
+                .width(100.percent)
+                .layoutWeight(1)
             }
         }
         .width(100.percent)
         .layoutWeight(1)
         .alignItems(HorizontalAlign.Start)
-        .backgroundColor(UI_TOKENS.bgPage)
+        // 输出区用代码底色，输入条再用 surface 压一层并加顶边，与参考版一致。
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
     }
 }

@@ -410,3 +410,18 @@ func testFormatPipelinePerfBaseline(): Unit {
     @Expect(loaded.loaded > 0, true)
     @Expect(items.size >= 10, true)
 }
+
+@Test
+func testJson5NumbersNormalize(): Unit {
+    // `.015`、`+1024`、`5.` 都是合法 JSON5，但原样输出会让严格 JSON 解析失败，
+    // 进而把整段内容打回纯文本（JSON 视图无高亮）——这里钉死归一化结果。
+    let text = "{\n  // leading comment\n  maxConnections: +1024,\n  ratios: { hit: 0.985, miss: .015 },\n  trailing: 5.,\n  ok: true,\n}"
+    let parsed = parseJson5(text)
+    @Expect(parsed.ok, true)
+    @Expect(parsed.top, J_OBJECT)
+    let strict = json5ToStrict(text)
+    @Expect(strict.contains("1024"), true)
+    @Expect(strict.contains("0.015"), true)
+    @Expect(strict.contains("5.0"), true)
+    @Expect(strict.contains("//"), false)
+}
