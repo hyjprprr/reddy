@@ -542,3 +542,270 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 实机验证（华为畅享 100 Pro Max）：聚焦输入 → dock 收起、输入条浮在键盘上、顶栏让位；
 执行 `KEYS *` / `COMMAND` 输出带 `db0> ` 前缀，最后一行在输入条上方可见；
 失焦后 dock 与顶栏恢复。
+
+## 34. 外壳与切库链路验收（1.1 / 1.3 / 1.5，2026-12-26）
+
+环境：Mate 80 Pro Max 模拟器（x86_64，`127.0.0.1:5555`），本机 Redis 7.0.11
+（`10.0.2.2:6379`，db0 37 键、db1 1 键 `dbswitch:probe`）；`devecocli build` 通过，
+签名包安装启动成功。
+
+- **1.1 顶栏**：品牌标 18vp、标题 12vp、状态胶囊（6vp 圆点 + 文案，24vp 高/8 圆角）、
+  主题胶囊（`○/◐/●`，窄屏收文案）均已对齐；参考版标题栏中部的「连接地址 / 库胶囊」
+  按 §14 书面保留为既定外壳设计（库切换入口在终端 `dbN>` 胶囊）。只读态由状态胶囊
+  显示「只读模式」。
+- **1.3 切库链路（修复 2 处）**：
+  1. `doSelectDb` 成功后原来只更新提示符/状态文案，概览与键列表仍是旧库数据；改为
+     建连成功后同步调用 `loadServerInfo()` 与 `scanFirst()`；失败时回滚 `dbText`、
+     重连原库并显示「切换失败：原因」。
+  2. 点击连接卡片原来无条件 `loadAndConnect(profile)`，会把终端里刚切到的 db1 重连回
+     档案里的 db0；改为当前会话仍是该行且已连接时直接 `openOverview()`，复用现有会话。
+  验证：终端切 db1 → 顶栏 `已连接 10.0.2.2:6379 / db1`、提示符 `db1>`；点连接卡片进概览
+  显示「当前库键数 1 · db1 / 2 个非空库」，键页显示 1 键 `dbswitch:probe`；再切回 db0
+  显示 37 键、概览横幅 `db0 / 2 个非空库`。
+- **1.5 外壳验收**：库面板打开/取消关闭、db0→db1→db0 全流程实机走查通过；操作截图
+  存于 `docs/reference/ops-shell-1.5/`：
+  `00-conn-light`、`01-console-light`、`02-db-picker-light`、`03-db1-switched-light`、
+  `04-db-picker-closed-light`、`05-db0-back-light`、`06-db1-console-light`、
+  `07-db1-overview-light`、`08-db1-keys-light`、`09-db0-overview-light`、
+  `10-db0-keys-light`、`11-keys-dark`、`12-overview-dark`、`13-console-dark`、
+  `14-db-picker-dark`、`15-conn-dark`。
+  说明：`devecocli ui screenrecord` 仅支持真机，模拟器验收以逐步操作截图替代录像。
+
+## 35. 连接页交互与验收（2.7 / 2.8，2026-12-26）
+
+环境：Mate 80 Pro Max 模拟器（x86_64）+ 本机 Redis 7.0.11（`10.0.2.2:6379`），
+浅/深双主题走查，操作图存 `docs/reference/ops-conn-2.8/`。
+
+- 新建连接弹窗：页头「+ 连接」打开，单机默认拓扑、TLS 开关 + 说明、主机/端口/密码/库/名称
+  五字段、取消/保存并连接；保存后进概览并回连接列表显示卡片（`06-new-dialog-light`）。
+- 编辑连接弹窗：卡片「编辑」打开，字段回填（`10.0.2.2` / `6379` / 库 `0`），按钮为「取消/保存」
+  （`05-edit-dialog-dark`、`08-edit-dialog-light`）。
+- 文件夹：`+ 文件夹` 弹窗（`01-folder-dialog-dark`、`07-folder-dialog-light`）→ 创建
+  `cj-folder`（`02-folder-created-dark`）；行尾「⋯」展开内联三入口「新建子分组/重命名/删除文件夹」
+  （`03-folder-menu-dark`）；重命名为 `cj-folder-2`（`04-folder-renamed-dark`）；删除立即生效。
+- 书面保留（§14 / §17 已记录）：`ListItem` deep render 崩溃导致左滑删除、右键菜单、拖拽排序/移入、
+  悬停摘要卡不可用；等价入口为文件夹内联操作条「新建子分组」与连接 | 文件夹层级行。
+- 结论：2.7、2.8 按上述范围验收通过。
+
+## 36. 服务器概览验收（3.8，2026-12-26）
+
+对照真实 Redis 7.0.11（db0 37 键、db1 1 键）：
+
+- 截图：`docs/reference/ops-shell-1.5/09-db0-overview-light.png`（浅）、
+  `12-overview-dark.png`（深）；切库后 `07-db1-overview-light.png`。
+- 数据核对：页头 `Redis 7.0.11 · master`；横幅 `37` + `db0 / 2 个非空库`；身份 2×2
+  （7.0.11 / standalone、master / 端口 6379、uptime_in_seconds、Windows / os）；内存与命中率 2×2
+  （used_memory、256 MB、mem_fragmentation_ratio、命中/未命中）；趋势 8 采样点；Keyspace 表
+  db0 37 键 / db1 1 键；复制与持久化行；均与 `INFO`/`INFO keyspace` 返回一致。
+- 切库联动：db1 时横幅变 `1` + `db1 / 2 个非空库`，顶栏状态保留 `/ db1`（见 §34）。
+- 结论：3.8 验收通过。
+
+## 37. 键页十万键验收（4.4，2026-12-26）
+
+- 数据：向本机 Redis db2 灌入 100000 个 `bulk:key:000000…099999`（string），
+  概览显示 `100000` + `db2 / 3 个非空库`。
+- 分页：进入键页首屏 SCAN 加载 201 键（时间约 3s，无 ANR）；滚到列表底部点「继续加载」
+  后计数 201 → 401，确认 SCAN 游标分页与去重正常；滚轮连续滚动列表正常。
+- 截图：`docs/reference/ops-keys-4.4/01-keys-100k-light.png`、
+  `02-keys-100k-dark.png`（401 键状态，浅/深主题）。
+- 说明：键列表仍是 `Scroll + Column + ForEach`（`ListItem+LazyForEach` 在真机 deep render
+  崩溃后改回，见 §24），按 200 条/页追加；本次 100k 库只加载当前分页（401 行）滚动流畅。
+  测试后已 `FLUSHDB` 清理 db2。
+- 结论：4.4 验收通过。
+
+## 38. 值页六类型验收与二进制字符串崩溃修复（5.5 / 5.7，2026-12-26）
+
+环境：Mate 80 Pro Max 模拟器（x86_64）+ 本机 Redis 7.0.11；浅/深双主题，
+截图存 `docs/reference/ops-value-5.5/`（01-list、02-hash、03-string、04-stream、
+05-set、06-zset，各 `-light/-dark` 成对）。
+
+- 覆盖：`recent:visits`(list)、`demo:hash:order:SO-20261225-0001`(hash)、
+  `hll:visitors`(string raw)、`mystream`(stream)、`tags:tech`(set)、
+  `leaderboard`(zset)；元信息（体积/编码）、类型徽标、表格/条目/成员与操作栏均正常显示。
+- **修复崩溃**：打开 `hll:visitors`（HLL 二进制 string）时 App 直接退回桌面，
+  faultlog `cjerror-com.nyaquqi.reddy-20261226092734613.log`：
+  `std.core:IllegalArgumentException: Invalid utf8 byte sequence` at
+  `value_viewer.cj:136 valueRawText`。根因：`applyPreviewState` 为可编辑 string 预取
+  编辑原文时用 `String.fromUtf8(steps[layer].bytes)`，非法 UTF-8 字节直接抛异常。
+  修复：改用引擎已有容错解码 `utf8Decode(bytes)`（非法序列替换 U+FFFD）；重新构建安装后
+  打开 hll 页正常显示 `体积 37 B · 编码 raw`，不再崩溃。
+- 5.7 工具条：hash/list 顶部字段搜索、当前页排序 `排序/↑↓`、list 页码分页与值页/浮层「复制」
+  入口已在当前构建中可见可用（实现细节见 §29）。
+- 结论：5.5、5.7 验收通过。
+
+## 39. 终端命令验收与 SELECT 同步修复（6.5，2026-12-26）
+
+环境：Mate 80 Pro Max 模拟器（x86_64）+ 本机 Redis 7.0.11；浅/深截图存
+`docs/reference/ops-console-6.5/`（`02-console-light.png`、`03-console-dark.png`）。
+
+- PING → `db0> PING` / `PONG` / `耗时 3 ms`；SCAN 0 COUNT 5 正常返回游标与键；
+  INFO 按行输出并可滚动；SELECT 1 → `OK` / `已切换到 db1`，SELECT 0 回到 db0。
+- **修复 SELECT 不同步**：终端手输 `SELECT 1` 时输出已显示「已切换到 db1」，但提示符胶囊
+  仍停 `db0>`，顶栏/键列表/概览也未更新（只有 `dbN>` 胶囊切库走了 `doSelectDb`）。
+  修复：`applyConsoleRun` 成功后在 `commandName == "SELECT"` 且带参数时调用
+  `syncConsoleDb(db)`，更新 `dbText`/顶栏状态/detailText 并 `loadServerInfo()` + `scanFirst()`。
+  复测：`db0> SELECT 1` → 提示符 `db1>`；`db1> SELECT 0` → 提示符 `db0>`，回显带正确库前缀。
+- 结论：6.5 验收通过。
+
+## 40. 订阅/Stream 验收与发布条让位修复（7.5，2026-12-26）
+
+环境：Mate 80 Pro Max 模拟器（x86_64）+ 本机 Redis 7.0.11；截图存
+`docs/reference/ops-pubsub-7.5/`（`01-message-light/dark`、`02-stream-dark`、
+`03-stream-xadd-dark`、`04-stream-light`）。
+
+- **修复底部被 dock 遮挡**：频道发布条与 Stream XADD 栏原来贴屏幕底（y≈2700-2822），
+  被悬浮 dock 覆盖且点不到输入框；给 `PubSubPane` 新增 `bottomInset`（外壳传
+  `consoleBottomInset()`），发布条 `margin(bottom: inset)`、Stream 根 `padding bottom + inset`，
+  修复后发布条位于 y≈2370-2492、dock 之上。
+- 频道订阅：精确订阅 `cj-sub-test` →「订阅 (1)」「已订阅 cj-sub-test」。
+- 发布与消息：发布 `hello-cj` →「已发布 (2)」，状态行「已发布到 cj-sub-test，1 个订阅端」；
+  「消息」页显示 `消息流 (2)` 与两条 `10:10:25/10:11:41 cj-sub-test · hello-cj`。
+- Stream：列出 `mystream · len 3` 与 `orders:events · len 2`；选 `mystream` 后时间线 (3)
+  展示三条事件；在字段栏输入 `f1=v1 f2=v2` 点「追加」→ 状态「已追加 1798251424817-0」，
+  时间线变 (4) 并出现 `1798251424817-0 f1=v1 f2=v2`（测试后已 XDEL 清理）。
+- 结论：7.5 验收通过。
+
+## 41. 设置页五栏验收与栏目列对齐（8.5，2026-12-26）
+
+环境：Mate 80 Pro Max 模拟器（x86_64）+ 本机 Redis 7.0.11；浅/深截图存
+`docs/reference/ops-settings-8.5/`（01-general ~ 05-about 各 `-light/-dark`）。
+
+- **修复栏目列（对照参考 `SettingsPane.ets:1397-1466`）**：
+  1. 宽度 120vp → **88vp**，条目 36vp+上间距 6 → **34vp、间距 4vp**，
+     底部留白 18vp → **130vp**（条目整体上移，不再被悬浮 dock 压住「反馈/关于」）。
+  2. 水印改为参考版：兔子 28×32 + 五个字母 18vp Bold、opacity 0.42、
+     **rotate 90°**，整组在栏目列上半区居中（padding bottom 316vp）。
+  3. 选中态改为居中文字 + accentWash 圆角胶囊（参考为滑块胶囊；动画未逐帧复刻）。
+- **修复内容卡片右侧溢出**：诊断/日志/反馈/关于四栏卡片原为 `width 100%` 又加左右
+  margin 20vp，导致内容被裁切（关于页「版本/构建时间」右侧截断）；改为在外层 Scroll
+  加左右 padding 20vp、卡片只留上下 margin。重建后右边界 1199 < 1320，不再截断。
+- 五栏走查：常规（主题/等宽字号/时间/二进制/阈值步进/刷新间隔/只读/危险确认）、诊断
+  （连接表单 + 自检：实跑「自检完成 · 19 项，失败 0 项」「数据自检 7 通过 / 0 失败」）、
+  日志、反馈、关于（2.0.0 / 构建时间 / MIT / 第三方依赖）均可切换并正常显示；
+  深浅截图成对归档。
+- 结论：8.5 验收通过（8.1/8.2 的数值以本次新建实现为准）。
+
+## 42. 终端输出缓冲设置与历史回看修复（2026-12-26）
+
+- **问题**：终端输出只能看当前屏，上翻回看时会被自动拉回底部；且缓冲上限硬编码 500 行。
+- **根因**：`ConsolePane` 输出内容柱 `onAreaChange` 每次触发都 `scrollEdge(Bottom)`；
+  ArkUI 的 `onAreaChange` 在滚动改变位置时同样触发，导致每次上滑都被立刻贴底。
+- **修复**：
+  - 内容 `onAreaChange` 只在**高度变化**（新行/换主题）时处理；新增 `followTail`：
+    `onLinesChanged` 先判断 `isNearBottom(48vp)`，仅用户在底部时追尾；用户上翻看历史后
+    保持当前位置，即使新命令输出进来也不跳走；滑回底部后下一条输出恢复追尾。
+  - 新增设置项 `console.bufferLines`（`engine/settings_model.cj`）：
+    默认 **1000** 行，范围 **100–10000**，非法输入报「终端输出缓冲行数需为 100–10000 的整数」；
+    `parseConsoleBuffer` 非法回落默认、越界截断。
+  - 设置 → 常规 →「阈值与刷新」卡片新增「终端输出缓冲行数（100–10000，默认 1000）」输入 + 应用；
+    修改即时裁剪当前缓冲并写 `settings.v1`，状态行显示「终端输出缓冲：N 行」。
+  - 设置页底部滚动留白加大到 110vp，避免最后一项被悬浮 dock 压住。
+- **实机验证**（Mate 80 Pro Max 模拟器 + 本机 Redis 7.0.11）：
+  - 设置页显示输入框默认 `1000`；输入 `50` 应用 → 提示「终端输出缓冲行数需为 100–10000 的整数」；
+    输入 `2000` 应用 → 状态「终端输出缓冲：2000 行」。
+  - 终端执行 `PING`、`INFO` 后上下滑动可正常回看，滚到顶可见 `db0> PING` / `PONG` /
+    `耗时 3 ms` / `db0> INFO`；在顶部时再执行 `PING` 不会跳到底部；滚回底部后新输出恢复自动贴底。
+- 结论：构建通过；终端历史回看与缓冲大小设置可用。
+
+## 43. 终端空白带消除与顶栏固定层（2026-12-26）
+
+- **终端空白区**：`ConsolePane` 原先把输出区与悬浮输入条放在同一 `Column`，并在 Scroll 后放一个
+  `height(bottomInset + 180)` 的占位 Row，导致 Scroll 视口被抬到输入条上方、中间出现大块空置区。
+  改为：Scroll 铺满整个 Stack 高度，输入条继续悬浮其上；把让位高度改为 Scroll 内容
+  `padding(bottom: 12 + bottomInset + 64)`，最后一行贴近建议/输入条但不被遮挡，空白带消失。
+- **`@Prop` 传递修正**：终端/订阅的 `bottomInset` 原先传方法调用表达式，`@Prop` 只在首建求值导致
+  键盘高度永远传不进去；改为外壳维护 `@State shellDockInset` / `consoleBottomState`（`refreshShellInsets`），
+  终端输入聚焦预抬 + 轮询同步真实键盘高度。
+- **顶栏固定层**：外壳根布局改为 `Stack(alignContent: TopStart)`：
+  - body 层（导航/内容/dock）占满整屏，顶部用 `padding(top: insetTop + 48)` 让出顶栏位置；
+  - 顶栏（状态栏底色条 + `topBar()`）作为独立覆盖层固定在 Stack 顶部，z-order 在 body 之上；
+    冒号弹窗/库选择浮层仍在该层之上。
+  - 以后给顶栏层加半透明磨砂背景时，body 背景从下方穿透，可直接演进为玻璃效果。
+- **键盘态实测**（Mate 80 Pro Max 模拟器 + Redis 7.0.11）：
+  - 终端输入框在 `Touch Down` 就预抬输入条（早于聚焦/系统避让计算），并预留 24vp 安全余量，
+    系统不会再把整页上抬；连续 3 次开合键盘顶栏始终 y=181，输入条聚焦态 y=1560、失焦态 y=2343。
+  - 失焦时 dock 让位改为 `78 + safe`（留 8vp 间隙），输入条不再被 dock 压住。
+  - 修复键盘收起顺序竞态：不再在键盘弹起时把 `windowInsetBottom` 清零，避免失焦瞬间 dock 让位少算
+    手势条高度（28vp）导致输入条下移被 dock 覆盖、再次聚焦时被系统叠加抬成约 2 倍键盘高度。
+  - 若设备走系统 RESIZE（根高度缩短 >100vp），聚焦态让位自动归零，避免与系统压缩重复上抬。
+  - 收起键盘后恢复原有布局（顶栏 y=181、dock 回声、输入条 y2343），历史回看不受影响。
+- 结论：构建通过；终端空白带消除，顶栏固定层与键盘连续开合稳定。
+
+## 44. 订阅页输入框键盘让位（2026-12-26）
+
+- `PubSubPane` 新增 `onKeyboardActive`，全部输入框（订阅频道、消息过滤、发布频道/内容、消费组/消费者/消息 ID、Stream 追加字段、stream key）在
+  `Touch Down` 即预抬、聚焦/失焦同步通知外壳；外壳维护 `pubInputFocused` 与 `pubBottomState`，聚焦时隐藏 dock，
+  把底部发布条 / XADD 追加栏抬到键盘上方并预留 24vp 安全余量。
+- 实测（Mate 80 Pro Max 模拟器 + Redis 7.0.11）：
+  - 频道页发布条输入：聚焦态输入条 y=1560、失焦态 y=2343，顶栏「订阅 / 发布」始终固定 y=181；连续两轮复现稳定。
+  - 发布频道/内容之间切换焦点不塌回 dock；顶部订阅输入框聚焦时底栏同样让位、页面不上抬。
+  - Stream 页 XADD 输入：聚焦态 y=1539、失焦态 y=2322，顶栏固定，连续两轮稳定。
+- 结论：构建通过；订阅页与终端页保持一致键盘让位行为。
+
+## 45. Stream 切换按钮补全底部滚轮 Picker（2026-12-26）
+
+- 问题：Stream 页「切换」按钮此前只触发 `loadStreamKeys()`，列表刷新后界面无任何变化，表现为点击无反应。
+- 修复：点击「切换」或顶部 key 选择器条弹出底部滚轮选择器：
+  - 遮罩 + 从底部升起的圆角面板（顶部拖拽条、标题「选择 Stream」、取消/打开）；
+  - 使用 `TextPicker` 滚轮展示 stream key（固定项高 44vp、不可循环），滚动只更新待选下标；
+  - 点「打开」调用 `selectStreamAt(pickerIndex)` 加载对应 stream 并关闭；取消/遮罩关闭不改变选择；
+  - 确认边界按 `streamKeyLabels` 数量判断，避免外部 key 名称列表未同步时点击无效。
+- 实测：点击「切换」底部面板弹出，滚轮含 `mystream` / `orders:events`；点「打开」后顶部显示
+  当前 stream、时间线并回填 stream key 输入框；频道/Stream 顶部切换双向正常。
+- 选择器打开期间通过 `onKeyPickerChange` 通知外壳隐藏 dock（布局中 dock 导航项消失，不遮挡面板）；
+  点取消/遮罩/打开关闭后 dock 恢复显示，底部 XADD 输入栏回到 dock 上方。
+- 结论：构建通过；Stream 切换按钮可用且与 dock 互不遮挡。
+
+## 45.1 选择器弹出时主动收起键盘（2026-12-26）
+
+- 问题：键盘弹起状态下点「切换」打开滚轮选择器，键盘仍停留在下方，挤压选择器面板。
+- 修复：`PubSubPane` 根 Stack 增加 1×1 透明可聚焦锚点 `pub-picker-blur-anchor`，
+  打开选择器时先 `FocusControl.requestFocus` 移走输入框焦点，触发 `onBlur` 收起键盘并清空键盘让位状态；
+  dock 仍由 `pubPickerOpen` 保持隐藏。
+- 实测：Stream XADD 输入框聚焦（y=1539）后点「切换」，输入框回到 y=2586、键盘收起，
+  面板与底部 dock 隐藏正常；取消/遮罩/打开后 dock 恢复，重复打开不再带出键盘。
+- 结论：构建通过；选择器打开时键盘自动收起。
+
+## 46. 终端底栏库切换改为底部滚轮选择器（2026-12-26）
+
+- 单栏移动端（`!wideFlag`）：点击终端 `dbN>` 弹出与 Stream 选择器一致的底部滚轮面板
+  （拖拽条、标题「选择数据库」、取消/打开、`TextPicker` 44vp 行高不可循环），列出 db 标签
+  （当前标记与键数）；打开时隐藏 dock、主动移走输入框焦点收起键盘。
+- 宽屏双/三栏模式保持原有居中列表弹窗选择。
+- 实测：单栏下打开滚轮正常滑到 `db1 · 1 键`，点「打开」后终端提示符变为 `db1>`；
+  键盘弹起时点 `db1>` 会自动收起键盘并打开选择器，dock 隐藏；取消/打开后 dock 恢复。
+- 结论：构建通过；单栏滚轮、宽屏列表按断点分流。
+
+## 47. 全页浅/深归档与最终差异复核（9.1 / 9.3，2026-12-26）
+
+- 归档：`docs/reference/final-parity-9.1/` 新增 12 页 × 浅/深共 24 张当前构建实机截图
+  （conn / overview / keys / value / console / pubsub / stream / settings / diag / logs / feedback / about）。
+- 本轮顺带修复的差异：
+  - 键页默认视图改为树模式（与参考版默认「列表」按钮语义一致）；
+  - 概览指标卡标签/数值/分区标题居中，趋势图固定 24 槽位铺满、补图例与「最近 N 个采样点」；
+  - 设置·常规：去掉「主题」子标题并补选择说明，选项按钮等宽居中，补「显示偏好 · 即时生效」。
+- 逐页叠图（`compare_images` 对 `arkts-v102` 基线）后仍有 high/medium 的结构性差异：
+  1. 全局顶栏：参考版为「返回箭头 + 面包屑 + 库 dbN 胶囊 + 已连接 + 主题」，当前为合并状态条（§14 既定外壳设计）；
+     影响 conn/overview/keys/value/console/pubsub/stream/settings 各页。
+  2. 设置子页：诊断缺独立页头外的多入口（订阅测试/数据层/格式化/10 万行压测）与状态说明、密码明文眼睛；
+     日志缺持久化开关/统计/筛选 Tab/卡片列表；反馈缺「最近问题」列表与反馈说明卡；关于缺独立授权说明/第三方依赖/环境卡片。
+  3. Stream：缺「已加载 N 条 · N 个消费组」行，时间线仍为单行文本而参考版为多行着色条目卡；
+     当前多出 Stream 切换 chip 行，底部 stream key 输入缺悬浮标签样式。
+  4. 值页：工具条多「读写」且删除为文本；长单元格截断、底部缺「共 N 项」统计。
+  5. 连接页：有「未分组」分组行与缩进层级线，参考版顶层直接卡片。
+- 结论：9.1 归档完成，9.3 最终差异清单已记录；上述结构性差异未清零，9.1/9.3 保持未勾选。
+
+## 48. 设置·日志 / 反馈 / 关于二级页版式对齐（2026-12-26）
+
+- 按参考版 `SettingsPane.ets` / `LogView.ets` 重做设置三个二级页：
+  - 日志：顶部「持久化日志」卡片（标题+说明+开关、缓冲/落盘统计、刷新/清空）、分类筛选 chips（全部/应用/连接/存储/界面）、日志列表卡片（空态与等宽行、级别着色、分类徽章）；
+  - 反馈：「最近问题」卡片（加载/错误/Issue 行）与「问题反馈」说明卡（GitHub Issues 外链）；
+  - 关于：应用 / 授权说明 / 第三方依赖 / 环境（DeviceInfo + 复制诊断信息）/ 隐私说明 / 支持范围与能力边界 / 项目主页 独立卡片。
+- 新增 `ui/settings_models.cj`（`LogRow` / `IssueRow`），`feedback_ctl.cj` 改返回 `IssueItem`；`theme_tokens` 补 `accentSoft`/`accentBorder`；
+  外链使用 `appContext.startAbility(Want(uri, action: "ohos.want.action.viewData"))`（仓颉 SDK 无 `openLink` 绑定）。
+- 修复：日志列表用 `List + ListItem + ForEach` 在动态更新时触发 `ListItem::doDeepRender` 的
+  `std.core:NoneValueException` 崩溃，改为与键页/连接页一致的 `Scroll + Column + ForEach`；
+  链式样式 `.border` 必须在 `.borderRadius` 之前，未选中 chip 边框色取自身背景色。
+- 重拍 `docs/reference/final-parity-9.1/{logs,feedback,about}-{light,dark}.png`（其中 `logs-dark` 为空态，`logs-light` 含一条界面日志）。
+- 遗留待办记录于 `tasks.md` 9.1：日志持久化真实落盘与大小统计、反馈「缓存」灰字（low）、诊断页多入口与密码明文眼睛等。
+- 结论：构建通过；日志/反馈/关于三页可用，卡片圆角边框与筛选胶囊正常，进一步叠图复核待办。

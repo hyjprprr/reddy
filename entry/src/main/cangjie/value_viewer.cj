@@ -133,7 +133,7 @@ public func valueRawText(state: FormatState): String {
         return state.text
     }
     let layer = if (state.layer >= 0 && state.layer < state.steps.size) { state.layer } else { 0 }
-    return String.fromUtf8(state.steps[layer].bytes)
+    return utf8Decode(state.steps[layer].bytes)
 }
 
 /** 当前视图的正文：优先单值文本，其次富文本行，最后结构化行。 */

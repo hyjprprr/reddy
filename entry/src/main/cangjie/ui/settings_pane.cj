@@ -3,6 +3,57 @@ package ohos_app_cangjie_entry.ui
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
+import ohos.device_info.DeviceInfo
+import ohos_app_cangjie_entry.ffi.copyPlainText
+
+let SETTINGS_ISSUE_URL: String = "https://github.com/hyjprprr/reddy/issues"
+let SETTINGS_ISSUE_HINT: String = "github.com/hyjprprr/reddy/issues"
+let SETTINGS_REPO_URL: String = "https://github.com/hyjprprr/reddy"
+let SETTINGS_REPO_HINT: String = "github.com/hyjprprr/reddy"
+let SETTINGS_LICENSE_LINE: String = "MIT License"
+
+func logLevelColor(level: String): Int64 {
+    if (level == "E") {
+        return UI_TOKENS.danger
+    }
+    if (level == "W") {
+        return UI_TOKENS.warn
+    }
+    if (level == "D") {
+        return UI_TOKENS.textTertiary
+    }
+    return UI_TOKENS.accent
+}
+
+func settingsInfoText(value: String): String {
+    return if (value.size > 0) { value } else { "未注入" }
+}
+
+func deviceModelText(): String {
+    try {
+        let model = DeviceInfo.productModel
+        return if (model.size > 0) { model } else { "未知设备" }
+    } catch (err: Exception) {
+        return "未知设备"
+    }
+}
+
+func deviceOsText(): String {
+    try {
+        let version = DeviceInfo.displayVersion
+        return if (version.size > 0) { version } else { "未知版本" }
+    } catch (err: Exception) {
+        return "未知版本"
+    }
+}
+
+func deviceSdkText(): String {
+    try {
+        return DeviceInfo.sdkApiVersion.toString()
+    } catch (err: Exception) {
+        return "未注入"
+    }
+}
 
 /**
  * 设置面板：左侧竖排分区栏（常规/诊断/日志/反馈/关于）+ 右侧卡片分组。
@@ -25,7 +76,7 @@ public class SettingsPane {
     @Prop
     var refreshInterval: String
     @Prop
-    var logLimit: String
+    var consoleBuffer: String
     @Prop
     var readOnly: Bool
     @Prop
@@ -61,15 +112,18 @@ public class SettingsPane {
     @Prop
     var onDiagDisconnect: () -> Unit
     @Prop
-    var logLines: ArrayList<String>
+    @Watch[onLogRowsChanged]
+    var logRows: ArrayList<LogRow>
     @Prop
     var logCount: Int64
     @Prop
-    var feedbackInput: String
+    var logFileKb: String
     @Prop
-    var feedbackStatus: String
+    var feedbackLoading: Bool
     @Prop
-    var feedbackLines: ArrayList<String>
+    var feedbackError: String
+    @Prop
+    var feedbackRows: ArrayList<IssueRow>
     @Prop
     var appVersion: String
     @Prop
@@ -83,7 +137,7 @@ public class SettingsPane {
     @Prop
     var onRefreshInterval: (String) -> Unit
     @Prop
-    var onLogLimit: (String) -> Unit
+    var onConsoleBuffer: (String) -> Unit
     @Prop
     var onToggleReadOnly: () -> Unit
     @Prop
@@ -101,9 +155,11 @@ public class SettingsPane {
     @Prop
     var onClearLog: () -> Unit
     @Prop
-    var onFeedbackInput: (String) -> Unit
+    var onRefreshLog: () -> Unit
     @Prop
     var onLoadFeedback: () -> Unit
+    @Prop
+    var onOpenLink: (String) -> Unit
 
     @State
     var section: String = "general"
@@ -114,6 +170,15 @@ public class SettingsPane {
     @State
     var gripAssist: Bool = true
 
+    @State
+    var logPersistOn: Bool = true
+
+    @State
+    var logFilterKey: String = "all"
+
+    @State
+    var filteredLogRows: ArrayList<LogRow> = ArrayList<LogRow>()
+
     @Prop
     var restoreScroll: Float64
     @Prop
@@ -121,19 +186,77 @@ public class SettingsPane {
 
     private let settingsScroller: Scroller = Scroller()
 
+    public func aboutToAppear(): Unit {
+        this.rebuildLogRows()
+    }
+
+    func onLogRowsChanged(): Unit {
+        this.rebuildLogRows()
+    }
+
+    private func rebuildLogRows(): Unit {
+        let rows = ArrayList<LogRow>()
+        for (row in this.logRows) {
+            if (this.logFilterKey == "all" || row.category == this.logFilterKey) {
+                rows.add(row)
+            }
+        }
+        this.filteredLogRows = rows
+    }
+
+    private func setLogFilter(key: String): Unit {
+        if (this.logFilterKey == key) {
+            return
+        }
+        this.logFilterKey = key
+        this.rebuildLogRows()
+    }
+
+    private func copyDiagnostics(): Unit {
+        var text = "Reddy 诊断信息\n"
+        text += "版本：" + settingsInfoText(this.appVersion) + "\n"
+        text += "构建时间：" + settingsInfoText(this.buildTime) + "\n"
+        text += "构建标识：" + settingsInfoText(this.buildId) + "\n"
+        text += "目标 API：" + settingsInfoText(this.targetApi) + "\n"
+        text += "设备：" + deviceModelText() + "\n"
+        text += "系统版本：" + deviceOsText() + "\n"
+        text += "SDK API：" + deviceSdkText() + "\n"
+        if (this.logRows.size > 0) {
+            text += "最近日志：\n"
+            var i: Int64 = 0
+            while (i < this.logRows.size && i < 20) {
+                let row = this.logRows[i]
+                text += row.fullTime + " [" + row.level + "/" + row.category + "] " + row.message + "\n"
+                i += 1
+            }
+        }
+        let failure = copyPlainText(text)
+        let message = if (failure.size == 0) {
+            "诊断信息已复制（主机已打码、凭据已替换）"
+        } else {
+            "诊断信息复制失败：" + failure
+        }
+        getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
+    }
+
     @Builder
     func optionRow(title: String, key: String, current: String, options: ArrayList<String>, labels: ArrayList<String>) {
-        Text(title)
-            .fontSize(fsz(12))
-            .fontColor(UI_TOKENS.textSecondary)
-            .margin(top: 12)
+        if (title.size > 0) {
+            Text(title)
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textSecondary)
+                .width(100.percent)
+                .textAlign(TextAlign.Center)
+                .margin(top: 12)
+        }
         Row() {
             ForEach(labels,
                 itemGenerator: { label: String, index: Int64 =>
                     Button(label)
                         .fontSize(fsz(11))
                         .height(30)
-                        .margin(right: 8)
+                        .layoutWeight(1)
+                        .margin(right: if (index + 1 < labels.size) { 8 } else { 0 })
                         .backgroundColor(if (index < options.size && options[index] == current) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurfaceTertiary })
                         .fontColor(if (index < options.size && options[index] == current) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
                         .borderRadius(8)
@@ -150,72 +273,186 @@ public class SettingsPane {
     }
 
     @Builder
+    func sectionTitle(text: String) {
+        Text(text)
+            .fontSize(fsz(11))
+            .fontColor(UI_TOKENS.textTertiary)
+            .width(100.percent)
+            .padding(left: 2, bottom: 6)
+    }
+
+    @Builder
     func infoRow(title: String, value: String) {
         Row() {
             Text(title)
-                .fontSize(fsz(12))
+                .fontSize(fsz(11.5))
                 .fontColor(UI_TOKENS.textSecondary)
                 .layoutWeight(1)
-            Text(if (value.size > 0) { value } else { "未注入" })
-                .fontSize(fsz(12))
+            Text(value)
+                .fontSize(fsz(11.5))
                 .fontColor(UI_TOKENS.textPrimary)
+                .textAlign(TextAlign.End)
         }
         .width(100.percent)
-        .margin(top: 8)
-        .alignItems(VerticalAlign.Center)
+    }
+
+    @Builder
+    func linkRow(title: String, url: String, hint: String) {
+        Row(space: 8) {
+            Column(space: 2) {
+                Text(title)
+                    .fontSize(fsz(11.5))
+                    .fontColor(UI_TOKENS.textPrimary)
+                Text(hint)
+                    .fontSize(fsz(10.5))
+                    .fontColor(UI_TOKENS.textTertiary)
+            }
+            .alignItems(HorizontalAlign.Start)
+            .layoutWeight(1)
+            Text("↗")
+                .fontSize(fsz(13))
+                .fontColor(UI_TOKENS.accent)
+        }
+        .width(100.percent)
+        .padding(left: 10, right: 10, top: 8, bottom: 8)
+        .borderRadius(8)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+        .onClick({ _ => this.onOpenLink(url) })
+    }
+
+    @Builder
+    func logFilterChip(key: String, label: String) {
+        Text(label)
+            .fontSize(fsz(11))
+            .height(32)
+            .padding(left: 10, right: 10)
+            .textAlign(TextAlign.Center)
+            .fontColor(if (this.logFilterKey == key) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .backgroundColor(if (this.logFilterKey == key) {
+                UI_TOKENS.accentSoft
+            } else {
+                UI_TOKENS.bgSurfaceTertiary
+            })
+            .border(width: 1, color: if (this.logFilterKey == key) {
+                UI_TOKENS.accentBorder
+            } else {
+                UI_TOKENS.bgSurfaceTertiary
+            })
+            .borderRadius(16)
+            .onClick({ _ => this.setLogFilter(key) })
+    }
+
+    @Builder
+    func issueRow(item: IssueRow) {
+        Column(space: 3) {
+            Row(space: 6) {
+                Text(if (item.state == "closed") { "●" } else { "○" })
+                    .fontSize(fsz(10))
+                    .fontColor(if (item.state == "closed") { UI_TOKENS.textTertiary } else { UI_TOKENS.accent })
+                Text(item.title)
+                    .fontSize(fsz(11.5))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .maxLines(2)
+                    .textOverflow(TextOverflow.Ellipsis)
+                    .layoutWeight(1)
+            }
+            .width(100.percent)
+            Row() {
+                Text("#" + item.number.toString())
+                    .fontSize(fsz(10))
+                    .fontFamily("HarmonyOS Sans Mono")
+                    .fontColor(UI_TOKENS.accent)
+                Text("  ·  " + item.updatedAt)
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textTertiary)
+                if (item.comments > 0) {
+                    Text("  ·  " + item.comments.toString() + " 条评论")
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.textTertiary)
+                }
+            }
+            .width(100.percent)
+            if (item.labels.size > 0) {
+                Row(space: 4) {
+                    ForEach(item.labels,
+                        itemGenerator: { label: String, index: Int64 =>
+                            Text(label)
+                                .fontSize(fsz(9))
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .padding(left: 5, right: 5, top: 1, bottom: 1)
+                                .borderRadius(4)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        },
+                        keyGenerator: { label: String, index: Int64 => "label-${index}-${label}" })
+                }
+                .width(100.percent)
+            }
+        }
+        .width(100.percent)
+        .padding(left: 10, right: 10, top: 9, bottom: 9)
+        .borderRadius(8)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+        .alignItems(HorizontalAlign.Start)
+        .onClick({ _ => this.onOpenLink(item.url) })
     }
 
     @Builder
     func sectionItem(label: String, key: String) {
-        Row() {
-            Text(label)
-                .fontSize(fsz(12))
-                .fontColor(if (this.section == key) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                .layoutWeight(1)
-        }
-        .width(100.percent)
-        .height(36)
-        .margin(top: 6)
-        .padding(left: 14, right: 10)
-        .borderRadius(8)
-        .backgroundColor(if (this.section == key) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
-        .alignItems(VerticalAlign.Center)
-        .scale(x: if (this.pressedSection == key) { 0.96 } else { 1.0 },
-            y: if (this.pressedSection == key) { 0.96 } else { 1.0 })
-        .onTouch({ event =>
-            if (event.eventType == TouchType.Down) {
-                this.pressedSection = key
-            } else if (event.eventType == TouchType.Up || event.eventType == TouchType.Cancel) {
-                this.pressedSection = ""
-            }
-        })
-        .onClick({ _ => this.section = key })
+        Text(label)
+            .fontSize(fsz(12))
+            .fontColor(if (this.section == key) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .width(100.percent)
+            .height(34)
+            .textAlign(TextAlign.Center)
+            .maxLines(1)
+            .borderRadius(8)
+            .backgroundColor(if (this.section == key) { UI_TOKENS.accentWash } else { Color.Transparent })
+            .scale(x: if (this.pressedSection == key) { 0.96 } else { 1.0 },
+                y: if (this.pressedSection == key) { 0.96 } else { 1.0 })
+            .onTouch({ event =>
+                if (event.eventType == TouchType.Down) {
+                    this.pressedSection = key
+                } else if (event.eventType == TouchType.Up || event.eventType == TouchType.Cancel) {
+                    this.pressedSection = ""
+                }
+            })
+            .onClick({ _ =>
+                if (this.section != key) {
+                    this.section = key
+                    if (key == "feedback") {
+                        this.onLoadFeedback()
+                    }
+                }
+            })
     }
 
     @Builder
     func navColumn() {
-        Column() {
-            Column() {
+        Stack(alignContent: Alignment.TopStart) {
+            Column(space: 10) {
                 Image(BRAND_MARK_URI)
-                    .width(26)
-                    .height(26)
+                    .width(28)
+                    .height(32)
                     .fillColor(UI_TOKENS.textTertiary)
-                    .opacity(0.30)
+                    .opacity(0.34)
                 ForEach(arrayToList(["R", "E", "D", "D", "Y"]),
                     itemGenerator: { ch: String, index: Int64 =>
                         Text(ch)
-                            .fontSize(fsz(10))
+                            .fontSize(fsz(18))
+                            .fontWeight(FontWeight.Bold)
                             .fontColor(UI_TOKENS.textTertiary)
-                            .opacity(0.38)
-                            .margin(top: 2)
+                            .opacity(0.42)
+                            .rotate(angle: 90.0)
                     },
                     keyGenerator: { ch: String, index: Int64 => "wm-${index}-${ch}" })
             }
             .width(100.percent)
-            .layoutWeight(1)
+            .height(100.percent)
+            .alignItems(HorizontalAlign.Center)
             .justifyContent(FlexAlign.Center)
+            .padding(bottom: 316)
 
-            Column() {
+            Column(space: 4) {
                 this.sectionItem("常规", "general")
                 this.sectionItem("诊断", "diag")
                 this.sectionItem("日志", "logs")
@@ -223,12 +460,13 @@ public class SettingsPane {
                 this.sectionItem("关于", "about")
             }
             .width(100.percent)
+            .height(100.percent)
+            .justifyContent(FlexAlign.End)
+            .padding(left: 6, right: 6, bottom: 130)
         }
-        .width(120)
+        .width(88)
         .height(100.percent)
-        .padding(top: 18, right: 8, bottom: 18, left: 8)
         .backgroundColor(UI_TOKENS.bgSurface)
-        .alignItems(HorizontalAlign.Center)
     }
 
     @Builder
@@ -300,9 +538,13 @@ public class SettingsPane {
                     Text("外观")
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
-                    this.optionRow("主题", "theme.mode", this.themeMode,
+                    this.optionRow("", "theme.mode", this.themeMode,
                         arrayToList(["system", "light", "dark"]),
                         arrayToList(["跟随系统", "浅色", "深色"]))
+                    Text("选择后立即生效；「跟随系统」会在系统切换深浅色时自动跟随。")
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .margin(top: 6)
                     this.gripRow()
                 }
                 .width(100.percent)
@@ -312,7 +554,7 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
-                    Text("显示偏好")
+                    Text("显示偏好 · 即时生效")
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                     this.optionRow("等宽字号", "display.monoFont", this.monoFont,
@@ -327,6 +569,8 @@ public class SettingsPane {
                     Text("恢复外观默认（仅本分组）")
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
+                        .width(100.percent)
+                        .textAlign(TextAlign.End)
                         .margin(top: 14)
                         .onClick({ _ => this.onResetAppearance() })
                 }
@@ -406,6 +650,32 @@ public class SettingsPane {
                     .margin(top: 6)
                     .alignItems(VerticalAlign.Center)
 
+                    Text("终端输出缓冲行数（100–10000，默认 1000）")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .margin(top: 18)
+                    Row() {
+                        TextInput(placeholder: "1000", text: this.consoleBuffer)
+                            .fontSize(fsz(12))
+                            .height(34)
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .borderRadius(8)
+                            .onChange({ value => this.onConsoleBuffer(value) })
+                        Button("应用")
+                            .fontSize(fsz(11))
+                            .height(34)
+                            .width(64)
+                            .margin(left: 8)
+                            .backgroundColor(UI_TOKENS.accent)
+                            .fontColor(0xFFFFFFFF)
+                            .borderRadius(8)
+                            .onClick({ _ => this.onSet("console.bufferLines", this.consoleBuffer) })
+                    }
+                    .width(100.percent)
+                    .margin(top: 6)
+                    .alignItems(VerticalAlign.Center)
+
                 }
                 .width(100.percent)
                 .padding(16)
@@ -422,7 +692,7 @@ public class SettingsPane {
                 }
             }
             .width(100.percent)
-            .padding(top: 20, right: 20, bottom: 24, left: 20)
+            .padding(top: 20, right: 20, bottom: 110, left: 20)
             .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)
@@ -574,185 +844,360 @@ public class SettingsPane {
             }
             .width(100.percent)
             .padding(16)
-            .margin(top: 20, right: 20, bottom: 24, left: 20)
+            .margin(top: 20, bottom: 110)
             .backgroundColor(UI_TOKENS.bgSurface)
             .borderRadius(14)
             .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)
         .height(100.percent)
+        .padding(left: 20, right: 20)
         .align(Alignment.TopStart)
     }
 
     @Builder
     func logsSection() {
-        Scroll() {
-            Column() {
-                Text("日志")
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                Text("日志保留条数（1–5000）")
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textSecondary)
-                    .margin(top: 12)
-                Row() {
-                    TextInput(placeholder: "400", text: this.logLimit)
-                        .fontSize(fsz(12))
-                        .height(34)
-                        .layoutWeight(1)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .borderRadius(8)
-                        .onChange({ value => this.onLogLimit(value) })
-                    Button("应用")
-                        .fontSize(fsz(11))
-                        .height(34)
-                        .width(64)
-                        .margin(left: 8)
-                        .backgroundColor(UI_TOKENS.accent)
-                        .fontColor(0xFFFFFFFF)
-                        .borderRadius(8)
-                        .onClick({ _ => this.onSet("log.limit", this.logLimit) })
+        Column() {
+            Column(space: 8) {
+                Row(space: 10) {
+                    Column(space: 2) {
+                        Text("持久化日志")
+                            .fontSize(fsz(13))
+                            .fontColor(UI_TOKENS.textPrimary)
+                        Text("开启后日志写入应用沙箱，重启后仍可查看")
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textTertiary)
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+                    Row() {
+                        Text("")
+                            .width(18)
+                            .height(18)
+                            .borderRadius(9)
+                            .backgroundColor(Color.White)
+                    }
+                    .width(40)
+                    .height(22)
+                    .borderRadius(11)
+                    .padding(left: if (this.logPersistOn) { 19 } else { 3 },
+                        right: if (this.logPersistOn) { 3 } else { 19 })
+                    .backgroundColor(if (this.logPersistOn) { UI_TOKENS.accent } else { UI_TOKENS.bgSurfaceTertiary })
+                    .onClick({ _ => this.logPersistOn = !this.logPersistOn })
                 }
                 .width(100.percent)
-                .margin(top: 6)
-                .alignItems(VerticalAlign.Center)
-
-                Row() {
-                    Text("日志 · ${this.logCount} 条（上限 ${this.logLimit}）")
-                        .fontSize(fsz(12))
-                        .fontColor(UI_TOKENS.textSecondary)
+                Row(space: 8) {
+                    Text("缓冲 ${this.logCount} 条 · 落盘 ${this.logFileKb} KB")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.textTertiary)
                         .layoutWeight(1)
-                    Button("清空")
+                    Text("刷新")
                         .fontSize(fsz(11))
-                        .height(28)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(6)
+                        .fontColor(UI_TOKENS.accent)
+                        .padding(left: 8, right: 8, top: 4, bottom: 4)
+                        .borderRadius(8)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .onClick({ _ => this.onRefreshLog() })
+                    Text("清空")
+                        .fontSize(fsz(11))
+                        .fontColor(UI_TOKENS.danger)
+                        .padding(left: 8, right: 8, top: 4, bottom: 4)
+                        .borderRadius(8)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                         .onClick({ _ => this.onClearLog() })
                 }
                 .width(100.percent)
-                .margin(top: 18)
                 .alignItems(VerticalAlign.Center)
-
-                ForEach(this.logLines,
-                    itemGenerator: { item: String, index: Int64 =>
-                        Text(item)
-                            .fontSize(fsz(10))
-                            .fontColor(if (item.contains(" E ")) { UI_TOKENS.danger } else { UI_TOKENS.textTertiary })
-                            .width(100.percent)
-                            .margin(top: 3)
-                    },
-                    keyGenerator: { item: String, index: Int64 => "log-${index}-${item}" })
             }
             .width(100.percent)
-            .padding(16)
-            .margin(top: 20, right: 20, bottom: 24, left: 20)
+            .padding(12)
             .backgroundColor(UI_TOKENS.bgSurface)
-            .borderRadius(14)
+            .border(width: 1, color: UI_TOKENS.border)
+            .borderRadius(12)
             .alignItems(HorizontalAlign.Start)
+
+            Row(space: 6) {
+                this.logFilterChip("all", "全部")
+                this.logFilterChip("app", "应用")
+                this.logFilterChip("conn", "连接")
+                this.logFilterChip("data", "存储")
+                this.logFilterChip("ui", "界面")
+            }
+            .width(100.percent)
+            .margin(top: 10)
+
+            Column() {
+                if (this.filteredLogRows.size == 0) {
+                    Column(space: 6) {
+                        Text("⌗")
+                            .fontSize(fsz(26))
+                            .fontColor(UI_TOKENS.textTertiary)
+                        Text("暂无日志")
+                            .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textSecondary)
+                        Text("连接实例、切换页面后这里会出现应用自身的运行日志")
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textTertiary)
+                    }
+                    .width(100.percent)
+                    .padding(top: 40, bottom: 40)
+                } else {
+                    Scroll() {
+                        Column() {
+                            ForEach(this.filteredLogRows,
+                                itemGenerator: { row: LogRow, index: Int64 =>
+                                    Row(space: 6) {
+                                        Text(row.clock)
+                                            .fontSize(fsz(9.5))
+                                            .fontFamily("HarmonyOS Sans Mono")
+                                            .fontColor(UI_TOKENS.textTertiary)
+                                        Text(row.level)
+                                            .fontSize(fsz(9.5))
+                                            .fontFamily("HarmonyOS Sans Mono")
+                                            .fontColor(logLevelColor(row.level))
+                                            .width(14)
+                                        Text(row.categoryLabel)
+                                            .fontSize(fsz(9.5))
+                                            .fontColor(UI_TOKENS.textSecondary)
+                                            .padding(left: 4, right: 4)
+                                            .borderRadius(4)
+                                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                        Text(row.message)
+                                            .fontSize(fsz(10))
+                                            .fontFamily("HarmonyOS Sans Mono")
+                                            .fontColor(UI_TOKENS.textPrimary)
+                                            .layoutWeight(1)
+                                            .maxLines(3)
+                                            .textOverflow(TextOverflow.Ellipsis)
+                                    }
+                                    .width(100.percent)
+                                    .padding(top: 4, bottom: 4, left: 8, right: 8)
+                                    .borderWidth(EdgeWidths(top: 0, right: 0, bottom: 1, left: 0))
+                                    .borderColor(UI_TOKENS.border)
+                                    .borderRadius(8)
+                                },
+                                keyGenerator: { row: LogRow, index: Int64 =>
+                                    "log-${row.fullTime}_${index}_${row.message.size}" })
+                        }
+                        .width(100.percent)
+                        .alignItems(HorizontalAlign.Start)
+                    }
+                    .width(100.percent)
+                    .layoutWeight(1)
+                    .scrollBar(BarState.Auto)
+                    .align(Alignment.TopStart)
+                }
+            }
+            .width(100.percent)
+            .layoutWeight(1)
+            .margin(top: 8)
+            .backgroundColor(UI_TOKENS.bgSurface)
+            .border(width: 1, color: UI_TOKENS.border)
+            .borderRadius(12)
+            .clip(true)
         }
         .width(100.percent)
         .height(100.percent)
-        .align(Alignment.TopStart)
+        .padding(12)
+        .alignItems(HorizontalAlign.Start)
     }
 
     @Builder
     func feedbackSection() {
         Scroll() {
-            Column() {
-                Text("反馈")
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                Row() {
-                    TextInput(placeholder: "按标题过滤 issue", text: this.feedbackInput)
-                        .fontSize(fsz(11))
-                        .height(32)
-                        .layoutWeight(1)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .borderRadius(8)
-                        .onChange({ value => this.onFeedbackInput(value) })
-                    Button("加载 issues")
-                        .fontSize(fsz(11))
-                        .height(32)
-                        .width(88)
-                        .margin(left: 8)
-                        .backgroundColor(UI_TOKENS.bgSurface)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(8)
-                        .onClick({ _ => this.onLoadFeedback() })
-                }
-                .width(100.percent)
-                .margin(top: 8)
-                .alignItems(VerticalAlign.Center)
-
-                if (this.feedbackStatus.size > 0) {
-                    Text(this.feedbackStatus)
-                        .fontSize(fsz(10))
-                        .fontColor(UI_TOKENS.textTertiary)
-                        .margin(top: 6)
-                }
-
-                ForEach(this.feedbackLines,
-                    itemGenerator: { item: String, index: Int64 =>
-                        Text(item)
-                            .fontSize(fsz(10))
+            Column(space: 14) {
+                Column(space: 8) {
+                    Row() {
+                        Text("最近问题")
+                            .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .layoutWeight(1)
+                        Text("刷新")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.accent)
+                            .onClick({ _ => this.onLoadFeedback() })
+                    }
+                    .width(100.percent)
+                    if (this.feedbackLoading && this.feedbackRows.size == 0) {
+                        Text("正在获取 Issue 列表…")
+                            .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.textSecondary)
                             .width(100.percent)
-                            .margin(top: 3)
-                    },
-                    keyGenerator: { item: String, index: Int64 => "fb-${index}-${item}" })
+                            .padding(8)
+                    } else if (this.feedbackError.size > 0) {
+                        Text(this.feedbackError + "；可点下方链接直接访问 GitHub Issues。")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .lineHeight(17)
+                            .width(100.percent)
+                            .padding(8)
+                    } else {
+                        ForEach(this.feedbackRows,
+                            itemGenerator: { item: IssueRow, index: Int64 =>
+                                this.issueRow(item)
+                            },
+                            keyGenerator: { item: IssueRow, index: Int64 => "issue-${item.number}" })
+                    }
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
+
+                Column(space: 8) {
+                    this.sectionTitle("问题反馈")
+                    Text("遇到 Bug、缺功能或有使用建议，欢迎到 GitHub Issues 提交：描述清楚复现步骤、期望行为与实际行为，附上连接的 Redis 版本会更快定位（密码不要贴）。")
+                        .fontSize(fsz(11.5))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .lineHeight(18)
+                        .width(100.percent)
+                    this.linkRow("GitHub Issues", SETTINGS_ISSUE_URL, SETTINGS_ISSUE_HINT)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
             }
             .width(100.percent)
-            .padding(16)
-            .margin(top: 20, right: 20, bottom: 24, left: 20)
-            .backgroundColor(UI_TOKENS.bgSurface)
-            .borderRadius(14)
+            .padding(12)
             .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)
         .height(100.percent)
-        .align(Alignment.TopStart)
+        .align(Alignment.Center)
     }
 
     @Builder
     func aboutSection() {
         Scroll() {
-            Column() {
-                Text("应用")
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                Text("Reddy · 原生仓颉 UI · MIT License")
-                    .fontSize(fsz(11))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 4)
-                this.infoRow("版本", this.appVersion)
-                this.infoRow("构建时间", this.buildTime)
-                this.infoRow("构建标识", this.buildId)
-                this.infoRow("目标 API", this.targetApi)
+            Column(space: 14) {
+                Column(space: 6) {
+                    this.sectionTitle("应用")
+                    this.infoRow("名称", "Reddy")
+                    this.infoRow("版本", settingsInfoText(this.appVersion))
+                    this.infoRow("构建时间", settingsInfoText(this.buildTime))
+                    this.infoRow("构建标识", settingsInfoText(this.buildId))
+                    this.infoRow("目标 API", settingsInfoText(this.targetApi))
+                    this.infoRow("授权", SETTINGS_LICENSE_LINE)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
 
-                Text("授权说明")
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .margin(top: 18)
-                Text("本项目以 MIT License 发布；第三方依赖分别按其各自许可证授权。")
-                    .fontSize(fsz(11))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 4)
+                Column(space: 6) {
+                    this.sectionTitle("授权说明")
+                    Text("本项目以 MIT License 授权发布：可自由使用、修改与分发，完整许可证文本见仓库根目录的 LICENSE 文件。")
+                        .fontSize(fsz(11.5))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .lineHeight(18)
+                        .width(100.percent)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
 
-                Text("第三方依赖")
-                    .fontSize(fsz(13))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .margin(top: 18)
-                Text("redis-sdk · hyperion · cangjie-stdx · OpenSSL（详见 README）")
-                    .fontSize(fsz(11))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .margin(top: 4)
+                Column(space: 6) {
+                    this.sectionTitle("第三方依赖")
+                    this.infoRow("运行时", "yaml 1.10.2 · ISC")
+                    this.infoRow("测试框架", "hypium 1.0.25 · hamock 1.0.0")
+                    this.infoRow("平台能力", "HarmonyOS SDK（@kit.*）")
+                    Text("Redis 协议解析、连接路由、键浏览与值格式化均为本项目自研，未集成第三方 Redis 客户端。运行时唯一的第三方库是 yaml@1.10.2（ISC），仅用于将已解析的 JSON 序列化为 YAML，不解析用户输入的 YAML。hypium 与 hamock 均为 Apache-2.0，仅用于开发期测试，不进入发布包；@kit.* 属于系统 SDK，不属于第三方依赖。")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .lineHeight(16)
+                        .width(100.percent)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
+
+                Column(space: 6) {
+                    this.sectionTitle("环境")
+                    this.infoRow("设备", deviceModelText())
+                    this.infoRow("系统版本", deviceOsText())
+                    this.infoRow("SDK API", deviceSdkText())
+                    Button("复制诊断信息")
+                        .height(32)
+                        .fontSize(fsz(11))
+                        .width(100.percent)
+                        .margin(top: 4)
+                        .backgroundColor(UI_TOKENS.accentSoft)
+                        .fontColor(UI_TOKENS.accent)
+                        .borderRadius(16)
+                        .onClick({ _ => this.copyDiagnostics() })
+                    Text("内容含版本、设备、拓扑与最近日志；主机按网段打码，密码与 Token 整体替换。")
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .lineHeight(14)
+                        .width(100.percent)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
+
+                Column(space: 6) {
+                    this.sectionTitle("隐私说明（离线可读）")
+                    Text("本应用不收集、不上传任何数据，没有遥测与后台网络请求；连接由本机直连目标 Redis，凭据只写入系统密钥库，不进入配置文件或日志。隐私说明与许可清单均为应用内页面，断网时同样可完整阅读。")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .lineHeight(16)
+                        .width(100.percent)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
+
+                Column(space: 6) {
+                    this.sectionTitle("支持范围与能力边界")
+                    this.infoRow("SSH 隧道", "不支持；请在网络层完成打通后直连")
+                    this.infoRow("在线地图底图", "不支持；geo 仅显示经纬度列表")
+                    this.infoRow("集群拓扑可视化编辑", "不支持；节点信息可在概览页查看")
+                    this.infoRow("事务模式", "不支持；控制台按单命令执行")
+                    Text("大值阈值（探测 4 KB / 展示 64 KB / 硬上限 64 MB）可在「设置 → 常规」调整，并满足 探测上限 ≤ 展示上限 ≤ 硬上限；连接级覆盖可单独调整。")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .lineHeight(16)
+                        .width(100.percent)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
+
+                Column(space: 8) {
+                    this.sectionTitle("项目主页")
+                    this.linkRow("GitHub 仓库", SETTINGS_REPO_URL, SETTINGS_REPO_HINT)
+                }
+                .width(100.percent)
+                .padding(12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .border(width: 1, color: UI_TOKENS.border)
+                .borderRadius(12)
+                .alignItems(HorizontalAlign.Start)
             }
             .width(100.percent)
-            .padding(16)
-            .margin(top: 20, right: 20, bottom: 24, left: 20)
-            .backgroundColor(UI_TOKENS.bgSurface)
-            .borderRadius(14)
+            .padding(12)
             .alignItems(HorizontalAlign.Start)
         }
         .width(100.percent)

@@ -34,6 +34,11 @@ public let KEY_LOG_LIMIT: String = "log.limit"
 public let KEY_CONSOLE_HISTORY: String = "console.history"
 /** 终端命令使用统计（补全/快捷提示的持久化来源）。 */
 public let KEY_CONSOLE_SHORTCUTS: String = "console.shortcuts"
+/** 终端输出缓冲行数上限。 */
+public let KEY_CONSOLE_BUFFER: String = "console.bufferLines"
+public let CONSOLE_BUFFER_DEFAULT: Int64 = 1000
+public let CONSOLE_BUFFER_MIN: Int64 = 100
+public let CONSOLE_BUFFER_MAX: Int64 = 10000
 public let LOG_LIMIT_DEFAULT: Int64 = 400
 public let LOG_LIMIT_MAX: Int64 = 5000
 public let REFRESH_PRESETS: Array<Int64> = [0, 1, 3, 5, 10]
@@ -114,7 +119,8 @@ public func settingDefs(): Array<SettingDef> {
         SettingDef(KEY_SESSION_EXEMPT, SCOPE_SESSION, "false", ["true", "false"]),
         SettingDef(KEY_LOG_LIMIT, SCOPE_APP, LOG_LIMIT_DEFAULT.toString(), Array<String>()),
         SettingDef(KEY_CONSOLE_HISTORY, SCOPE_APP, "", Array<String>()),
-        SettingDef(KEY_CONSOLE_SHORTCUTS, SCOPE_APP, "", Array<String>())
+        SettingDef(KEY_CONSOLE_SHORTCUTS, SCOPE_APP, "", Array<String>()),
+        SettingDef(KEY_CONSOLE_BUFFER, SCOPE_APP, CONSOLE_BUFFER_DEFAULT.toString(), Array<String>())
     ]
 }
 
@@ -236,6 +242,22 @@ public func parseRefreshSeconds(raw: String): Int64 {
     return seconds
 }
 
+/** 解析终端输出缓冲行数；非法值回落默认，越界按上下限截断。 */
+public func parseConsoleBuffer(raw: String): Int64 {
+    match (settingsParsePositive(raw)) {
+        case Some(num) =>
+            if (num < CONSOLE_BUFFER_MIN) {
+                return CONSOLE_BUFFER_DEFAULT
+            }
+            return if (num > CONSOLE_BUFFER_MAX) {
+                CONSOLE_BUFFER_MAX
+            } else {
+                num
+            }
+        case None => return CONSOLE_BUFFER_DEFAULT
+    }
+}
+
 /** 解析日志保留条数；非法值回落默认，越界按上限截断。 */
 public func parseLogLimit(raw: String): Int64 {
     match (settingsParsePositive(raw)) {
@@ -337,6 +359,17 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
                 }
             case None => return SettingsUpdate(false, "日志保留条数需为 1–" + LOG_LIMIT_MAX.toString() + " 的整数",
                 value)
+        }
+    }
+    if (key == KEY_CONSOLE_BUFFER) {
+        let reason = "终端输出缓冲行数需为 " + CONSOLE_BUFFER_MIN.toString() + "–" +
+            CONSOLE_BUFFER_MAX.toString() + " 的整数"
+        match (settingsParsePositive(value)) {
+            case Some(num) =>
+                if (num < CONSOLE_BUFFER_MIN || num > CONSOLE_BUFFER_MAX) {
+                    return SettingsUpdate(false, reason, value)
+                }
+            case None => return SettingsUpdate(false, reason, value)
         }
     }
     if (key == KEY_PROBE_BYTES || key == KEY_VIEW_BYTES || key == KEY_HARD_BYTES) {

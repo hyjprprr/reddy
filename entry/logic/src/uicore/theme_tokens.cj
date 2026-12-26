@@ -22,6 +22,8 @@ public class ThemeTokens {
     public let accent: Int64
     public let accentWash: Int64
     public let accentWashSoft: Int64
+    public let accentSoft: Int64
+    public let accentBorder: Int64
     public let success: Int64
     public let warn: Int64
     public let danger: Int64
@@ -33,6 +35,7 @@ public class ThemeTokens {
     public init(bgPage: Int64, bgRail: Int64, bgSurface: Int64, bgSurfaceTertiary: Int64, border: Int64,
         textPrimary: Int64,
         textSecondary: Int64, textTertiary: Int64, accent: Int64, accentWash: Int64, accentWashSoft: Int64,
+        accentSoft: Int64, accentBorder: Int64,
         success: Int64,
         warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64) {
         this.bgPage = bgPage
@@ -46,6 +49,8 @@ public class ThemeTokens {
         this.accent = accent
         this.accentWash = accentWash
         this.accentWashSoft = accentWashSoft
+        this.accentSoft = accentSoft
+        this.accentBorder = accentBorder
         this.success = success
         this.warn = warn
         this.danger = danger
@@ -56,14 +61,14 @@ public class ThemeTokens {
 
 public func darkTokens(): ThemeTokens {
     return ThemeTokens(0xFF0E1014, 0xFF13161B, 0xFF171A20, 0xFF1E222A, 0xFF282D36, 0xFFE7EAEE, 0xFF8D97A5,
-        0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0x146B9BFF, 0xFF4ADE80, 0xFFF5A623, 0xFFF07470,
-        0xFF6B9BFF, 0xFF3F5B99)
+        0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0x146B9BFF, 0xFF1A2333, 0xFF2C3D5C, 0xFF4ADE80, 0xFFF5A623,
+        0xFFF07470, 0xFF6B9BFF, 0xFF3F5B99)
 }
 
 public func lightTokens(): ThemeTokens {
     return ThemeTokens(0xFFF4F5F7, 0xFFF0F2F5, 0xFFFFFFFF, 0xFFF0F2F5, 0xFFE3E7ED, 0xFF15181D, 0xFF667085,
-        0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0x0A2563EB, 0xFF16A34A, 0xFFD97706, 0xFFDC2626,
-        0xFF2563EB, 0xFF9DBBF5)
+        0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0x0A2563EB, 0xFFEAF1FF, 0xFFC7DAFC, 0xFF16A34A, 0xFFD97706,
+        0xFFDC2626, 0xFF2563EB, 0xFF9DBBF5)
 }
 
 /** 主题模式 + 系统深浅 → 选中的 token 表。 */
