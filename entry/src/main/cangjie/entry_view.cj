@@ -3309,12 +3309,21 @@ class EntryView {
         return this.stateText
     }
 
+    private func layoutSuffix(): String {
+        if (this.threeCol) {
+            return " · 三栏"
+        }
+        if (this.wideFlag) {
+            return " · 双栏"
+        }
+        return " · 单栏"
+    }
+
     private func topCrumb(): String {
         if (this.nav == NAV_KEYS) {
             let addr = this.host.trimAscii()
-            if (addr.size > 0) {
-                return addr + ":" + this.port
-            }
+            let base = if (addr.size > 0) { addr + ":" + this.port } else { "连接" }
+            return base + this.layoutSuffix()
         }
         return navTitle(this.nav)
     }
