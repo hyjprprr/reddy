@@ -894,3 +894,12 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - 根因二：键列表是 Scroll + Column + ForEach（非懒加载），一次铺 10 万行会卡死。
   - 修复：压测先 switchConnTab(keys) + 列表模式 + selectNav(NAV_KEYS)；用分页渲染（每页 300 行，底部「加载更多」从内存演示源继续追加，共 10 万），既真实又不会一次创建 10 万节点。scanFirst 会清掉压测演示态，回到真实扫描。
 - 验证：devecocli build 通过；devecocli run --skip-build Smoke: PASS。
+
+## 59. JSON5 多行块注释跨行还原（5.8 TODO，2026-12-26）
+
+- 原实现把整行块注释 join 后逐行按行注释转换，多行 /* a\n b\n */ 会拼成 /* a / // b / // */ 的残块。
+- 修复：新增 isBlockComment / blockInnerLines，appendCommentBlock 识别完整块注释整块还原：
+  - YAML 目标：逐内层行转 # （空行补 #）；
+  - JSON 目标：重排成合法 /* …  * 行 …  */ 块。
+- 其余 JSON5 TODO（标量列表整行注释、键名启发式锚点、带注释不重排）为顺序-启发式/设计取舍，需注释感知 token printer 才能彻底消除，已在 tasks.md 记录取舍；演示临时键为运行时数据、仓库无引用。
+- 验证：devecocli build 通过；devecocli run --skip-build Smoke: PASS。

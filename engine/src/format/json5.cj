@@ -645,12 +645,60 @@ func commentLineFor(targetIsYaml: Bool, raw: String): String {
 
 func appendCommentBlock(out: ArrayList<String>, comment: String, targetIsYaml: Bool,
     indent: String): Unit {
+    // 多行块注释按块整体还原，避免逐行当行注释拼出残块（首行只剩 /*、末行剩 // 加结尾标记）。
+    if (isBlockComment(comment)) {
+        let inner = blockInnerLines(comment)
+        if (targetIsYaml) {
+            for (raw in inner) {
+                let t = trimText(raw)
+                if (runeCount(t) == 0) {
+                    out.add(indent + "#")
+                } else {
+                    out.add(indent + "# " + t)
+                }
+            }
+        } else {
+            out.add(indent + "/*")
+            for (raw in inner) {
+                let t = trimText(raw)
+                if (runeCount(t) == 0) {
+                    out.add(indent + " *")
+                } else if (t.startsWith("*")) {
+                    out.add(indent + " " + t)
+                } else {
+                    out.add(indent + " * " + t)
+                }
+            }
+            out.add(indent + " */")
+        }
+        return
+    }
     for (rawLine in comment.split("\n")) {
         let converted = commentLineFor(targetIsYaml, rawLine)
         if (runeCount(converted) > 0) {
             out.add(indent + converted)
         }
     }
+}
+
+// 是否为完整块注释：首个非空行以 //* 起、整体以结尾标记收（此处用行注释避免自闭合）。
+func isBlockComment(comment: String): Bool {
+    let text = trimText(comment)
+    return text.startsWith("/*") && textEndsWith(text, "*/")
+}
+
+// 去掉首尾块注释标记后按行拆分并 trim（保留中间空行用于排版）。
+func blockInnerLines(comment: String): ArrayList<String> {
+    let text = trimText(comment)
+    var inner = runeSubstring(text, 2, runeCount(text))
+    if (textEndsWith(inner, "*/")) {
+        inner = runeSubstring(inner, 0, runeCount(inner) - 2)
+    }
+    let out = ArrayList<String>()
+    for (line in inner.split("\n")) {
+        out.add(trimText(line))
+    }
+    return out
 }
 
 /**
