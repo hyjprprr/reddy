@@ -310,15 +310,6 @@ public class ConsolePane {
                         }
                     }
                 })
-            Button("执行")
-                .fontSize(fsz(12))
-                .height(36)
-                .width(72)
-                .margin(left: 8)
-                .backgroundColor(UI_TOKENS.accent)
-                .fontColor(0xFFFFFFFF)
-                .borderRadius(8)
-                .onClick({ _ => this.onRun() })
         }
         .width(100.percent)
         .alignItems(VerticalAlign.Center)
