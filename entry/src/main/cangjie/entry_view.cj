@@ -1,6 +1,7 @@
 ﻿package ohos_app_cangjie_entry
 
 import kit.ArkUI.*
+import kit.AbilityKit.Want
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.arkui.state_macro_manage.*
 import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
@@ -15,6 +16,8 @@ import ohos_app_cangjie_entry.ui.NavRail
 import ohos_app_cangjie_entry.ui.PlaceholderPane
 import ohos_app_cangjie_entry.ui.PubSubPane
 import ohos_app_cangjie_entry.ui.SettingsPane
+import ohos_app_cangjie_entry.ui.LogRow
+import ohos_app_cangjie_entry.ui.IssueRow
 import ohos_app_cangjie_entry.ui.ServerPane
 import ohos_app_cangjie_entry.ui.UiTaskRunner
 import ohos_app_cangjie_entry.ui.UI_TOKENS
@@ -24,7 +27,7 @@ import ohos_app_cangjie_entry.ui.connStatusColor
 import ohos_app_cangjie_entry.ui.fsz
 import ohos_app_cangjie_entry.ui.BRAND_MARK_URI
 import reddy_engine.*
-import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine}
+import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine, civilFromDays, padNumber, floorDiv}
 import ohos_app_cangjie_entry.host.StreamKeyStat
 import reddy_logic.uicore.TaskToken
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows}
@@ -236,7 +239,7 @@ class EntryView {
     var keyTypes: ArrayList<String> = ArrayList<String>()
 
     @State
-    var keyMode: String = "list"
+    var keyMode: String = "tree"
 
     @State
     var treeItems: ArrayList<KeyTreeRow> = ArrayList<KeyTreeRow>()
@@ -361,11 +364,31 @@ class EntryView {
     @State
     var consoleInputFocused: Bool = false
 
+    /** 订阅页输入框是否聚焦：同样隐藏 dock 并把底部发布条/追加栏抬到键盘上方。 */
+    @State
+    var pubInputFocused: Bool = false
+
+    /** 订阅页 Stream 滚轮选择器是否打开：打开期间隐藏 dock。 */
+    @State
+    var pubPickerOpen: Bool = false
+
     /** 键盘高度（vp）；聚焦期间按帧轮询，绕开「窗口回调写不进可观察状态」。 */
     @State
     var keyboardInset: Int64 = 0
 
     private var keyboardPollFrames: Int64 = 0
+
+    @State
+    var shellDockInset: Int64 = 0
+
+    var rootBaseHeight: Float64 = 0.0
+    var rootCurHeight: Float64 = 0.0
+
+    @State
+    var consoleBottomState: Int64 = 0
+
+    @State
+    var pubBottomState: Int64 = 0
 
     @State
     var editText: String = ""
@@ -378,6 +401,11 @@ class EntryView {
 
     @State
     var consoleLines: ArrayList<ConsoleLine> = ArrayList<ConsoleLine>()
+
+    @State
+    var consoleBufferText: String = "1000"
+
+    var consoleBufferLimit: Int64 = 1000
 
     @State
     var history: ArrayList<String> = ArrayList<String>()
@@ -631,6 +659,10 @@ class EntryView {
     @State
     var dbOptionValues: ArrayList<Int64> = ArrayList<Int64>()
 
+    /** 单栏底部滚轮选择器当前待选 db 下标。 */
+    @State
+    var dbPickerIndex: Int64 = 0
+
     /** 文件夹弹窗名称输入。 */
     @State
     var folderDialogName: String = ""
@@ -650,7 +682,7 @@ class EntryView {
     var diagStatus: String = ""
 
     @State
-    var logLines: ArrayList<String> = ArrayList<String>()
+    var logRows: ArrayList<LogRow> = ArrayList<LogRow>()
 
     @State
     var logCount: Int64 = 0
@@ -659,13 +691,13 @@ class EntryView {
     var logLimitText: String = "400"
 
     @State
-    var feedbackInput: String = ""
+    var feedbackLoading: Bool = false
 
     @State
-    var feedbackStatus: String = ""
+    var feedbackError: String = ""
 
     @State
-    var feedbackLines: ArrayList<String> = ArrayList<String>()
+    var feedbackRows: ArrayList<IssueRow> = ArrayList<IssueRow>()
 
     @State
     var alertText: String = ""
@@ -721,8 +753,8 @@ class EntryView {
     var refreshSpinAt: Int64 = 0
     private var pendingDiagLines: ArrayList<String> = ArrayList<String>()
     private let logBuffer: LogBuffer = LogBuffer()
-    private var feedbackAll: ArrayList<String> = ArrayList<String>()
-    private var pendingFeedbackLines: ArrayList<String> = ArrayList<String>()
+    private var feedbackAll: ArrayList<IssueItem> = ArrayList<IssueItem>()
+    private var pendingFeedbackItems: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackError: String = ""
     private let keyModel: KeyListModel = KeyListModel()
     private var expandedPaths: Array<String> = Array<String>()
@@ -832,8 +864,10 @@ class EntryView {
         if (this.keyboardPollFrames > 0) {
             let inset = currentKeyboardInset()
             // 键盘高度尚未就绪时不要用 0 覆盖聚焦时的占位高度，否则输入条会沉到键盘后面。
-            if (inset > 0 && this.keyboardInset != inset) {
-                this.keyboardInset = inset
+            let lifted = if (inset > 0) { inset + 24 } else { 0 }
+            if (lifted > 0 && this.keyboardInset != lifted) {
+                this.keyboardInset = lifted
+                this.refreshShellInsets()
             }
             this.keyboardPollFrames -= 1
         }
@@ -986,15 +1020,29 @@ class EntryView {
             this.stateText = "DB 序号无效"
             return
         }
+        let prevDb = parseCount(this.dbText)
         this.dbText = db.toString()
         if (!this.conn.connected) {
             this.stateText = "未连接"
             return
         }
-        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), db, this.password)
+        if (prevDb == db) {
+            return
+        }
+        let host = this.host.trimAscii()
+        let port = parsePortText(this.port)
+        let profile = ConnProfile("", host, port, db, this.password)
         let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
         if (failure.size > 0) {
-            this.stateText = "连接失败：${failure}"
+            this.dbText = prevDb.toString()
+            let prevProfile = ConnProfile("", host, port, prevDb, this.password)
+            let restored = this.conn.connect(prevProfile, this.connMode, this.masterName,
+                this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
+            this.connAlive = restored.size == 0
+            if (this.connAlive) {
+                this.conn.setReadOnly(this.readOnly)
+            }
+            this.stateText = "切换失败：${failure}"
             return
         }
         saveCredential(credentialRef(profile), profile.password)
@@ -1002,6 +1050,8 @@ class EntryView {
         this.connAlive = true
         this.stateText = "已连接 ${profile.label()}"
         this.detailText = "${this.conn.serverSummary()} · keys=${this.conn.dbsize()}"
+        this.loadServerInfo()
+        this.scanFirst()
     }
 
     private func loadAndConnect(profile: ConnProfile): Unit {
@@ -1427,8 +1477,10 @@ class EntryView {
             if (absDx < 80.0) {
                 if (dy < -80.0 && !this.dockHidden) {
                     this.dockHidden = true
+                    this.refreshShellInsets()
                 } else if (dy > 80.0 && this.dockHidden) {
                     this.dockHidden = false
+                    this.refreshShellInsets()
                 }
             }
         } else if (touch.touchType == TouchType.Cancel) {
@@ -1449,16 +1501,63 @@ class EntryView {
      * - 输入框聚焦（键盘弹起）：按键盘高度上抬，令输入条停在键盘上沿，避免系统 PAN 把顶部推出去；
      * - 未聚焦：dock 可见时抬到胶囊之上；宽屏无 dock 时只让系统手势条。
      */
+    private func isRootShrunk(height: Float64): Bool {
+        return height > 0.0 && this.rootBaseHeight > 0.0
+            && height < this.rootBaseHeight - 100.0
+    }
+
     private func consoleBottomInset(): Int64 {
         if (this.consoleInputFocused) {
-            // 直接按键盘高度把输入条抬到键盘之上，避免输入框被遮挡。
             return this.keyboardInset
         }
         let safe = currentInsetBottom()
         if (this.phoneDock && !this.dockHidden) {
-            return 70 + safe
+            return 78 + safe
         }
         return safe
+    }
+
+    private func setInputKeyboard(active: Bool, isPub: Bool): Unit {
+        if (isPub) {
+            this.pubInputFocused = active
+        } else {
+            this.consoleInputFocused = active
+        }
+        if (active) {
+            let known = currentKeyboardInset()
+            // 预留安全余量，避免输入框贴着键盘上沿触发系统把整页上抬。
+            this.keyboardInset = if (known > 0) { known + 24 } else { 340 }
+            this.keyboardPollFrames = 120
+            this.ensureTick()
+        } else {
+            this.keyboardPollFrames = 0
+            this.keyboardInset = 0
+        }
+        this.refreshShellInsets()
+    }
+
+    private func refreshShellInsets(): Unit {
+        let safe = currentInsetBottom()
+        let inputFocused = this.consoleInputFocused || this.pubInputFocused || this.pubPickerOpen
+            || this.dbPickerOpen
+        let dock = if (this.phoneDock && !this.dockHidden && !inputFocused) {
+            78 + safe
+        } else {
+            safe
+        }
+        if (this.shellDockInset != dock) {
+            this.shellDockInset = dock
+        }
+        // 系统已经压缩窗口（RESIZE 避让）时输入条本身就在键盘上方，不能再抬一次。
+        let lifted = if (this.isRootShrunk(this.rootCurHeight)) { 0 } else { this.keyboardInset }
+        let consoleNext = if (this.consoleInputFocused) { lifted } else { dock }
+        if (this.consoleBottomState != consoleNext) {
+            this.consoleBottomState = consoleNext
+        }
+        let pubNext = if (this.pubInputFocused) { lifted } else { dock }
+        if (this.pubBottomState != pubNext) {
+            this.pubBottomState = pubNext
+        }
     }
 
     private func cycleTheme(): Unit {
@@ -1482,6 +1581,18 @@ class EntryView {
             DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000)
         this.logBuffer.setLimit(parseLogLimit(this.settingsValue(KEY_LOG_LIMIT)))
         this.logLimitText = this.logBuffer.capacity().toString()
+        this.consoleBufferLimit = parseConsoleBuffer(this.settingsValue(KEY_CONSOLE_BUFFER))
+        this.consoleBufferText = this.consoleBufferLimit.toString()
+        if (this.consoleLines.size > this.consoleBufferLimit) {
+            let kept = ArrayList<ConsoleLine>()
+            let start = this.consoleLines.size - this.consoleBufferLimit
+            var i = start
+            while (i < this.consoleLines.size) {
+                kept.add(this.consoleLines[i])
+                i += 1
+            }
+            this.consoleLines = kept
+        }
         this.refreshLogView()
         this.refreshTheme()
         this.dangerConfirm = this.settingsValue(KEY_DANGER_CONFIRM)
@@ -1506,6 +1617,8 @@ class EntryView {
         this.syncSettingsState()
         this.settingsStatus = if (key == KEY_REFRESH_INTERVAL) {
             "刷新间隔：" + refreshLabel(this.refreshSeconds)
+        } else if (key == KEY_CONSOLE_BUFFER) {
+            "终端输出缓冲：" + this.consoleBufferLimit.toString() + " 行"
         } else {
             "已更新 " + key
         }
@@ -1526,6 +1639,10 @@ class EntryView {
 
     private func setLogLimit(raw: String): Unit {
         this.logLimitText = raw
+    }
+
+    private func setConsoleBuffer(raw: String): Unit {
+        this.consoleBufferText = raw
     }
 
     private func resetAppearanceSettings(): Unit {
@@ -1565,17 +1682,19 @@ class EntryView {
 
     private func refreshLogView(): Unit {
         let entries = this.logBuffer.entries()
-        let lines = ArrayList<String>()
+        let rows = ArrayList<LogRow>()
         // 界面一次最多铺 500 行，但计数与淘汰严格按设置的保留条数执行。
         let window = if (this.logBuffer.capacity() > 500) { 500 } else { this.logBuffer.capacity() }
         let start = if (entries.size > window) { entries.size - window } else { 0 }
         var i = start
         while (i < entries.size) {
             let entry = entries[i]
-            lines.add(timeOfEpoch(entry.time) + " " + entry.level + " " + entry.category + "  " + entry.message)
+            let clock = timeOfEpoch(entry.time)
+            rows.add(LogRow(clock, fullTimeOfEpoch(entry.time), entry.level, entry.category,
+                logCategoryLabel(entry.category), entry.message))
             i += 1
         }
-        this.logLines = lines
+        this.logRows = rows
         this.logCount = this.logBuffer.size()
     }
 
@@ -1584,46 +1703,78 @@ class EntryView {
         return pad2(local / 3600) + ":" + pad2((local % 3600) / 60) + ":" + pad2(local % 60)
     }
 
+    private func fullTimeOfEpoch(seconds: Int64): String {
+        let days = floorDiv(seconds + 8 * 3600, 86400)
+        let (year, month, day) = civilFromDays(days)
+        return padNumber(year, 4) + "-" + padNumber(month, 2) + "-" + padNumber(day, 2) + " " + timeOfEpoch(seconds)
+    }
+
     private func clearLog(): Unit {
         this.logBuffer.clear()
         this.refreshLogView()
     }
 
     private func loadFeedback(): Unit {
+        this.feedbackLoading = true
+        this.feedbackError = ""
         this.submitTask("feedback:load", { =>
             let fetch = fetchIssues()
-            this.pendingFeedbackLines = fetch.lines
+            this.pendingFeedbackItems = fetch.items
             this.pendingFeedbackError = fetch.error
             return "OK"
         })
     }
 
     private func applyFeedback(): Unit {
+        this.feedbackLoading = false
         if (this.pendingFeedbackError.size > 0) {
-            this.feedbackStatus = this.pendingFeedbackError
-            this.feedbackLines = ArrayList<String>()
+            this.feedbackError = this.pendingFeedbackError
+            this.feedbackRows = ArrayList<IssueRow>()
             this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError)
             return
         }
-        this.feedbackAll = this.pendingFeedbackLines
-        this.feedbackStatus = "共 ${this.feedbackAll.size} 条 issue"
+        this.feedbackError = ""
+        this.feedbackAll = this.pendingFeedbackItems
         this.rebuildFeedback()
     }
 
     private func rebuildFeedback(): Unit {
-        let needle = this.feedbackInput.trimAscii()
-        let lines = ArrayList<String>()
+        let rows = ArrayList<IssueRow>()
         for (item in this.feedbackAll) {
-            if (needle.size == 0 || item.contains(needle)) {
-                lines.add(item)
+            let row = IssueRow()
+            row.number = item.number
+            row.title = item.title
+            row.state = item.state
+            row.updatedAt = formatIssueTime(item.updatedAt, -480)
+            row.comments = item.comments
+            var limit = item.labels.size
+            if (limit > 3) {
+                limit = 3
             }
+            var i: Int64 = 0
+            while (i < limit) {
+                row.labels.add(item.labels[i])
+                i += 1
+            }
+            row.url = item.url
+            rows.add(row)
         }
-        this.feedbackLines = lines
+        this.feedbackRows = rows
     }
 
-    private func setFeedbackInput(value: String): Unit {
-        this.feedbackInput = value
-        this.rebuildFeedback()
+    private func openExternalLink(url: String): Unit {
+        if (url.size == 0) {
+            return
+        }
+        match (appContext) {
+            case Some(ctx) =>
+                try {
+                    ctx.startAbility(Want(uri: url, action: "ohos.want.action.viewData"))
+                } catch (err: Exception) {
+                    Hilog.warn(1, "ReddyCJ", "打开外部链接失败: ${err}")
+                }
+            case None => ()
+        }
     }
 
     private func maybeRefreshServer(): Unit {
@@ -2172,11 +2323,28 @@ class EntryView {
                 this.appendConsole(ConsoleLine("耗时 ${execution.elapsedMs} ms", "note", 0))
                 if (execution.ok) {
                     this.recordCommand(this.pendingConsoleLine)
+                    let split = splitCommand(this.pendingConsoleLine)
+                    if (split.error.size == 0 && split.args.size == 2 &&
+                        commandName(split.args) == "SELECT") {
+                        let db = parseCount(split.args[1])
+                        if (db >= 0) {
+                            this.syncConsoleDb(db)
+                        }
+                    }
                 }
             case None => ()
         }
         this.history = pushHistory(this.history, this.pendingConsoleLine)
         this.persistSetting(KEY_CONSOLE_HISTORY, encodeHistory(this.history))
+    }
+
+    private func syncConsoleDb(db: Int64): Unit {
+        this.dbText = db.toString()
+        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), db, this.password)
+        this.stateText = "已连接 ${profile.label()}"
+        this.detailText = "${this.conn.serverSummary()} · keys=${this.conn.dbsize()}"
+        this.loadServerInfo()
+        this.scanFirst()
     }
 
     /** 命令行提示符：`dbN>`，命令回显按执行时的库号写入行文本。 */
@@ -2185,8 +2353,10 @@ class EntryView {
     }
 
     private func appendConsole(item: ConsoleLine): Unit {
+        let limit = if (this.consoleBufferLimit >= 1) { this.consoleBufferLimit } else { CONSOLE_BUFFER_DEFAULT }
+        let keep = if (limit > 1) { limit - 1 } else { 1 }
         let next = ArrayList<ConsoleLine>()
-        let start = if (this.consoleLines.size > 500) { this.consoleLines.size - 500 } else { 0 }
+        let start = if (this.consoleLines.size > keep) { this.consoleLines.size - keep } else { 0 }
         var i = start
         while (i < this.consoleLines.size) {
             next.add(this.consoleLines[i])
@@ -3437,18 +3607,126 @@ class EntryView {
 
     private func openDbPicker(): Unit {
         this.rebuildDbEntries()
+        let current = parseCount(this.dbText)
+        var idx: Int64 = 0
+        var i: Int64 = 0
+        while (i < this.dbOptionValues.size) {
+            if (this.dbOptionValues[i] == current) {
+                idx = i
+            }
+            i += 1
+        }
+        this.dbPickerIndex = idx
+        if (!this.wideFlag) {
+            FocusControl.requestFocus("db-picker-blur-anchor")
+        }
         this.dbPickerOpen = true
+        this.refreshShellInsets()
+    }
+
+    private func closeDbPicker(): Unit {
+        if (this.dbPickerOpen) {
+            this.dbPickerOpen = false
+            this.refreshShellInsets()
+        }
+    }
+
+    private func confirmDbPicker(): Unit {
+        if (this.dbPickerIndex >= 0 && this.dbPickerIndex < this.dbOptionValues.size) {
+            let value = this.dbOptionValues[this.dbPickerIndex]
+            this.closeDbPicker()
+            this.doSelectDb(value)
+        } else {
+            this.closeDbPicker()
+        }
+    }
+
+    /** 单栏移动端：底部滚轮选择数据库。 */
+    @Builder
+    func dbPickerWheelOverlay() {
+        Stack(alignContent: Alignment.Bottom) {
+            Text("")
+                .width(100.percent)
+                .height(100.percent)
+                .backgroundColor(0x66000000)
+                .onClick({ _ => this.closeDbPicker() })
+
+            Column() {
+                Row()
+                    .width(36)
+                    .height(4)
+                    .borderRadius(2)
+                    .backgroundColor(UI_TOKENS.border)
+                    .margin(top: 10)
+
+                Row() {
+                    Text("取消")
+                        .fontSize(fsz(14))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .padding(left: 12, right: 12, top: 8, bottom: 8)
+                        .onClick({ _ => this.closeDbPicker() })
+                    Text("选择数据库")
+                        .fontSize(fsz(14))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .layoutWeight(1)
+                        .textAlign(TextAlign.Center)
+                    Text("打开")
+                        .fontSize(fsz(14))
+                        .fontColor(if (this.dbOptionLabels.size > 0) {
+                            UI_TOKENS.accent
+                        } else {
+                            UI_TOKENS.textTertiary
+                        })
+                        .padding(left: 12, right: 12, top: 8, bottom: 8)
+                        .onClick({ _ => this.confirmDbPicker() })
+                }
+                .width(100.percent)
+                .padding(left: 8, right: 8, top: 6, bottom: 4)
+                .alignItems(VerticalAlign.Center)
+
+                if (this.dbOptionLabels.size == 0) {
+                    Text("暂无数据库")
+                        .fontSize(fsz(13))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .width(100.percent)
+                        .textAlign(TextAlign.Center)
+                        .padding(top: 40, bottom: 48)
+                } else {
+                    TextPicker(range: this.dbOptionLabels.toArray(), selected: UInt32(this.dbPickerIndex))
+                        .defaultPickerItemHeight(44)
+                        .canLoop(false)
+                        .width(100.percent)
+                        .height(220)
+                        .onChange({ value, index =>
+                            this.dbPickerIndex = Int64(index)
+                        })
+                }
+
+                Row()
+                    .width(100.percent)
+                    .height(12)
+            }
+            .width(100.percent)
+            .backgroundColor(UI_TOKENS.bgSurface)
+            .borderRadius(18)
+            .clip(true)
+        }
+        .width(100.percent)
+        .height(100.percent)
     }
 
     @Builder
     func dbPickerOverlay() {
-        if (this.dbPickerOpen) {
+        if (this.dbPickerOpen && !this.wideFlag) {
+            this.dbPickerWheelOverlay()
+        } else if (this.dbPickerOpen) {
             Stack(alignContent: Alignment.Center) {
                 Text("")
                     .width(100.percent)
                     .height(100.percent)
                     .backgroundColor(0x66000000)
-                    .onClick({ _ => this.dbPickerOpen = false })
+                    .onClick({ _ => this.closeDbPicker() })
                 Column() {
                     Text("选择数据库")
                         .fontSize(fsz(15))
@@ -3492,7 +3770,7 @@ class EntryView {
                                     })
                                     .alignItems(VerticalAlign.Center)
                                     .onClick({ _ =>
-                                        this.dbPickerOpen = false
+                                        this.closeDbPicker()
                                         this.doSelectDb(this.dbOptionValues[index])
                                     })
                                 },
@@ -3510,7 +3788,7 @@ class EntryView {
                         .height(40)
                         .textAlign(TextAlign.Center)
                         .margin(top: 6)
-                        .onClick({ _ => this.dbPickerOpen = false })
+                        .onClick({ _ => this.closeDbPicker() })
                 }
                 .width(72.percent)
                 .constraintSize(maxWidth: 320)
@@ -3677,10 +3955,14 @@ class EntryView {
             onCreateSubFolder: { name => this.createFolder(parent: name) },
             onDeleteFolder: { name => this.deleteFolder(name) },
             onConnectEntry: { index =>
-                this.activeProfileIndex = index
-                this.loadAndConnect(this.profiles[index])
-                // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
-                this.openOverview()
+                if (this.connAlive && this.activeProfileIndex == index) {
+                    this.openOverview()
+                } else {
+                    this.activeProfileIndex = index
+                    this.loadAndConnect(this.profiles[index])
+                    // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
+                    this.openOverview()
+                }
             },
             onRetryEntry: { index => this.retryEntry(index) },
             onDeleteEntry: { index => this.dropProfile(this.profiles[index]) },
@@ -3734,16 +4016,8 @@ class EntryView {
             // 让所有面板按最新 UI_TOKENS 重新求值（全局 token 不是响应式状态）。
             ForEach(this.themeKeyItems(),
                 itemGenerator: { v: Int64, idx: Int64 =>
-                    Stack() {
+                    Stack(alignContent: Alignment.TopStart) {
                     Column() {
-            // 全屏布局：状态栏区域由这里补底色，顶栏从状态栏下方开始。
-            // 高度在构建时读取窗口避让值（窗口回调写不进可观察状态）。
-            Row()
-                .width(100.percent)
-                .height(currentInsetTop())
-                .backgroundColor(UI_TOKENS.bgSurface)
-            this.topBar()
-
             Stack(alignContent: Alignment.Bottom) {
             Row() {
                 // ---- 左侧导航轨（宽屏） ----
@@ -3782,21 +4056,9 @@ class EntryView {
                         onHistory: { item => this.reuseHistory(item) },
                         onSuggest: { item => this.applySuggestion(item) },
                         dbText: this.dbText,
-                        bottomInset: this.consoleBottomInset(),
+                        bottomInset: this.consoleBottomState,
                         onToggleDbPicker: { => this.openDbPicker() },
-                        onKeyboardActive: { active =>
-                            this.consoleInputFocused = active
-                            if (active) {
-                                // 先沿用上次键盘高度（首次给 320vp 兜底），随后轮询用真实高度校正。
-                                let known = currentKeyboardInset()
-                                this.keyboardInset = if (known > 0) { known } else { 320 }
-                                this.keyboardPollFrames = 120
-                                this.ensureTick()
-                            } else {
-                                this.keyboardPollFrames = 0
-                                this.keyboardInset = 0
-                            }
-                        })
+                        onKeyboardActive: { active => this.setInputKeyboard(active, false) })
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -3821,6 +4083,12 @@ class EntryView {
                     Column() {
                     PubSubPane(
                         themeVersion: this.themeVersion,
+                        bottomInset: this.pubBottomState,
+                        onKeyboardActive: { active => this.setInputKeyboard(active, true) },
+                        onKeyPickerChange: { open =>
+                            this.pubPickerOpen = open
+                            this.refreshShellInsets()
+                        },
                         tab: this.pubTab,
                         labels: this.subLabels,
                         messages: this.subMessages,
@@ -3889,7 +4157,7 @@ class EntryView {
                         binaryDisplay: this.binaryDisplay,
                         dangerConfirm: this.dangerConfirm,
                         refreshInterval: this.refreshIntervalText,
-                        logLimit: this.logLimitText,
+                        consoleBuffer: this.consoleBufferText,
                         readOnly: this.readOnly,
                         status: this.settingsStatus,
                         diagLines: this.diagLines,
@@ -3907,18 +4175,19 @@ class EntryView {
                         onDiagConnect: { => this.doConnect() },
                         onDiagReconnect: { => this.doConnect() },
                         onDiagDisconnect: { => this.doDisconnect() },
-                        logLines: this.logLines,
+                        logRows: this.logRows,
                         logCount: this.logCount,
-                        feedbackInput: this.feedbackInput,
-                        feedbackStatus: this.feedbackStatus,
-                        feedbackLines: this.feedbackLines,
+                        logFileKb: "0.0",
+                        feedbackLoading: this.feedbackLoading,
+                        feedbackError: this.feedbackError,
+                        feedbackRows: this.feedbackRows,
                         appVersion: this.buildInfo.version,
                         buildTime: this.buildInfo.buildTime,
                         buildId: this.buildInfo.buildId,
                         targetApi: this.buildInfo.targetApi,
                         onSet: { key, value => this.applySettingValue(key, value) },
                         onRefreshInterval: { value => this.setRefreshInterval(value) },
-                        onLogLimit: { value => this.setLogLimit(value) },
+                        onConsoleBuffer: { value => this.setConsoleBuffer(value) },
                         onToggleReadOnly: { => this.toggleReadOnly() },
                         onResetAppearance: { => this.resetAppearanceSettings() },
                         probeBytes: parseCount(this.settingsValue(KEY_PROBE_BYTES)),
@@ -3929,8 +4198,9 @@ class EntryView {
                         onScrollPos: { y: Float64 => this.settingsScrollPos = y },
                         onRunDiag: { => this.runSelfCheck() },
                         onClearLog: { => this.clearLog() },
-                        onFeedbackInput: { value => this.setFeedbackInput(value) },
-                        onLoadFeedback: { => this.loadFeedback() })
+                        onRefreshLog: { => this.refreshLogView() },
+                        onLoadFeedback: { => this.loadFeedback() },
+                        onOpenLink: { url => this.openExternalLink(url) })
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -3955,7 +4225,8 @@ class EntryView {
                 // dock 作为浮层压在内容之上，内容铺满整屏并可从胶囊下方滚过；
                 // 上滑隐藏后内容自然铺满到手势区。
                 // 键盘弹起（终端输入框聚焦）时自动收起 dock，给输出与输入条腾出空间。
-                if (this.phoneDock && !this.dockHidden && !this.consoleInputFocused) {
+                if (this.phoneDock && !this.dockHidden && !this.consoleInputFocused
+                    && !this.pubInputFocused && !this.pubPickerOpen && !this.dbPickerOpen) {
                     this.dockBar()
                 }
             }
@@ -3964,21 +4235,51 @@ class EntryView {
                     }
                     .width(100.percent)
                     .height(100.percent)
-                    .backgroundColor(UI_TOKENS.bgPage)
-                    .expandSafeArea(types: [SafeAreaType.System, SafeAreaType.Cutout],
-                        edges: [SafeAreaEdge.Top, SafeAreaEdge.Bottom])
+                    .padding(top: currentInsetTop() + 48)
+                    // 顶栏固定层：键盘弹起时只让 body 区域让位，顶栏始终贴住屏幕顶部。
+                    Column() {
+                        Row()
+                            .width(100.percent)
+                            .height(currentInsetTop())
+                            .backgroundColor(UI_TOKENS.bgSurface)
+                        this.topBar()
+                    }
+                    .width(100.percent)
+                    Text("")
+                        .id("db-picker-blur-anchor")
+                        .focusable(true)
+                        .width(1)
+                        .height(1)
+                        .opacity(0.0)
                     this.connDialogOverlay()
                     this.folderDialogOverlay()
                     this.dbPickerOverlay()
                     }
                     .width(100.percent)
                     .height(100.percent)
+                    .backgroundColor(UI_TOKENS.bgPage)
+                    .expandSafeArea(types: [SafeAreaType.System, SafeAreaType.Cutout],
+                        edges: [SafeAreaEdge.Top, SafeAreaEdge.Bottom])
                 },
                 keyGenerator: { v: Int64, idx: Int64 => v.toString() })
         }
         .width(100.percent)
         .height(100.percent)
-        .onAreaChange({ oldArea, area => this.applyWidth(area.width.value) })
+        .onAreaChange({ oldArea, area =>
+            let height = area.height.value
+            if (height > 0.0) {
+                let wasResized = this.isRootShrunk(height)
+                this.rootCurHeight = height
+                if (!windowKeyboardUp && (this.rootBaseHeight <= 0.0 || height > this.rootBaseHeight)) {
+                    this.rootBaseHeight = height
+                }
+                let nowResized = this.isRootShrunk(height)
+                if (wasResized != nowResized && (this.consoleInputFocused || this.pubInputFocused)) {
+                    this.refreshShellInsets()
+                }
+            }
+            this.applyWidth(area.width.value)
+        })
         .onAppear({ =>
             // 冷启动基线打点：与 "Cangjie runtime started" 的时间差即首帧耗时（8.4）。
             Hilog.info(1, "ReddyCJ", "first frame")
@@ -3987,6 +4288,7 @@ class EntryView {
             this.profiles = loadProfiles()
             this.refreshProfileLabels()
             this.loadSettings()
+            this.refreshShellInsets()
             this.reloadHistory()
             this.reloadShortcuts()
             this.refreshLogView()

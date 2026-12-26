@@ -101,3 +101,61 @@
 
 1. 连接页：已完成「新建连接/编辑连接」弹窗与「新建/重命名文件夹」弹窗（对照 02、11 截图），
    列表卡片、拖拽、右键、左滑删除、失败重试仍待补。
+
+## 10. 0.1–0.3 执行记录（2026-12-26）
+
+### 10.1 参考工程与运行环境（0.1）
+
+- 参考工程：`D:\workspace\harmonyws\reddy-v102`（v1.0.2 独立 worktree，HEAD `c8775ff`），
+  已产出签名包 `entry/build/default/outputs/default/entry-default-signed.hap`。
+- 设备：Mate 80 Pro Max 模拟器（x86_64，`127.0.0.1:5555`，1320×2848）。
+- 安装：先 `hdc uninstall com.nyaquqi.reddy` 再安装参考包；启动 `EntryAbility` 成功。
+- 后端：本机 Redis 7.0.11（`127.0.0.1:6379`，37 键），模拟器内直连
+  `10.0.2.2:6379` 成功（无需 `rport`）。
+
+### 10.2 全页浅/深截图（0.2）
+
+`docs/reference/baseline/arkts-v102/` 现为 12 页 × 浅/深成对（同设备、同分辨率 PNG）：
+
+| 页面 | 文件 |
+| --- | --- |
+| 连接（已连接列表） | `conn-light.png` / `conn-dark.png` |
+| 服务器概览 | `overview-light.png` / `overview-dark.png` |
+| 键（平铺列表） | `keys-light.png` / `keys-dark.png` |
+| 值（hash 表格） | `value-light.png` / `value-dark.png` |
+| 终端 | `console-light.png` / `console-dark.png` |
+| 订阅/发布 | `pubsub-light.png` / `pubsub-dark.png` |
+| Stream | `stream-light.png` / `stream-dark.png` |
+| 设置·常规 | `settings-light.png` / `settings-dark.png` |
+| 设置·诊断 | `diag-light.png` / `diag-dark.png` |
+| 设置·日志 | `logs-light.png` / `logs-dark.png` |
+| 设置·反馈 | `feedback-light.png` / `feedback-dark.png` |
+| 设置·关于 | `about-light.png` / `about-dark.png` |
+
+> 本轮补抓了此前缺失的 `conn`、`overview`、`console` 三对，并统一刷新了其余页面的成对截图。
+> 连接空态、新建连接弹窗、文件夹弹窗、库下拉面板等局部画面另见 `original-v102-live/`
+> 与 `original-v102-ops/`。
+
+### 10.3 逐页功能操作记录（0.3）
+
+操作截图存于 `docs/reference/original-v102-ops/`（参考版实机）：
+
+| 操作 | 观察到的参考版行为 | 截图 |
+| --- | --- | --- |
+| 新建连接 | 点击「新建连接」弹出弹窗，默认 `10.0.2.2` / `6379` / 库 `0`；「保存并连接」后直接进入概览，连接卡片显示 `redis://10.0.2.2:6379/0` 与「已连接」 | 见 `original-v102-live/02-conn-dialog-light.png`、`01-conn-light.png` |
+| 文件夹 | 「+ 文件夹」弹窗仅输入框 + 取消/创建；创建后行尾出现「⋯」操作条（新建子分组/重命名/删除文件夹）；重命名弹窗预填原名；删除立即生效 | `01-folder-dialog.png`、`02-folder-created.png`、`03-folder-menu.png` |
+| 顶栏切库 | 库胶囊展开列出 `db0…db15`（16 个逻辑库，含空库），当前库高亮；点 `db1` 后顶栏变 `db1`，终端输出 `db0>SELECT 1` / `已切换到 db1`，提示符变 `db1>`，键列表只剩 db1 的 `dbswitch:probe` | `05-db-picker.png`、`06-db-switched.png` |
+| 扫描/键列表 | 键页支持树/列表切换；列表模式每行显示完整键名 + 类型徽标；刷新重新 SCAN | `original-v102-live/08-keys-light-v2.png`、`baseline/arkts-v102/keys-light.png` |
+| 读写值 | 值页头右侧三枚图标依次为复制值/编辑/删除；编辑弹层标题「编辑键值」+ `原文/JSON/YAML` 页签 + RichEditor；把 `ok` 改成 `ok2` 保存后正文变 `ok2`、体积 2 B→3 B，Redis 中 `GET dbswitch:probe` 返回 `ok2` | `08-value-edit.png`、`09-value-saved.png` |
+| 终端命令 | 输入 `PING` 回车（`onSubmit`）后输出 `db1>PING` / `PONG`；空输入显示快捷 chip；`↑↓` 翻历史、输入时出补全 chips | `10-console-ping.png` |
+| 订阅/发布 | 频道页精确订阅 `reddy-ref-test` → 提示「已订阅 reddy-ref-test」并出现订阅条目；底部发布条发送 `hello-reddy` → `已发布 (1)`，切「消息」页显示时间戳 + 频道 + 内容，带「跟随中/清空」与频道/内容过滤框 | `11-subscribed.png`、`12-published.png`、`13-pubsub-message.png` |
+| Stream | 切回 db0 后自动选中 `mystream`（`3 条 · 0 组`），时间线展示 3 条条目（时间戳 + 字段值）；「追加」打开 XADD 弹层：key 预填、字段/值成对输入、`+ 添加字段`、取消/追加 | `14-stream.png`、`15-stream-db0.png`、`16-xadd-sheet.png` |
+| 主题切换 | 顶栏右侧胶囊点击在浅色/深色间即时切换（glyph `○`/`●`），全部页面与外壳一起重绘，不丢当前页与连接状态 | `baseline/arkts-v102/*-light.png` / `*-dark.png` |
+
+### 10.4 对迁移实现的约束（由 0.3 反推）
+
+- 连接成功后直接进概览；连接卡片第二行是 `redis://host:port/DB`，不是单独的 `host:port / dbN`。
+- 库下拉要列出全部逻辑库（含空库）并标记当前库；切库必须联动顶栏胶囊、终端 `dbN>` 提示符 + 输出记录、键列表与概览。
+- 值页头操作图标顺序固定为 复制 / 编辑 / 删除；编辑弹层支持原文/JSON/YAML 三页签并原样还原写回。
+- 终端输入框通过回车提交；XADD 弹层默认带入当前选中的 stream key。
+- 文件夹删除无二次确认；文件夹操作条内联在行尾展开。

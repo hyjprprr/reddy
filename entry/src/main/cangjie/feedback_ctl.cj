@@ -17,7 +17,7 @@ class FeedbackState {
 }
 
 class FeedbackFetch {
-    var lines: ArrayList<String> = ArrayList<String>()
+    var items: ArrayList<IssueItem> = ArrayList<IssueItem>()
     var error: String = ""
 }
 
@@ -74,7 +74,7 @@ func fetchIssues(): FeedbackFetch {
         return result
     }
     for (item in items) {
-        result.lines.add("#" + item.number.toString() + " " + item.title + " · " + item.state + " · " + item.updatedAt)
+        result.items.add(item)
     }
     return result
 }

@@ -15,6 +15,14 @@ public class PubSubPane {
     @Prop
     var themeVersion: Int64
     @Prop
+    var bottomInset: Int64
+    /** 输入框聚焦/失焦：通知外壳收起 dock 并抬起底部操作栏。 */
+    @Prop
+    var onKeyboardActive: (Bool) -> Unit
+    /** 滚轮选择器开合：通知外壳隐藏/恢复 dock，避免 dock 压住选择器。 */
+    @Prop
+    var onKeyPickerChange: (Bool) -> Unit
+    @Prop
     var tab: String
     @Prop
     var labels: ArrayList<String>
@@ -121,6 +129,14 @@ public class PubSubPane {
     @State
     var channelView: String = "subs"
 
+    /** Stream key 底部滚轮选择器开关（点击“切换”或选择器条打开）。 */
+    @State
+    var keyPickerOpen: Bool = false
+
+    /** 滚轮当前停留的 key 下标，点确认后生效。 */
+    @State
+    var pickerIndex: Int64 = 0
+
     @Builder
     func modeTab(label: String, mode: String) {
         Text(label)
@@ -190,6 +206,13 @@ public class PubSubPane {
                     .margin(left: 8)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onInput(value) })
                     .onSubmit({ _ => this.onSubscribe() })
                 Text("+")
@@ -271,6 +294,13 @@ public class PubSubPane {
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onFilter(value) })
             }
             .width(100.percent)
@@ -350,6 +380,13 @@ public class PubSubPane {
                 .width(96)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
+                .onTouch({ event =>
+                    if (event.eventType == TouchType.Down) {
+                        this.onKeyboardActive(true)
+                    }
+                })
+                .onFocus({ => this.onKeyboardActive(true) })
+                .onBlur({ => this.onKeyboardActive(false) })
                 .onChange({ value => this.onPubChannel(value) })
             TextInput(placeholder: "消息内容", text: this.pubPayload)
                 .fontSize(fsz(12))
@@ -358,6 +395,13 @@ public class PubSubPane {
                 .margin(left: 8)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
+                .onTouch({ event =>
+                    if (event.eventType == TouchType.Down) {
+                        this.onKeyboardActive(true)
+                    }
+                })
+                .onFocus({ => this.onKeyboardActive(true) })
+                .onBlur({ => this.onKeyboardActive(false) })
                 .onChange({ value => this.onPubPayload(value) })
                 .onSubmit({ _ => this.onPublish() })
             Button("发布")
@@ -373,6 +417,7 @@ public class PubSubPane {
         .width(100.percent)
         .alignItems(VerticalAlign.Center)
         .padding(left: 12, right: 12, top: 12, bottom: 8)
+        .margin(bottom: this.bottomInset)
         .backgroundColor(UI_TOKENS.bgSurface)
     }
 
@@ -431,6 +476,13 @@ public class PubSubPane {
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onGroupInput(value) })
                 Button("创建")
                     .fontSize(fsz(11))
@@ -452,6 +504,13 @@ public class PubSubPane {
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onConsumerInput(value) })
                 Button("读取新消息")
                     .fontSize(fsz(11))
@@ -474,6 +533,13 @@ public class PubSubPane {
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onPendingId(value) })
                 Button("确认")
                     .fontSize(fsz(11))
@@ -562,12 +628,12 @@ public class PubSubPane {
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
-                .onClick({ _ => this.onLoadStreamKeys() })
+                .onClick({ _ => this.openStreamPicker() })
                 Text("切换")
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.accent)
                     .padding(8)
-                    .onClick({ _ => this.onLoadStreamKeys() })
+                    .onClick({ _ => this.openStreamPicker() })
             }
             .width(100.percent)
             .padding(top: 8, bottom: 8)
@@ -634,6 +700,13 @@ public class PubSubPane {
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onStreamFields(value) })
             }
             .width(100.percent)
@@ -678,6 +751,13 @@ public class PubSubPane {
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
+                    .onTouch({ event =>
+                        if (event.eventType == TouchType.Down) {
+                            this.onKeyboardActive(true)
+                        }
+                    })
+                    .onFocus({ => this.onKeyboardActive(true) })
+                    .onBlur({ => this.onKeyboardActive(false) })
                     .onChange({ value => this.onStreamKeyInput(value) })
                 Button("追加")
                     .fontSize(fsz(11))
@@ -695,22 +775,147 @@ public class PubSubPane {
         }
         .width(100.percent)
         .layoutWeight(1)
-        .padding(top: 12, right: 20, bottom: 14, left: 20)
+        .padding(top: 12, right: 20, bottom: 14 + this.bottomInset, left: 20)
         .alignItems(HorizontalAlign.Start)
     }
 
+    private func openStreamPicker(): Unit {
+        var idx: Int64 = 0
+        var i: Int64 = 0
+        while (i < this.streamKeyLabels.size) {
+            let label = this.streamKeyLabels[i]
+            if (this.streamSelected.size > 0 && label.size > this.streamSelected.size
+                && label[..this.streamSelected.size] == this.streamSelected) {
+                idx = i
+            }
+            i += 1
+        }
+        this.pickerIndex = idx
+        FocusControl.requestFocus("pub-picker-blur-anchor")
+        this.keyPickerOpen = true
+        this.onKeyPickerChange(true)
+        this.onLoadStreamKeys()
+    }
+
+    private func closeStreamPicker(): Unit {
+        if (this.keyPickerOpen) {
+            this.keyPickerOpen = false
+            this.onKeyPickerChange(false)
+        }
+    }
+
+    private func confirmStreamPicker(): Unit {
+        if (this.pickerIndex >= 0 && this.pickerIndex < this.streamKeyLabels.size) {
+            this.onSelectStream(this.pickerIndex)
+        }
+        this.closeStreamPicker()
+    }
+
+    /** 底部滚轮选择器：遮罩 + 从底部升起的圆角面板，滚轮选 Stream key。 */
+    @Builder
+    func keyPickerOverlay() {
+        Stack(alignContent: Alignment.Bottom) {
+            Text("")
+                .width(100.percent)
+                .height(100.percent)
+                .backgroundColor(0x66000000)
+                .onClick({ _ => this.closeStreamPicker() })
+
+            Column() {
+                Row()
+                    .width(36)
+                    .height(4)
+                    .borderRadius(2)
+                    .backgroundColor(UI_TOKENS.border)
+                    .margin(top: 10)
+
+                Row() {
+                    Text("取消")
+                        .fontSize(fsz(14))
+                        .fontColor(UI_TOKENS.textSecondary)
+                        .padding(left: 12, right: 12, top: 8, bottom: 8)
+                        .onClick({ _ => this.closeStreamPicker() })
+                    Text("选择 Stream")
+                        .fontSize(fsz(14))
+                        .fontWeight(FontWeight.Medium)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .layoutWeight(1)
+                        .textAlign(TextAlign.Center)
+                    Text("打开")
+                        .fontSize(fsz(14))
+                        .fontColor(if (this.streamKeyLabels.size > 0) {
+                            UI_TOKENS.accent
+                        } else {
+                            UI_TOKENS.textTertiary
+                        })
+                        .padding(left: 12, right: 12, top: 8, bottom: 8)
+                        .onClick({ _ => this.confirmStreamPicker() })
+                }
+                .width(100.percent)
+                .padding(left: 8, right: 8, top: 6, bottom: 4)
+                .alignItems(VerticalAlign.Center)
+
+                if (this.streamKeyLabels.size == 0) {
+                    Text("暂无 stream key")
+                        .fontSize(fsz(13))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .width(100.percent)
+                        .textAlign(TextAlign.Center)
+                        .padding(top: 40, bottom: 48)
+                } else {
+                    TextPicker(range: this.streamKeyLabels.toArray(), selected: UInt32(this.pickerIndex))
+                        .defaultPickerItemHeight(44)
+                        .canLoop(false)
+                        .width(100.percent)
+                        .height(220)
+                        .onChange({ value, index =>
+                            this.pickerIndex = Int64(index)
+                        })
+                }
+
+                Row()
+                    .width(100.percent)
+                    .height(12)
+            }
+            .width(100.percent)
+            .backgroundColor(UI_TOKENS.bgSurface)
+            .borderRadius(20)
+            .padding(bottom: 8)
+            .alignItems(HorizontalAlign.Center)
+            .shadow(radius: 24.0, color: 0x33000000, offsetX: 0.0, offsetY: 8.0)
+        }
+        .width(100.percent)
+        .height(100.percent)
+    }
+
     func build() {
-        Column() {
-            this.modeTabs()
-            if (this.tab == "sub") {
-                this.channelMode()
-            } else {
-                this.streamBody()
+        Stack(alignContent: Alignment.Center) {
+            Column() {
+                this.modeTabs()
+                if (this.tab == "sub") {
+                    this.channelMode()
+                } else {
+                    this.streamBody()
+                }
+            }
+            .width(100.percent)
+            .height(100.percent)
+            .alignItems(HorizontalAlign.Start)
+            .backgroundColor(UI_TOKENS.bgPage)
+
+            Text("")
+                .id("pub-picker-blur-anchor")
+                .focusable(true)
+                .width(1)
+                .height(1)
+                .opacity(0.0)
+
+            if (this.keyPickerOpen) {
+                this.keyPickerOverlay()
             }
         }
         .width(100.percent)
-        .layoutWeight(1)
-        .alignItems(HorizontalAlign.Start)
+        .height(100.percent)
         .backgroundColor(UI_TOKENS.bgPage)
     }
 }

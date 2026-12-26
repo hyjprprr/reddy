@@ -113,6 +113,8 @@ public class ServerPane {
     private let osScroller: Scroller = Scroller()
     @State
     var osViewW: Float64 = 0.0
+    /** 趋势图固定 24 个槽位，与参考版「最近 24 个采样点」一致。 */
+    private var trendSlots: ArrayList<Int64> = ArrayList<Int64>()
     private var osAnimator: ?AnimatorResult = None
     private var osFrameTick: Int64 = 0
 
@@ -175,6 +177,11 @@ public class ServerPane {
     }
 
     public func aboutToAppear(): Unit {
+        var slot: Int64 = 0
+        while (slot < 24) {
+            this.trendSlots.add(slot)
+            slot += 1
+        }
         if (this.os.size > 18) {
             this.startOsMarquee()
         }
@@ -276,7 +283,7 @@ public class ServerPane {
         .backgroundColor(UI_TOKENS.bgPage)
         .border(width: 1, color: UI_TOKENS.border)
         .borderRadius(10)
-        .alignItems(HorizontalAlign.Start)
+        .alignItems(HorizontalAlign.Center)
     }
 
     @Builder
@@ -288,6 +295,8 @@ public class ServerPane {
                 .fontSize(fsz(11))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
+                .width(100.percent)
+                .textAlign(TextAlign.Center)
             Row(space: 12) {
                 this.metricCard(aLabel, aValue, aHint)
                 this.metricCard(bLabel, bValue, bHint)
@@ -309,44 +318,65 @@ public class ServerPane {
     @Builder
     func trendChart() {
         Column() {
-            Row() {
+            Row(space: 8) {
                 Text("内存 / OPS 趋势")
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.textSecondary)
-                Text("${this.memRatios.size} 个采样点")
-                    .fontSize(fsz(9))
-                    .fontColor(UI_TOKENS.textTertiary)
                     .layoutWeight(1)
-                    .textAlign(TextAlign.End)
+                Row(space: 3) {
+                    Column()
+                        .width(8)
+                        .height(8)
+                        .borderRadius(2)
+                        .backgroundColor(UI_TOKENS.accentWash)
+                    Text("内存")
+                        .fontSize(fsz(9))
+                        .fontColor(UI_TOKENS.textSecondary)
+                }
+                .alignItems(VerticalAlign.Center)
+                Row(space: 3) {
+                    Column()
+                        .width(8)
+                        .height(8)
+                        .borderRadius(2)
+                        .backgroundColor(UI_TOKENS.accent)
+                    Text("OPS")
+                        .fontSize(fsz(9))
+                        .fontColor(UI_TOKENS.textSecondary)
+                }
+                .alignItems(VerticalAlign.Center)
             }
             .width(100.percent)
             .alignItems(VerticalAlign.Center)
 
-            Row() {
-                ForEach(this.memRatios,
-                    itemGenerator: { item: Float64, index: Int64 =>
+            Row(space: 3) {
+                ForEach(this.trendSlots,
+                    itemGenerator: { slot: Int64, index: Int64 =>
                         Stack(alignContent: Alignment.Bottom) {
                             Column()
-                                .width(10)
-                                .height(if (item > 0.02) { item * 68.0 } else { 0.0 })
+                                .width(100.percent)
+                                .height(if (slot < this.memRatios.size && this.memRatios[slot] > 0.02) {
+                                    this.memRatios[slot] * 68.0
+                                } else {
+                                    8.0
+                                })
                                 .backgroundColor(UI_TOKENS.accentWash)
                                 .borderRadius(2)
                             Column()
-                                .width(10)
+                                .width(100.percent)
                                 .height(8)
                                 .backgroundColor(UI_TOKENS.accent)
                                 .borderRadius(2)
-                                .opacity(if (index < this.opsRatios.size && this.opsRatios[index] > 0.0) {
-                                    0.35 + this.opsRatios[index] * 0.65
+                                .opacity(if (slot < this.opsRatios.size && this.opsRatios[slot] > 0.0) {
+                                    0.35 + this.opsRatios[slot] * 0.65
                                 } else {
                                     0.15
                                 })
                         }
-                        .width(12)
+                        .layoutWeight(1)
                         .height(74)
-                        .margin(right: 2)
                     },
-                    keyGenerator: { item: Float64, index: Int64 => "trend-${index}-${item}" })
+                    keyGenerator: { slot: Int64, index: Int64 => "trend-${slot}" })
             }
             .width(100.percent)
             .height(74)
@@ -355,6 +385,11 @@ public class ServerPane {
             .borderRadius(8)
             .padding(left: 8, right: 8)
             .alignItems(VerticalAlign.Bottom)
+
+            Text("最近 ${this.memRatios.size} 个采样点")
+                .fontSize(fsz(9))
+                .fontColor(UI_TOKENS.textTertiary)
+                .margin(top: 6)
         }
         .width(100.percent)
         .margin(top: 16)

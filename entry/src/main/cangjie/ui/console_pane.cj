@@ -77,9 +77,27 @@ public class ConsolePane {
 
     /** 输出区滚动控制器：新行进入布局后贴底。 */
     private let outputScroller: Scroller = Scroller()
+    private var contentHeight: Float64 = 0.0
+    private var viewportHeight: Float64 = 0.0
+    private var followTail: Bool = true
 
-    /** 新行追加后立刻尝试贴底；布局完成后再由内容 onAreaChange 校正。 */
+    private func isNearBottom(tolerance: Float64): Bool {
+        if (this.contentHeight <= 0.0) {
+            return true
+        }
+        match (this.outputScroller.currentOffset()) {
+            case Some(offset) =>
+                return offset.yOffset + this.viewportHeight >= this.contentHeight - tolerance
+            case None => return true
+        }
+    }
+
+    /** 新行追加后：仅在用户处于底部时跟随贴底，上翻回看历史时保持位置。 */
     func onLinesChanged(): Unit {
+        this.followTail = this.isNearBottom(48.0)
+        if (!this.followTail) {
+            return
+        }
         try {
             this.outputScroller.scrollEdge(Edge.Bottom)
         } catch (err: Exception) {
@@ -200,14 +218,23 @@ public class ConsolePane {
                 }
             }
             .width(100.percent)
-            .padding(left: 12, right: 12, top: 8, bottom: 12)
+            .padding(left: 12, right: 12, top: 8, bottom: 12 + this.bottomInset + 64)
             .alignItems(HorizontalAlign.Start)
             // 新行进入布局后内容高度变化，此时贴底才落到真正的最后一行。
-            .onAreaChange({ oldArea, area => this.outputScroller.scrollEdge(Edge.Bottom) })
+            .onAreaChange({ oldArea, area =>
+                let nextHeight = area.height.value
+                if (nextHeight != this.contentHeight) {
+                    this.contentHeight = nextHeight
+                    if (this.followTail) {
+                        this.outputScroller.scrollEdge(Edge.Bottom)
+                    }
+                }
+            })
         }
         .width(100.percent)
         .layoutWeight(1)
         .align(Alignment.Top)
+        .onAreaChange({ oldArea, area => this.viewportHeight = area.height.value })
     }
 
     @Builder
@@ -257,6 +284,13 @@ public class ConsolePane {
                 .layoutWeight(1)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
+                // 在触摸按下时就先抬起输入条（早于输入框聚焦/系统计算键盘避让），
+                // 让系统看到输入框已经在键盘上方，不会再把整页上抬。
+                .onTouch({ event =>
+                    if (event.eventType == TouchType.Down) {
+                        this.onKeyboardActive(true)
+                    }
+                })
                 .onFocus({ => this.onKeyboardActive(true) })
                 .onBlur({ => this.onKeyboardActive(false) })
                 .onChange({ value =>
@@ -306,11 +340,6 @@ public class ConsolePane {
                 Stack(alignContent: Alignment.Bottom) {
                     Column() {
                         this.outputArea()
-                        // 给悬浮输入条（含建议行）留出高度，保证最后一行不被覆盖：
-                        // bottomInset 是输入条离容器底的距离（dock / 键盘高度），再叠加输入组自身高度。
-                        Row()
-                            .width(100.percent)
-                            .height(this.bottomInset + 180)
                     }
                     .width(100.percent)
                     .height(100.percent)

@@ -40,6 +40,8 @@ var windowKeyboardUp: Bool = false
 
 /** 键盘高度（vp）：键盘回调给出 px，这里换算好供终端输入条让位。 */
 var windowKeyboardHeightVp: Int64 = 0
+/** 上一次键盘弹起高度（vp）：用于聚焦前预抬输入条，避免系统整页平移。 */
+var windowKeyboardLastHeightVp: Int64 = 0
 
 /** 主窗口引用：构建期读取键盘避让高度，避免依赖窗口回调写可观察状态。 */
 var windowRef: ?Window = None
@@ -48,6 +50,9 @@ var windowRef: ?Window = None
 func currentKeyboardInset(): Int64 {
     if (windowKeyboardHeightVp > 0) {
         return windowKeyboardHeightVp
+    }
+    if (windowKeyboardLastHeightVp > 0) {
+        return windowKeyboardLastHeightVp
     }
     match (windowRef) {
         case Some(win) =>
@@ -111,9 +116,7 @@ class KeyboardHeightObserver <: Callback1Argument<UInt32> {
         windowKeyboardUp = arg > 0
         windowKeyboardHeightVp = pxToVpValue(arg)
         if (arg > 0) {
-            windowInsetBottom = 0
-        } else {
-            refreshWindowInsets(this.win)
+            windowKeyboardLastHeightVp = windowKeyboardHeightVp
         }
         Hilog.info(1, "ReddyCJ", "keyboard=${windowKeyboardUp} height=${windowKeyboardHeightVp}")
     }
