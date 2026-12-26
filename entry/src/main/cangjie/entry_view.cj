@@ -242,7 +242,7 @@ class EntryView {
     var keyTypes: ArrayList<String> = ArrayList<String>()
 
     @State
-    var keyMode: String = "tree"
+    var keyMode: String = "list"
 
     @State
     var treeItems: ArrayList<KeyTreeRow> = ArrayList<KeyTreeRow>()
@@ -1493,33 +1493,7 @@ class EntryView {
 
     /** 全局竖滑：上滑隐藏 dock、下滑显示 dock（阈值判定，忽略纯点击）。 */
     private func onPageTouch(event: TouchEvent): Unit {
-        if (!this.phoneDock || event.touches.size == 0) {
-            return
-        }
-        let touch = event.touches[0]
-        if (touch.touchType == TouchType.Down) {
-            this.dockStartX = touch.screenX
-            this.dockStartY = touch.screenY
-            this.dockTracking = true
-            return
-        }
-        if (touch.touchType == TouchType.Up && this.dockTracking) {
-            this.dockTracking = false
-            let dy = touch.screenY - this.dockStartY
-            let dx = touch.screenX - this.dockStartX
-            let absDx = if (dx < 0.0) { -dx } else { dx }
-            if (absDx < 80.0) {
-                if (dy < -80.0 && !this.dockHidden) {
-                    this.dockHidden = true
-                    this.refreshShellInsets()
-                } else if (dy > 80.0 && this.dockHidden) {
-                    this.dockHidden = false
-                    this.refreshShellInsets()
-                }
-            }
-        } else if (touch.touchType == TouchType.Cancel) {
-            this.dockTracking = false
-        }
+        // 参考版底部 dock 常驻：不再用全局上滑手势隐藏，避免滚动列表时误触发导致 dock 消失。
     }
 
     /** 键/服务器是连接工作区子页：dock 高亮仍落在「连接」。 */
