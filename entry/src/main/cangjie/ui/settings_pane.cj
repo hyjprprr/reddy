@@ -314,13 +314,19 @@ public class SettingsPane {
             Text(title)
                 .fontSize(fsz(11.5))
                 .fontColor(UI_TOKENS.textSecondary)
-                .layoutWeight(1)
+                .maxLines(1)
+                .constraintSize(minWidth: 64)
             Text(value)
                 .fontSize(fsz(11.5))
                 .fontColor(UI_TOKENS.textPrimary)
                 .textAlign(TextAlign.End)
+                .layoutWeight(1)
+                .maxLines(2)
+                .textOverflow(TextOverflow.Ellipsis)
+                .margin(left: 8)
         }
         .width(100.percent)
+        .alignItems(VerticalAlign.Top)
     }
 
     @Builder
