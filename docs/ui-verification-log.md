@@ -966,3 +966,10 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - 参考 compactPublishBar 顶部有 1vp 分隔线；我方此前省掉。补 .borderWidth(EdgeWidths(top:1)).borderColor(border)，并给两个输入框加 placeholderColor(textTertiary) 提升对比度。
 - compare（dark vs pubsub-dark）：页签/输入区/发布条/底部配色均一致；仅剩“发布条顶边框”——实机 verify 确认分隔线存在，compare 工具在窄色差下漏检（误报）。
 - 验证：devecocli build 通过；实机确认发布条顶部分隔线、独立背景、占位清晰。
+
+## 67. 设置·常规页对齐基线（9.1，2026-12-26）
+
+- compare（dark vs settings-dark）：结构一致——88vp 栏目列（常规/诊断/日志/反馈/关于）+ 竖排 REDDY 水印、外观/显示偏好(分段按钮 中·相对时间·十六进制)/阈值与刷新(步进器)/安全 卡片。
+- 分段按钮 SegmentedPicker 对齐（padding(0)+间距+边框）渲染正常；仅剩 low（dock 间距、水印字距因设备缩放），无 high/medium 结构差异。
+- 诊断页此前已实机确认（两列网格按钮/密码眼睛/多入口）。
+- 验证：实机截图确认。
