@@ -3302,17 +3302,42 @@ class EntryView {
         if (this.stateText == "未连接" && this.connProfileTotal == 0) {
             return "无连接"
         }
+        // 参考版顶栏状态胶囊只放连接状态词，不带地址；地址在连接页/概览里看。
+        if (this.stateText.startsWith("已连接")) {
+            return "已连接"
+        }
         return this.stateText
+    }
+
+    private func topCrumb(): String {
+        if (this.nav == NAV_KEYS) {
+            let addr = this.host.trimAscii()
+            if (addr.size > 0) {
+                return addr + ":" + this.port
+            }
+        }
+        return navTitle(this.nav)
     }
 
     @Builder
     func topBar() {
         Row() {
+            if (this.nav == NAV_KEYS) {
+                Text("‹")
+                    .fontSize(fsz(22))
+                    .width(28)
+                    .height(48)
+                    .lineHeight(48)
+                    .textAlign(TextAlign.Center)
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .onClick({ _ => _ = this.onBackPress() })
+                    .margin(right: 4)
+            }
             Image(BRAND_MARK_URI)
                 .width(18)
                 .height(18)
                 .fillColor(UI_TOKENS.accent)
-            Text(navTitle(this.nav))
+            Text(this.topCrumb())
                 .fontSize(fsz(12))
                 .lineHeight(18)
                 .fontColor(UI_TOKENS.textSecondary)
@@ -3321,6 +3346,29 @@ class EntryView {
                 .margin(left: 8)
                 .layoutWeight(1)
             Row() {
+                if (this.connAlive) {
+                    Row(space: 4) {
+                        Text("库")
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.accent)
+                        Text("db" + this.dbText)
+                            .fontSize(fsz(10))
+                            .fontColor(UI_TOKENS.accent)
+                            .maxLines(1)
+                            .textOverflow(TextOverflow.Ellipsis)
+                            .constraintSize(maxWidth: 78)
+                        Text("⌄")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.textSecondary)
+                    }
+                    .height(24)
+                    .padding(left: 8, right: 8)
+                    .borderRadius(8)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .alignItems(VerticalAlign.Center)
+                    .margin(right: 6)
+                    .onClick({ _ => this.openDbPicker() })
+                }
                 Row() {
                     Circle()
                         .width(6)
