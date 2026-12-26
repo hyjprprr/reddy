@@ -12,6 +12,17 @@ let SETTINGS_REPO_URL: String = "https://github.com/hyjprprr/reddy"
 let SETTINGS_REPO_HINT: String = "github.com/hyjprprr/reddy"
 let SETTINGS_LICENSE_LINE: String = "MIT License"
 
+func maskSecret(value: String): String {
+    let count = if (value.size > 8) { 8 } else { value.size }
+    let builder = StringBuilder()
+    var i: Int64 = 0
+    while (i < count) {
+        builder.append("•")
+        i += 1
+    }
+    return builder.toString()
+}
+
 func logLevelColor(level: String): Int64 {
     if (level == "E") {
         return UI_TOKENS.danger
@@ -119,6 +130,10 @@ public class SettingsPane {
     @Prop
     var logFileKb: String
     @Prop
+    var logPersistOn: Bool
+    @Prop
+    var onToggleLogPersist: () -> Unit
+    @Prop
     var feedbackLoading: Bool
     @Prop
     var feedbackError: String
@@ -153,6 +168,16 @@ public class SettingsPane {
     @Prop
     var onRunDiag: () -> Unit
     @Prop
+    var onDiagProbe: () -> Unit
+    @Prop
+    var onDiagDataCheck: () -> Unit
+    @Prop
+    var onDiagFormatCheck: () -> Unit
+    @Prop
+    var onDiagSubscribe: () -> Unit
+    @Prop
+    var onDiagStress: () -> Unit
+    @Prop
     var onClearLog: () -> Unit
     @Prop
     var onRefreshLog: () -> Unit
@@ -171,7 +196,7 @@ public class SettingsPane {
     var gripAssist: Bool = true
 
     @State
-    var logPersistOn: Bool = true
+    var diagShowPassword: Bool = false
 
     @State
     var logFilterKey: String = "all"
@@ -249,16 +274,18 @@ public class SettingsPane {
                 .textAlign(TextAlign.Center)
                 .margin(top: 12)
         }
-        Row() {
+        Row(space: 6) {
             ForEach(labels,
                 itemGenerator: { label: String, index: Int64 =>
                     Button(label)
                         .fontSize(fsz(11))
-                        .height(30)
+                        .fontWeight(FontWeight.Normal)
+                        .height(32)
                         .layoutWeight(1)
-                        .margin(right: if (index + 1 < labels.size) { 8 } else { 0 })
+                        .padding(0)
                         .backgroundColor(if (index < options.size && options[index] == current) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurfaceTertiary })
                         .fontColor(if (index < options.size && options[index] == current) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                        .border(width: 1, color: if (index < options.size && options[index] == current) { UI_TOKENS.accentBorder } else { Color.Transparent })
                         .borderRadius(8)
                         .onClick({ _ =>
                             if (index < options.size) {
@@ -767,13 +794,39 @@ public class SettingsPane {
                 .margin(top: 8)
 
                 Row() {
-                    TextInput(placeholder: "密码（无密码留空）", text: this.diagPassword)
-                        .fontSize(fsz(12))
-                        .height(34)
-                        .layoutWeight(1)
-                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                        .borderRadius(8)
-                        .onChange({ value => this.onDiagPassword(value) })
+                    if (this.diagShowPassword) {
+                        TextInput(placeholder: "密码（无密码留空）", text: this.diagPassword)
+                            .fontSize(fsz(12))
+                            .height(34)
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .borderRadius(8)
+                            .onChange({ value => this.onDiagPassword(value) })
+                    } else {
+                        Text(if (this.diagPassword.size > 0) { maskSecret(this.diagPassword) } else {
+                            "密码（无密码留空）" })
+                            .fontSize(fsz(12))
+                            .height(34)
+                            .layoutWeight(1)
+                            .padding(left: 12, right: 12)
+                            .textAlign(TextAlign.Start)
+                            .fontColor(if (this.diagPassword.size > 0) { UI_TOKENS.textPrimary } else {
+                                UI_TOKENS.textTertiary })
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .borderRadius(8)
+                            .onClick({ _ => this.diagShowPassword = true })
+                    }
+                    Row() {
+                        ActionGlyph(kind: "eye", size: 16,
+                            color: if (this.diagShowPassword) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                    }
+                    .height(34)
+                    .padding(left: 8, right: 8)
+                    .margin(left: 6)
+                    .justifyContent(FlexAlign.Center)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .onClick({ _ => this.diagShowPassword = !this.diagShowPassword })
                     TextInput(placeholder: "库", text: this.diagDb)
                         .fontSize(fsz(12))
                         .height(34)
@@ -786,41 +839,89 @@ public class SettingsPane {
                 .width(100.percent)
                 .margin(top: 8)
 
-                Row() {
+                Row(space: 8) {
                     Button("连接")
-                        .fontSize(fsz(11))
-                        .height(32)
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
                         .backgroundColor(UI_TOKENS.accent)
                         .fontColor(0xFFFFFFFF)
                         .borderRadius(8)
                         .onClick({ _ => this.onDiagConnect() })
-                    Button("重连")
-                        .fontSize(fsz(11))
-                        .height(32)
-                        .margin(left: 8)
+                    Button("自检命令")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                        .fontColor(UI_TOKENS.textSecondary)
+                        .fontColor(UI_TOKENS.textPrimary)
                         .borderRadius(8)
-                        .onClick({ _ => this.onDiagReconnect() })
-                    Button("断开")
-                        .fontSize(fsz(11))
-                        .height(32)
-                        .margin(left: 8)
-                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                        .fontColor(UI_TOKENS.textSecondary)
-                        .borderRadius(8)
-                        .onClick({ _ => this.onDiagDisconnect() })
-                    Button("自检")
-                        .fontSize(fsz(11))
-                        .height(32)
-                        .margin(left: 8)
-                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                        .fontColor(UI_TOKENS.accent)
-                        .borderRadius(8)
-                        .onClick({ _ => this.onRunDiag() })
+                        .onClick({ _ => this.onDiagProbe() })
                 }
                 .width(100.percent)
                 .margin(top: 10)
+
+                Row(space: 8) {
+                    Button("重连")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onDiagReconnect() })
+                    Button("断开")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onDiagDisconnect() })
+                }
+                .width(100.percent)
+                .margin(top: 8)
+
+                Row(space: 8) {
+                    Button("订阅测试")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onDiagSubscribe() })
+                    Button("数据层自检")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onDiagDataCheck() })
+                }
+                .width(100.percent)
+                .margin(top: 8)
+
+                Row(space: 8) {
+                    Button("格式化自检")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onDiagFormatCheck() })
+                    Button("10 万行压测")
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .layoutWeight(1)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .fontColor(UI_TOKENS.accent)
+                        .borderRadius(8)
+                        .onClick({ _ => this.onDiagStress() })
+                }
+                .width(100.percent)
+                .margin(top: 8)
 
                 Row() {
                     Text(this.diagStatus)
@@ -836,7 +937,8 @@ public class SettingsPane {
                     itemGenerator: { item: String, index: Int64 =>
                         Text(item)
                             .fontSize(fsz(10))
-                            .fontColor(if (item.startsWith("✓")) { UI_TOKENS.success } else { UI_TOKENS.danger })
+                            .fontColor(if (item.startsWith("✓")) { UI_TOKENS.success } else if (item.startsWith("✗")) {
+                                UI_TOKENS.danger } else { UI_TOKENS.textSecondary })
                             .width(100.percent)
                             .margin(top: 4)
                     },
@@ -883,7 +985,7 @@ public class SettingsPane {
                     .padding(left: if (this.logPersistOn) { 19 } else { 3 },
                         right: if (this.logPersistOn) { 3 } else { 19 })
                     .backgroundColor(if (this.logPersistOn) { UI_TOKENS.accent } else { UI_TOKENS.bgSurfaceTertiary })
-                    .onClick({ _ => this.logPersistOn = !this.logPersistOn })
+                    .onClick({ _ => this.onToggleLogPersist() })
                 }
                 .width(100.percent)
                 Row(space: 8) {
@@ -1007,11 +1109,14 @@ public class SettingsPane {
         Scroll() {
             Column(space: 14) {
                 Column(space: 8) {
-                    Row() {
+                    Row(space: 8) {
                         Text("最近问题")
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .layoutWeight(1)
+                        Text("缓存")
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textTertiary)
                         Text("刷新")
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)

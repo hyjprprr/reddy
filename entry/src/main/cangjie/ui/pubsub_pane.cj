@@ -416,8 +416,7 @@ public class PubSubPane {
         }
         .width(100.percent)
         .alignItems(VerticalAlign.Center)
-        .padding(left: 12, right: 12, top: 12, bottom: 8)
-        .margin(bottom: this.bottomInset)
+        .padding(left: 12, right: 12, top: 12, bottom: 8 + this.bottomInset)
         .backgroundColor(UI_TOKENS.bgSurface)
     }
 
@@ -611,6 +610,22 @@ public class PubSubPane {
         .alignItems(HorizontalAlign.Start)
     }
 
+    func streamEntryHead(line: String): String {
+        let parts = line.split("  ")
+        if (parts.size > 0) {
+            return parts[0]
+        }
+        return line
+    }
+
+    func streamEntryTail(line: String): String {
+        let parts = line.split("  ")
+        if (parts.size > 1) {
+            return parts[1]
+        }
+        return ""
+    }
+
     @Builder
     func streamBody() {
         Column() {
@@ -647,28 +662,6 @@ public class PubSubPane {
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textTertiary)
                 .maxLines(2)
-
-            if (this.streamKeyLabels.size > 0) {
-                Scroll() {
-                    Row() {
-                        ForEach(this.streamKeyLabels,
-                            itemGenerator: { item: String, index: Int64 =>
-                                Text(item)
-                                    .fontSize(fsz(11))
-                                    .fontColor(UI_TOKENS.accent)
-                                    .padding(left: 8, right: 8, top: 4, bottom: 4)
-                                    .backgroundColor(UI_TOKENS.accentWash)
-                                    .borderRadius(6)
-                                    .margin(right: 6, top: 6)
-                                    .onClick({ _ => this.onSelectStream(index) })
-                            },
-                            keyGenerator: { item: String, index: Int64 => "sk-${index}-${item}" })
-                    }
-                }
-                .width(100.percent)
-                .scrollable(ScrollDirection.Horizontal)
-                .scrollBar(BarState.Off)
-            }
 
             this.streamTabs()
 
@@ -715,12 +708,22 @@ public class PubSubPane {
                 ForEach(this.streamEntries,
                     itemGenerator: { item: String, index: Int64 =>
                         ListItem() {
-                            Text(item)
-                                .fontSize(fsz(12))
-                                .fontColor(UI_TOKENS.textPrimary)
-                                .width(100.percent)
-                                .textAlign(TextAlign.Start)
-                                .padding(top: 6, bottom: 6)
+                            Column(space: 2) {
+                                Text(this.streamEntryHead(item))
+                                    .fontSize(fsz(10))
+                                    .fontFamily("HarmonyOS Sans Mono")
+                                    .fontColor(UI_TOKENS.textTertiary)
+                                    .width(100.percent)
+                                    .textAlign(TextAlign.Start)
+                                Text(this.streamEntryTail(item))
+                                    .fontSize(fsz(12))
+                                    .fontColor(UI_TOKENS.textPrimary)
+                                    .width(100.percent)
+                                    .textAlign(TextAlign.Start)
+                            }
+                            .width(100.percent)
+                            .alignItems(HorizontalAlign.Start)
+                            .padding(top: 6, bottom: 6)
                         }
                     },
                     keyGenerator: { item: String, index: Int64 => "se-${index}-${item}" })
@@ -745,23 +748,30 @@ public class PubSubPane {
             }
 
             Row() {
-                TextInput(placeholder: "stream key", text: this.streamKeyInput)
-                    .fontSize(fsz(12))
-                    .height(36)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                    .borderRadius(8)
-                    .onTouch({ event =>
-                        if (event.eventType == TouchType.Down) {
-                            this.onKeyboardActive(true)
-                        }
-                    })
-                    .onFocus({ => this.onKeyboardActive(true) })
-                    .onBlur({ => this.onKeyboardActive(false) })
-                    .onChange({ value => this.onStreamKeyInput(value) })
+                Column(space: 2) {
+                    Text("stream key")
+                        .fontSize(fsz(9))
+                        .fontColor(UI_TOKENS.textTertiary)
+                    TextInput(placeholder: "stream key", text: this.streamKeyInput)
+                        .fontSize(fsz(12))
+                        .height(34)
+                        .width(100.percent)
+                        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                        .borderRadius(8)
+                        .onTouch({ event =>
+                            if (event.eventType == TouchType.Down) {
+                                this.onKeyboardActive(true)
+                            }
+                        })
+                        .onFocus({ => this.onKeyboardActive(true) })
+                        .onBlur({ => this.onKeyboardActive(false) })
+                        .onChange({ value => this.onStreamKeyInput(value) })
+                }
+                .layoutWeight(1)
+                .alignItems(HorizontalAlign.Start)
                 Button("追加")
                     .fontSize(fsz(11))
-                    .height(36)
+                    .height(34)
                     .width(64)
                     .margin(left: 8)
                     .backgroundColor(UI_TOKENS.accent)
@@ -771,7 +781,7 @@ public class PubSubPane {
             }
             .width(100.percent)
             .padding(top: 8)
-            .alignItems(VerticalAlign.Center)
+            .alignItems(VerticalAlign.Bottom)
         }
         .width(100.percent)
         .layoutWeight(1)

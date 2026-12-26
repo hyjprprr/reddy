@@ -54,6 +54,8 @@ public class ServerPane {
     @Prop
     var themeVersion: Int64
     @Prop
+    var bottomInset: Int64
+    @Prop
     var connected: Bool
     @Prop
     var status: String
@@ -255,6 +257,8 @@ public class ServerPane {
                 .onAreaChange({ _, now =>
                     if (now.width.value > 0.0 && now.width.value != this.osViewW) {
                         this.osViewW = now.width.value
+                        // 视口宽度晚于 os 值就绪时（首屏常见），这里补一次判定，避免跑马灯永远不启动。
+                        this.onOsChanged()
                     }
                 })
             } else {
@@ -661,7 +665,7 @@ public class ServerPane {
                     }
                     .width(100.percent)
                     .constraintSize(maxWidth: 720)
-                    .padding(left: 12, right: 12, bottom: 24)
+                    .padding(left: 12, right: 12, bottom: 24 + this.bottomInset)
                     .alignItems(HorizontalAlign.Start)
                     }
                     .width(100.percent)

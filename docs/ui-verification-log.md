@@ -809,3 +809,88 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - 重拍 `docs/reference/final-parity-9.1/{logs,feedback,about}-{light,dark}.png`（其中 `logs-dark` 为空态，`logs-light` 含一条界面日志）。
 - 遗留待办记录于 `tasks.md` 9.1：日志持久化真实落盘与大小统计、反馈「缓存」灰字（low）、诊断页多入口与密码明文眼睛等。
 - 结论：构建通过；日志/反馈/关于三页可用，卡片圆角边框与筛选胶囊正常，进一步叠图复核待办。
+
+## 49. 日志真实落盘、反馈缓存灰字、诊断多入口与连接页未分组（9.1，2026-12-26）
+
+- **日志持久化真实落盘**：
+  - 新增 `entry/src/main/cangjie/log_store.cj`：`<filesDir>/reddy-log.jsonl` 的 `loadDiskLog` / `rewriteDiskLog` / `clearDiskLog` / `diskLogKb`，复用引擎 `serializeLogEntry` / `parseLogLine`。
+  - 新增设置 `KEY_LOG_PERSIST = "log.persist"`（默认 `true`）；`SettingsPane` 的「持久化日志」开关提升为 `@Prop logPersistOn` + `onToggleLogPersist` 回调，不再只是本地假状态。
+  - `entry_view`：`logEvent` 在开启时整体重写磁盘（容量已按 `log.limit` 裁剪，落盘与缓冲一致）；`refreshLogView` 用 `FileIo.stat` 计算 `落盘 X KB`（此前固定 `0.0`）；`clearLog` 清空磁盘；冷启动 `loadPersistedLog` 回填缓冲（`logLoaded` 去重）。
+- **反馈页「缓存」灰字**：「最近问题」标题右侧补灰色 `缓存` 文本（`textTertiary`）。
+- **诊断页多入口 + 状态说明 + 密码显隐**（对照 `DiagPane.ets`）：
+  - 按钮拆分为两组：`连接 / 自检命令 / 重连 / 断开`，`订阅测试 / 数据层自检 / 格式化自检`，并单列 `10 万行滚动压测`。
+  - `self_check_ctl.cj` 新增 `runFormatChecks` / `runDataChecks` / `runProbeChecks`（PING/SET/GET/DEL/DBSIZE + 100×ECHO 顺序校验并计时）；`entry_view` 新增 `diag:probe|data|format|subscribe` 任务作用域与 `pendingDiagTitle`，`applySelfCheck` 状态按标题显示。
+  - 订阅测试：`pubsub.ensure` 后订阅临时频道 `reddy:demo:<ts>` 再退订，结果并入自检行；压测：`keyModel.generateDemo(100000)` 后切到「键」页。
+  - 密码：仓颉 `TextInput` 绑定未暴露 `InputType`（仅 `text_input.cjo` 无 type/password 成员），故默认渲染掩码 `Text`（`maskSecret`），点眼睛切回可编辑 `TextInput` 明文，等价实现「密码明文眼睛」。
+- **连接页「未分组」表头去除**：`buildConnRows` 不再为未分组连接发 `folder` 表头，顶层直接铺 `entry` 卡片（`indent=false`，左边距 4），命名文件夹仍保留表头；同步更新 `conn_rows_test.cj` 断言。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` 安装启动 `Smoke: PASS`。浅/深截图叠图复核待办。
+
+## 50. 值页工具条收口与设置分段按钮对齐（9.1，2026-12-26）
+
+- **值页头对齐 `ValuePane.ets`**：
+  - 去掉额外「只读/读写」胶囊（参考版头部无此 chip，只读切换在设置·常规）；
+  - 「删除」由文字改为 `ActionGlyph(kind: "trash")` 垃圾桶图标，对齐参考 `sys.symbol.trash`；
+  - 表格底部补「共 N 项」统计（仅按行渲染类型且 `valueTotal ≥ 0`，与参考 `valueContent` 一致）。
+- **设置分段按钮修复截断**：`optionRow` 按参考 `SegmentedPicker` 重做——`Row(space: 6)`、`Button padding(0)`、`height 32`、选中项 `accentBorder` 边框；此前默认 Button 内边距吃掉宽度导致「相对时间/本地时间」截断。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+- 仍待办（需截图叠图复核）：Stream 行/时间线/悬浮标签、pubsub dock 选中色、keys dock 图标、overview 标题。
+
+## 51. Stream 时间线卡片化与去 chip 行（9.1，2026-12-26）
+
+- 去掉时间线上方多余的 stream key chip 滚动行（参考版只用顶部选择器 + 底部滚轮选择器，见 §45/§46）。
+- 时间线条目由单行文本改为两行卡片：第一行 entry ID（`HarmonyOS Sans Mono` 10fp 三级色），第二行字段串（12fp 主色），对齐参考「多行着色条目卡」。
+- 新增 `PubSubPane.streamEntryHead/Tail` 按双空格拆 ID 与字段。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+- 仍待办：`streamStatus` 改为「已加载 N 条 · N 个消费组」（需接消费组数）、底部 stream key 输入悬浮标签、pubsub dock 选中色、keys dock 图标、overview 标题——均需浅/深截图叠图确认。
+
+## 52. Stream 状态行 / key 悬浮标签 / pubsub dock 未选中色（9.1，2026-12-26）
+
+- **Stream 状态行**：`applyStreamEntries` 后把 `streamStatus` 设为「已加载 N 条」（N = 已合并 `streamRaw` 条目数）；「· N 个消费组」需消费组数，暂留待办。
+- **stream key 悬浮标签**：底部 XADD 的 key 输入改为「小标签 `stream key` + 输入框」的悬浮标签版式，按钮底部对齐。
+- **pubsub dock 未选中色**：参考 `BroadcastIcon` 未激活用 `text_secondary`（其余项 `text_tertiary`），dock 里订阅图标未选中改 `textSecondary`，激活仍 `accent`。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+- 仍待办（需截图叠图复核）：Stream 状态行消费组数、keys dock 图标、overview 标题。
+
+## 53. Stream 状态行接消费组数（9.1，2026-12-26）
+
+- 新增 `RedisConn.streamGroupCount(key)`：`runCommandResp` 跑 `XINFO GROUPS`，`respItemsOf` 计数。
+- `loadStreamPage` 首次加载（`more=false`）在后台任务里顺带取消费组数；`applyStreamEntries` 状态行改为「已加载 N 条 · N 个消费组」，对齐参考 `streamStatus`。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+- 仅剩待办（需截图叠图复核）：keys dock 图标、overview 标题。
+
+## 54. 概览固定 3 秒刷新 + 操作系统跑马灯修复（2026-12-26）
+
+- **概览刷新解耦全局设置**：新增常量 `SERVER_REFRESH_MS = 3000`；`maybeRefreshServer` 改为仅在「连接工作区 server 子页且已连接」时按固定 3 秒轮询，不再读 `refreshSeconds`（值页自动刷新仍走全局设置，互不影响）。
+  - 新增 `showingOverview()`；`drainTasks` 停止条件加入「概览显示中不停止滴答」；`switchConnTab("server")`、`selectNav`、连接成功（`applyConnResult`）分别 `ensureTick()` 并重置 `lastRefreshMs`，保证进概览即开始 3 秒轮询。
+- **操作系统跑马灯失效修复**：根因是时序竞争——`os` 值到达时视口宽度 `osViewW` 仍为 0，`onOsChanged` 判据不成立；`Scroll` 的 `onAreaChange` 量到宽度后又不补启动，动画永不开始。修复：`onAreaChange` 更新 `osViewW` 后回调用 `onOsChanged()` 补一次判定，`longValueWidth(os) > osViewW` 时拉起水平滚动。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。跑马灯实际滚动建议在概览页目视确认（本会话未启用 UI 校验）。
+
+## 55. 概览自动刷新不生效 / OPS 趋势冻结 / 底部遮挡修复（2026-12-26）
+
+- **自动刷新不生效（根因）**：概览在手机上是 `nav == NAV_KEYS && connTab == "server"`（宽屏三栏才是 `NAV_CONN`），而 `showingOverview()` 之前只判 `NAV_CONN`，导致 `ensureTick` 永不满足、3 秒轮询从不启动。改为「`connTab=="server"` 且（`nav==NAV_KEYS` 或 `nav==NAV_CONN && threeCol`）」。
+- **OPS/内存趋势冻结（根因）**：`ServerTrend` 上限 30，但图表只有 24 个槽位且按 `sample[slot]` 左对齐取前 24 条——超过 24 个采样（约 72s）后新样本落到索引 ≥24 永不显示，看起来「不更新」。改为 `ServerTrend(24)` 与槽位数对齐，缓冲满了之后正常左移滚动、最新样本始终在最右槽位。
+- **底部内容被智能导航条/悬浮 dock 遮挡**：`ServerPane` 新增 `@Prop bottomInset`，内容底部留白改为 `24 + bottomInset`；`entry_view` 传入 `consoleBottomState`（= dock 可见时 `78 + safe`，否则 `safe` 手势条高度），保证底部空白高于导航条、不被 dock 压住。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+
+## 56. dock 切换高亮不同步修复（2026-12-26）
+
+- **根因**：整页包在 `ForEach(themeKeyItems())`（按主题版本建 key）里；ForEach 对同 key 子项不重建 itemGenerator，只有 `if` 节点会随依赖状态（`this.nav`）重估。原 `dockItem` 把高亮写成 `fontColor(if dockActive ...)` 的**取值快照**，切页不重算 → dock 高亮冻结在初始页（切到终端仍亮连接），表现为「高亮不同步 / 亮错位置」。
+- **修复**：`dockItem` 改为 `if (this.dockActive(key)) { 高亮色 } else { 常态色 }` 的**分支**，让高亮成为随 `nav` 重估的 If 节点；新增 `dockGlyph(key,color)` 统一画图标。pubsub 未选中仍用 `textSecondary`。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+- 备注：宽屏左侧 `NavRail` 同样在 ForEach 内按 `@Prop nav` 快照，平板下可能存在同类冻结；如需一并修复告知（改法相同）。
+
+## 57. 订阅页底部发布条颜色衔接（2026-12-26）
+
+- **现象**：订阅页底部颜色不协调——发布条（`bgSurface`）与悬浮 dock（`bgSurface`）之间夹了一条 `bgPage` 色带。
+- **根因**：`compactPublishBar` 用 `padding(bottom: 8)` + `margin(bottom: bottomInset)`；margin 让出的是透明的父级背景（`bgPage`），于是发布条与 dock 之间露出一段异色条。
+- **修复**：对齐参考 `PubSubPane.compactPublishBar`（`padding({ bottom: 8 + bottomInset })`）——把 `bottomInset` 并入底部 padding，发布条 `bgSurface` 直接铺满到屏幕底，dock 同色浮于其上，衔接一致。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` `Smoke: PASS`。
+
+## 58. 诊断按钮布局与 10 万行压测可用性（2026-12-26）
+
+- **诊断按钮文字看不清 / 布局拥挤**：原来 4 个按钮挤一行，且 layoutWeight(1) 与固定 width(56) 混排会把两个自适应按钮压到很窄、文字被裁。改为两列 × 四行网格（连接｜自检命令 / 重连｜断开 / 订阅测试｜数据层自检 / 格式化自检｜10 万行压测），全部 layoutWeight(1)、高度 34、字号 12，宽度充足、不再截断。
+- **10 万行压测不可用**：
+  - 根因一：点击后 selectNav(NAV_KEYS) 但 connTab 仍是 server → 落到概览页，看不到键；
+  - 根因二：键列表是 Scroll + Column + ForEach（非懒加载），一次铺 10 万行会卡死。
+  - 修复：压测先 switchConnTab(keys) + 列表模式 + selectNav(NAV_KEYS)；用分页渲染（每页 300 行，底部「加载更多」从内存演示源继续追加，共 10 万），既真实又不会一次创建 10 万节点。scanFirst 会清掉压测演示态，回到真实扫描。
+- 验证：devecocli build 通过；devecocli run --skip-build Smoke: PASS。

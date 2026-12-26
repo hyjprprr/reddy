@@ -1472,13 +1472,6 @@ public class KeyPane {
                 .justifyContent(FlexAlign.Center)
                 .onClick({ _ => this.openAdd() })
             }
-            Text(if (this.readOnly) { "只读" } else { "读写" })
-                .fontSize(fsz(10))
-                .fontColor(if (this.readOnly) { UI_TOKENS.warn } else { UI_TOKENS.accent })
-                .padding(left: 6, right: 6, top: 2, bottom: 2)
-                .backgroundColor(if (this.readOnly) { UI_TOKENS.bgSurfaceTertiary } else { UI_TOKENS.accentWash })
-                .borderRadius(4)
-                .onClick({ _ => this.onToggleReadOnly() })
             if (this.previewBody.size > 0) {
                 Text("复制")
                     .fontSize(fsz(11))
@@ -1489,11 +1482,13 @@ public class KeyPane {
                     })
             }
             if (!this.readOnly) {
-                Text("删除")
-                    .fontSize(fsz(11))
-                    .fontColor(UI_TOKENS.danger)
-                    .padding(left: 4)
-                    .onClick({ _ => this.onDeleteKey() })
+                Row() {
+                    ActionGlyph(kind: "trash", size: 15, color: UI_TOKENS.danger)
+                }
+                .width(26)
+                .height(26)
+                .justifyContent(FlexAlign.Center)
+                .onClick({ _ => this.onDeleteKey() })
             }
         }
         .width(100.percent)
@@ -1613,6 +1608,14 @@ public class KeyPane {
                         this.sortBy + "-" + displayIndex.toString() + "-" + originalIndex.toString() })
                 if (this.valueTypeId == T_LIST) {
                     this.valuePager()
+                }
+                if (this.valueTotal >= 0) {
+                    Text("共 " + this.valueTotal.toString() + " 项")
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .width(100.percent)
+                        .textAlign(TextAlign.Start)
+                        .margin(top: 8)
                 }
             }
             .width(100.percent)

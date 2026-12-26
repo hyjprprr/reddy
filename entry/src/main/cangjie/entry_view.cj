@@ -47,6 +47,9 @@ let NAV_CONSOLE: String = "console"
 let NAV_PUBSUB: String = "pubsub"
 let NAV_SETTINGS: String = "settings"
 
+/** 概览页固定轮询节拍：不跟随全局自动刷新设置，始终 3 秒一次。 */
+let SERVER_REFRESH_MS: Int64 = 3000
+
 /** 品牌兔子标：resources/base/media/reddy_mark.svg 的 base64，用 fillColor 随主题着色。 */
 
 
@@ -252,6 +255,11 @@ class EntryView {
      */
     @State
     var hasMoreKeys: Bool = false
+
+    /** 10 万键压测：演示模式用分页渲染（非懒加载列表一次铺满会卡死）。 */
+    private var stressActive: Bool = false
+    private var stressOffset: Int64 = 0
+    private var stressRows: Array<KeyRow> = Array<KeyRow>()
 
     @State
     var scanPattern: String = ""
@@ -688,6 +696,14 @@ class EntryView {
     var logCount: Int64 = 0
 
     @State
+    var logFileKb: String = "0.0"
+
+    @State
+    var logPersistOn: Bool = true
+
+    private var logLoaded: Bool = false
+
+    @State
     var logLimitText: String = "400"
 
     @State
@@ -718,6 +734,7 @@ class EntryView {
     private var streamLastId: String = ""
     private var streamNames: ArrayList<String> = ArrayList<String>()
     private var pendingStreamStats: Array<StreamKeyStat> = Array<StreamKeyStat>()
+    private var pendingStreamGroupCount: Int64 = 0
     private var pendingStreamEntries: Array<StreamEntry> = Array<StreamEntry>()
     private var pendingStreamMore: Bool = false
     private var pendingStreamStatus: String = ""
@@ -726,7 +743,7 @@ class EntryView {
     private var pendingPublishChannel: String = ""
     private var pendingPublishPayload: String = ""
     private var publishLog: ArrayList<PublishReceipt> = ArrayList<PublishReceipt>()
-    private let serverTrendModel: ServerTrend = ServerTrend()
+    private let serverTrendModel: ServerTrend = ServerTrend(24)
     private var pendingSnapshot: ?ServerSnapshot = None
     private var pendingClusterNodes: Array<ClusterNodeView> = Array<ClusterNodeView>()
     private var settingsDoc: SettingsDocument = SettingsDocument()
@@ -752,6 +769,7 @@ class EntryView {
     @State
     var refreshSpinAt: Int64 = 0
     private var pendingDiagLines: ArrayList<String> = ArrayList<String>()
+    private var pendingDiagTitle: String = "自检"
     private let logBuffer: LogBuffer = LogBuffer()
     private var feedbackAll: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackItems: ArrayList<IssueItem> = ArrayList<IssueItem>()
@@ -914,6 +932,14 @@ class EntryView {
                 this.applyServerInfo(value)
             } else if (token.scope == "diag:run") {
                 this.applySelfCheck()
+            } else if (token.scope == "diag:probe") {
+                this.applySelfCheck()
+            } else if (token.scope == "diag:data") {
+                this.applySelfCheck()
+            } else if (token.scope == "diag:format") {
+                this.applySelfCheck()
+            } else if (token.scope == "diag:subscribe") {
+                this.applySelfCheck()
             } else if (token.scope == "feedback:load") {
                 this.applyFeedback()
             } else if (token.scope == "conn:auto") {
@@ -937,7 +963,7 @@ class EntryView {
             this.autoReconnect()
         }
         if (!this.tasks.isBusy() && this.subscriptions.size() == 0 && this.refreshSeconds == 0 &&
-            this.keyboardPollFrames == 0) {
+            this.keyboardPollFrames == 0 && !this.showingOverview()) {
             this.stopTick()
         }
     }
@@ -992,6 +1018,8 @@ class EntryView {
         this.refreshProfileLabels()
         this.syncActiveProfileIndex()
         this.loadServerInfo()
+        this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+        this.ensureTick()
         // 参考版 selectConnection 建连后立刻 scanKeys(true)，键页不会停在空态。
         this.scanFirst()
         this.logEvent("I", "conn", this.stateText)
@@ -1062,6 +1090,8 @@ class EntryView {
     }
 
     private func scanFirst(): Unit {
+        this.stressActive = false
+        this.stressRows = Array<KeyRow>()
         if (!this.conn.connected) {
             this.stateText = "未连接"
             this.scanError = "未连接：请先在连接页连上一个实例"
@@ -1082,6 +1112,10 @@ class EntryView {
     }
 
     private func scanMore(): Unit {
+        if (this.stressActive) {
+            this.loadStressPage()
+            return
+        }
         if (!this.conn.connected) {
             this.stateText = "未连接"
             this.scanError = "未连接：请先在连接页连上一个实例"
@@ -1581,6 +1615,7 @@ class EntryView {
             DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000)
         this.logBuffer.setLimit(parseLogLimit(this.settingsValue(KEY_LOG_LIMIT)))
         this.logLimitText = this.logBuffer.capacity().toString()
+        this.logPersistOn = this.settingsValue(KEY_LOG_PERSIST) != "false"
         this.consoleBufferLimit = parseConsoleBuffer(this.settingsValue(KEY_CONSOLE_BUFFER))
         this.consoleBufferText = this.consoleBufferLimit.toString()
         if (this.consoleLines.size > this.consoleBufferLimit) {
@@ -1619,6 +1654,8 @@ class EntryView {
             "刷新间隔：" + refreshLabel(this.refreshSeconds)
         } else if (key == KEY_CONSOLE_BUFFER) {
             "终端输出缓冲：" + this.consoleBufferLimit.toString() + " 行"
+        } else if (key == KEY_LOG_PERSIST) {
+            if (this.logPersistOn) { "日志持久化：已开启" } else { "日志持久化：已关闭" }
         } else {
             "已更新 " + key
         }
@@ -1653,11 +1690,120 @@ class EntryView {
     }
 
     private func runSelfCheck(): Unit {
+        this.pendingDiagTitle = "自检"
+        this.diagStatus = "自检执行中…"
         this.submitTask("diag:run", { =>
             this.pendingDiagLines = runSelfChecks(this.conn)
             return "OK"
         })
     }
+
+    private func runDiagProbe(): Unit {
+        this.pendingDiagTitle = "自检命令"
+        this.diagStatus = "自检命令执行中…"
+        this.submitTask("diag:probe", { =>
+            this.pendingDiagLines = runProbeChecks(this.conn)
+            return "OK"
+        })
+    }
+
+    private func runDiagData(): Unit {
+        this.pendingDiagTitle = "数据层自检"
+        this.diagStatus = "数据层自检中…"
+        this.submitTask("diag:data", { =>
+            this.pendingDiagLines = runDataChecks(this.conn)
+            return "OK"
+        })
+    }
+
+    private func runDiagFormat(): Unit {
+        this.pendingDiagTitle = "格式化自检"
+        this.diagStatus = "格式化自检中…"
+        this.submitTask("diag:format", { =>
+            this.pendingDiagLines = runFormatChecks()
+            return "OK"
+        })
+    }
+
+    private func runDiagSubscribe(): Unit {
+        this.pendingDiagTitle = "订阅测试"
+        this.diagStatus = "订阅测试中…"
+        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
+            this.password)
+        this.submitTask("diag:subscribe", { =>
+            let lines = ArrayList<String>()
+            let problem = this.pubsub.ensure(profile.host, profile.port, profile.password, this.connMode,
+                this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
+            if (problem.size > 0) {
+                lines.add("✗ 订阅连接失败：" + problem)
+            } else {
+                lines.add("✓ 订阅连接已建立")
+                let channel = "reddy:demo:" + DateTime.now().toUnixTimeStamp().toNanoseconds().toString()
+                let failed = this.pubsub.subscribe("exact", channel)
+                if (failed.size > 0) {
+                    lines.add("✗ 订阅失败：" + failed)
+                } else {
+                    lines.add("✓ 已订阅 " + channel + "（独立连接，主连接可继续执行命令）")
+                    this.pubsub.unsubscribe("exact", channel)
+                    lines.add("✓ 已取消订阅 " + channel)
+                }
+            }
+            this.pendingDiagLines = lines
+            return "OK"
+        })
+    }
+
+    private func runStressDemo(): Unit {
+        this.keyModel.reset()
+        this.keyModel.generateDemo(100000)
+        this.keyMode = "list"
+        this.selectedKey = ""
+        this.scanError = ""
+        this.scanCursor = "0"
+        this.stressActive = true
+        this.stressOffset = 0
+        this.stressRows = this.keyModel.filteredBy("").all()
+        this.keys = ArrayList<String>()
+        this.keyTypes = ArrayList<String>()
+        this.treeItems = ArrayList<KeyTreeRow>()
+        this.loadStressPage()
+        this.diagStatus = "已载入 10 万键演示数据，切到「键」页分页滚动查看"
+        this.switchConnTab("keys")
+        this.selectNav(NAV_KEYS)
+    }
+
+    /** 追加一页演示键到列表（避免一次性渲染 10 万行卡死）。 */
+    private func loadStressPage(): Unit {
+        let pageSize: Int64 = 300
+        let start = this.stressOffset
+        if (start >= this.stressRows.size) {
+            this.hasMoreKeys = false
+            return
+        }
+        let merged = ArrayList<String>()
+        for (k in this.keys) {
+            merged.add(k)
+        }
+        let mergedTypes = ArrayList<String>()
+        for (t in this.keyTypes) {
+            mergedTypes.add(t)
+        }
+        var end = start + pageSize
+        if (end > this.stressRows.size) {
+            end = this.stressRows.size
+        }
+        var i = start
+        while (i < end) {
+            merged.add(this.stressRows[i].key)
+            mergedTypes.add(this.stressRows[i].typeId)
+            i += 1
+        }
+        this.stressOffset = end
+        this.hasMoreKeys = end < this.stressRows.size
+        this.keys = merged
+        this.keyTypes = mergedTypes
+    }
+
 
     private func applySelfCheck(): Unit {
         this.diagLines = this.pendingDiagLines
@@ -1670,13 +1816,16 @@ class EntryView {
                 failed = failed + 1
             }
         }
-        this.diagStatus = "自检完成 · ${this.diagLines.size} 项，失败 ${failed} 项" +
+        this.diagStatus = "${this.pendingDiagTitle}完成 · ${this.diagLines.size} 项，失败 ${failed} 项" +
             (if (skipped > 0) { "，跳过 ${skipped} 项" } else { "" })
         this.logEvent("I", "app", this.diagStatus)
     }
 
     private func logEvent(level: String, category: String, message: String): Unit {
         this.logBuffer.record(level, category, message, DateTime.now().toUnixTimeStamp().toSeconds())
+        if (this.logPersistOn) {
+            rewriteDiskLog(this.logBuffer.entries())
+        }
         this.refreshLogView()
     }
 
@@ -1696,6 +1845,7 @@ class EntryView {
         }
         this.logRows = rows
         this.logCount = this.logBuffer.size()
+        this.logFileKb = diskLogKb()
     }
 
     private func timeOfEpoch(seconds: Int64): String {
@@ -1711,6 +1861,31 @@ class EntryView {
 
     private func clearLog(): Unit {
         this.logBuffer.clear()
+        clearDiskLog()
+        this.refreshLogView()
+    }
+
+    private func toggleLogPersist(): Unit {
+        let next = if (this.logPersistOn) { "false" } else { "true" }
+        this.applySettingValue(KEY_LOG_PERSIST, next)
+    }
+
+    private func loadPersistedLog(): Unit {
+        if (this.logLoaded) {
+            return
+        }
+        this.logLoaded = true
+        if (!this.logPersistOn) {
+            return
+        }
+        let entries = loadDiskLog()
+        if (entries.size == 0) {
+            return
+        }
+        this.logBuffer.clear()
+        for (entry in entries) {
+            this.logBuffer.record(entry.level, entry.category, entry.message, entry.time)
+        }
         this.refreshLogView()
     }
 
@@ -1778,15 +1953,29 @@ class EntryView {
     }
 
     private func maybeRefreshServer(): Unit {
-        if (this.refreshSeconds <= 0 || !this.conn.connected) {
+        if (!this.conn.connected || !this.showingOverview()) {
             return
         }
         let now = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
-        if (now - this.lastRefreshMs < this.refreshSeconds * 1000) {
+        if (this.lastRefreshMs != 0 && now - this.lastRefreshMs < SERVER_REFRESH_MS) {
             return
         }
         this.lastRefreshMs = now
         this.loadServerInfo()
+    }
+
+    /** 概览页（连接工作区 server 子页）是否正在显示。 */
+    private func showingOverview(): Bool {
+        if (!this.conn.connected || this.connTab != "server") {
+            return false
+        }
+        if (this.nav == NAV_KEYS) {
+            return true
+        }
+        if (this.nav == NAV_CONN && this.threeCol) {
+            return true
+        }
+        return false
     }
 
     /**
@@ -1995,6 +2184,9 @@ class EntryView {
         this.submitTask("stream:entries", { =>
             this.pendingStreamEntries = this.conn.streamEntries(key, start, "+", 50)
             this.pendingStreamMore = more
+            if (!more) {
+                this.pendingStreamGroupCount = this.conn.streamGroupCount(key)
+            }
             return "OK"
         })
     }
@@ -2015,6 +2207,8 @@ class EntryView {
         }
         this.streamCanMore = incoming.size >= 50
         this.rebuildStreamLines()
+        this.streamStatus = "已加载 " + this.streamRaw.size.toString() + " 条 · " +
+            this.pendingStreamGroupCount.toString() + " 个消费组"
     }
 
     private func rebuildStreamLines(): Unit {
@@ -2982,6 +3176,10 @@ class EntryView {
         let plan = planFor(this.widthVp, this.shellScreen())
         this.wideFlag = plan.columns > 1
         this.threeCol = plan.columns >= 3
+        // 概览页固定 3 秒轮询：回到连接工作区的概览子页时确保滴答在跑。
+        if (this.showingOverview()) {
+            this.ensureTick()
+        }
     }
 
     /** 按需启动 vsync 滴答（Animator onFrame，仅在有事在途时运行，空闲即停，降低功耗）。 */
@@ -3199,25 +3397,36 @@ class EntryView {
     }
 
     @Builder
+    func dockGlyph(key: String, color: Int64) {
+        if (key == NAV_CONN) {
+            NavGlyph(kind: "connect", size: 18, color: color)
+        } else if (key == NAV_CONSOLE) {
+            NavGlyph(kind: "terminal", size: 18, color: color)
+        } else if (key == NAV_PUBSUB) {
+            NavGlyph(kind: "pubsub", size: 18, color: color)
+        } else {
+            NavGlyph(kind: "settings", size: 18, color: color)
+        }
+    }
+
+    @Builder
     func dockItem(key: String, icon: String, label: String) {
         Column() {
-            if (key == NAV_CONN) {
-                NavGlyph(kind: "connect", size: 18,
-                    color: if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
-            } else if (key == NAV_CONSOLE) {
-                NavGlyph(kind: "terminal", size: 18,
-                    color: if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
-            } else if (key == NAV_PUBSUB) {
-                NavGlyph(kind: "pubsub", size: 18,
-                    color: if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            // 选中态用 if 分支承载：整页包在按主题建 key 的 ForEach 里，
+            // 直接写 fontColor(if active ...) 是快照、切页不会重算；if 节点才会随 nav 重估。
+            if (this.dockActive(key)) {
+                this.dockGlyph(key, UI_TOKENS.accent)
+                Text(label)
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.accent)
+                    .margin(top: 2)
             } else {
-                NavGlyph(kind: "settings", size: 18,
-                    color: if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+                this.dockGlyph(key, if (key == NAV_PUBSUB) { UI_TOKENS.textSecondary } else { UI_TOKENS.textTertiary })
+                Text(label)
+                    .fontSize(fsz(10))
+                    .fontColor(if (key == NAV_PUBSUB) { UI_TOKENS.textSecondary } else { UI_TOKENS.textTertiary })
+                    .margin(top: 2)
             }
-            Text(label)
-                .fontSize(fsz(10))
-                .fontColor(if (this.dockActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
-                .margin(top: 2)
         }
         .layoutWeight(1)
         .height(52)
@@ -3869,6 +4078,8 @@ class EntryView {
         )
         if (target == "server") {
             this.loadServerInfo()
+            this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+            this.ensureTick()
         }
     }
 
@@ -3909,6 +4120,7 @@ class EntryView {
     func serverPaneView() {
         ServerPane(
             themeVersion: this.themeVersion,
+            bottomInset: this.consoleBottomState,
             connected: this.connAlive,
             status: this.srvStatus,
             loading: this.srvLoading,
@@ -4177,7 +4389,9 @@ class EntryView {
                         onDiagDisconnect: { => this.doDisconnect() },
                         logRows: this.logRows,
                         logCount: this.logCount,
-                        logFileKb: "0.0",
+                        logFileKb: this.logFileKb,
+                        logPersistOn: this.logPersistOn,
+                        onToggleLogPersist: { => this.toggleLogPersist() },
                         feedbackLoading: this.feedbackLoading,
                         feedbackError: this.feedbackError,
                         feedbackRows: this.feedbackRows,
@@ -4197,6 +4411,11 @@ class EntryView {
                         restoreScroll: this.settingsScrollPos,
                         onScrollPos: { y: Float64 => this.settingsScrollPos = y },
                         onRunDiag: { => this.runSelfCheck() },
+                        onDiagProbe: { => this.runDiagProbe() },
+                        onDiagDataCheck: { => this.runDiagData() },
+                        onDiagFormatCheck: { => this.runDiagFormat() },
+                        onDiagSubscribe: { => this.runDiagSubscribe() },
+                        onDiagStress: { => this.runStressDemo() },
                         onClearLog: { => this.clearLog() },
                         onRefreshLog: { => this.refreshLogView() },
                         onLoadFeedback: { => this.loadFeedback() },
@@ -4291,6 +4510,7 @@ class EntryView {
             this.refreshShellInsets()
             this.reloadHistory()
             this.reloadShortcuts()
+            this.loadPersistedLog()
             this.refreshLogView()
             if (lastProfileProblem.size > 0) {
                 this.stateText = "连接配置损坏，已使用默认配置"

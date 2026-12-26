@@ -30,6 +30,8 @@ public let KEY_READ_ONLY: String = "connection.readOnly"
 public let KEY_SESSION_EXEMPT: String = "session.confirmExempt"
 /** 日志缓冲保留条数上限。 */
 public let KEY_LOG_LIMIT: String = "log.limit"
+/** 是否把日志落盘到应用沙箱。 */
+public let KEY_LOG_PERSIST: String = "log.persist"
 /** 终端历史（分隔符编码），与其它设置同存 settings.v1。 */
 public let KEY_CONSOLE_HISTORY: String = "console.history"
 /** 终端命令使用统计（补全/快捷提示的持久化来源）。 */
@@ -118,6 +120,7 @@ public func settingDefs(): Array<SettingDef> {
         SettingDef(KEY_READ_ONLY, SCOPE_CONNECTION, "false", ["true", "false"]),
         SettingDef(KEY_SESSION_EXEMPT, SCOPE_SESSION, "false", ["true", "false"]),
         SettingDef(KEY_LOG_LIMIT, SCOPE_APP, LOG_LIMIT_DEFAULT.toString(), Array<String>()),
+        SettingDef(KEY_LOG_PERSIST, SCOPE_APP, "true", ["true", "false"]),
         SettingDef(KEY_CONSOLE_HISTORY, SCOPE_APP, "", Array<String>()),
         SettingDef(KEY_CONSOLE_SHORTCUTS, SCOPE_APP, "", Array<String>()),
         SettingDef(KEY_CONSOLE_BUFFER, SCOPE_APP, CONSOLE_BUFFER_DEFAULT.toString(), Array<String>())

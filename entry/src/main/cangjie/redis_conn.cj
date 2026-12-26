@@ -4,6 +4,7 @@ import std.collection.ArrayList
 import stdx.net.tls.TlsClientConfig
 import ohos_app_cangjie_entry.host.*
 import reddy_engine.StreamEntry
+import reddy_engine.respItemsOf
 import reddy_engine.core.RespValue
 
 /*
@@ -178,8 +179,19 @@ class RedisConn {
         }
     }
 
-    func executeArrayCommand(command: Array<String>): String {
-        if (command.size == 0) {
+    func streamGroupCount(key: String): Int64 {
+        if (!this.connected || key.size == 0) {
+            return 0
+        }
+        let args = ArrayList<String>()
+        args.add("XINFO")
+        args.add("GROUPS")
+        args.add(key)
+        let reply = this.runCommandResp(args.toArray())
+        return respItemsOf(reply).size
+    }
+
+    func executeArrayCommand(command: Array<String>): String {        if (command.size == 0) {
             return "ERR 空命令"
         }
         let args = ArrayList<String>()

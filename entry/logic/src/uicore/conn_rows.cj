@@ -81,12 +81,9 @@ public func buildConnRows(labels: ArrayList<String>, groups: ArrayList<String>, 
         i += 1
     }
     if (ungrouped.size > 0) {
-        let folded = listHas(collapsed, CONN_UNGROUPED)
-        rows.add(ConnRow("folder", CONN_UNGROUPED, CONN_UNGROUPED, -1, !folded, false, count: ungrouped.size))
-        if (!folded) {
-            for (index in ungrouped) {
-                rows.add(ConnRow("entry", labels[index], "", index, true, true, desc: textAt(descs, index)))
-            }
+        // 参考版没有「未分组」表头：顶层连接直接铺卡片，不缩进、不带引导线。
+        for (index in ungrouped) {
+            rows.add(ConnRow("entry", labels[index], "", index, true, false, desc: textAt(descs, index)))
         }
     }
     for (folder in folders) {
