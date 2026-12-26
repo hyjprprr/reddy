@@ -960,3 +960,9 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - 修复：移除「执行」按钮，输入框全宽（onSubmit 回车仍提交），占位「输入命令，↑↓ 历史，Tab 补全」完整显示。
 - compare（dark vs console-dark）：实质 high 清零。建议 chips（PING/COMMAND/KEYS）是历史快捷项，输入为空时正常展示；基线为空是因为其历史为空，属正常状态差异（工具误报）。
 - 验证：devecocli build 通过；实机截图确认 db0> 胶囊/全宽输入/占位完整/PONG 输出/dock 亮终端。
+
+## 66. 订阅页对齐基线（9.1，2026-12-26）
+
+- 参考 compactPublishBar 顶部有 1vp 分隔线；我方此前省掉。补 .borderWidth(EdgeWidths(top:1)).borderColor(border)，并给两个输入框加 placeholderColor(textTertiary) 提升对比度。
+- compare（dark vs pubsub-dark）：页签/输入区/发布条/底部配色均一致；仅剩“发布条顶边框”——实机 verify 确认分隔线存在，compare 工具在窄色差下漏检（误报）。
+- 验证：devecocli build 通过；实机确认发布条顶部分隔线、独立背景、占位清晰。

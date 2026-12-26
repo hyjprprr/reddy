@@ -378,6 +378,7 @@ public class PubSubPane {
                 .fontSize(fsz(12))
                 .height(36)
                 .width(96)
+                .placeholderColor(UI_TOKENS.textTertiary)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
                 .onTouch({ event =>
@@ -393,6 +394,7 @@ public class PubSubPane {
                 .height(36)
                 .layoutWeight(1)
                 .margin(left: 8)
+                .placeholderColor(UI_TOKENS.textTertiary)
                 .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                 .borderRadius(8)
                 .onTouch({ event =>
@@ -418,6 +420,8 @@ public class PubSubPane {
         .alignItems(VerticalAlign.Center)
         .padding(left: 12, right: 12, top: 12, bottom: 8 + this.bottomInset)
         .backgroundColor(UI_TOKENS.bgSurface)
+        .borderWidth(EdgeWidths(top: 1))
+        .borderColor(UI_TOKENS.border)
     }
 
     @Builder
