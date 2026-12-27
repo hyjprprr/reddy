@@ -3566,6 +3566,10 @@ class EntryView {
 
     private func selectNav(key: String): Unit {
         this.nav = key
+        if (key == NAV_KEYS) {
+            // 进入键页默认树模式（压力演示会把 keyMode 改成 list，需在此复位）。
+            this.keyMode = "tree"
+        }
         let plan = planFor(this.widthVp, this.shellScreen())
         this.wideFlag = plan.columns > 1
         this.threeCol = plan.columns >= 3
@@ -4568,6 +4572,10 @@ class EntryView {
     private func switchConnTab(target: String): Unit {
         if (this.connTab == target) {
             return
+        }
+        if (target == "keys") {
+            // 每次进入键子页默认树模式（压力演示会把 keyMode 改成 list）。
+            this.keyMode = "tree"
         }
         let slot = if (target == "server") { 0.0 } else { this.connTabSlotWidth() + this.connTabSlotGap() }
         let curLeft = this.tabPillX
