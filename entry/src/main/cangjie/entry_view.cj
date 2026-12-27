@@ -3120,6 +3120,27 @@ class EntryView {
         this.refreshProfileLabels()
     }
 
+    /** 按索引删除单个连接（复制品与原连接地址相同，必须按索引精确删一条）。 */
+    private func dropProfileAt(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        let target = this.profiles[index]
+        removeCredential(credentialRef(target))
+        let next = ArrayList<ConnProfile>()
+        var i: Int64 = 0
+        for (p in this.profiles) {
+            if (i != index) {
+                next.add(p)
+            }
+            i += 1
+        }
+        this.profiles = next
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+        this.notify("已删除：" + target.displayName())
+    }
+
     /** 把连接档案映射成展示标签，供 ConnPane 子组件按下标回调。 */
     private func refreshProfileLabels(): Unit {
         let labels = ArrayList<String>()
@@ -4794,23 +4815,34 @@ class EntryView {
             onCreateSubFolder: { name => this.createFolder(parent: name) },
             onDeleteFolder: { name: String => this.confirmThen("删除文件夹「" + name + "」？其中连接将移到未分组。", { => this.deleteFolder(name) }) },
             onCopyFolder: { name: String => this.copyFolder(name) },
-            onConnectEntry: { index =>
-                if (this.connAlive && this.activeProfileIndex == index) {
-                    this.openOverview()
-                } else {
-                    this.activeProfileIndex = index
-                    this.loadAndConnect(this.profiles[index])
-                    // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
-                    this.openOverview()
+            onConnectEntry: { index: Int64 =>
+                if (index >= 0 && index < this.profiles.size) {
+                    if (this.connAlive && this.activeProfileIndex == index) {
+                        this.openOverview()
+                    } else {
+                        this.activeProfileIndex = index
+                        this.loadAndConnect(this.profiles[index])
+                        // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
+                        this.openOverview()
+                    }
                 }
             },
-            onRetryEntry: { index => this.retryEntry(index) },
-            onDeleteEntry: { index: Int64 => this.confirmThen("删除连接「" + this.profiles[index].displayName() + "」？", { => this.dropProfile(this.profiles[index]) }) },
+            onRetryEntry: { index: Int64 => this.retryEntry(index) },
+            onDeleteEntry: { index: Int64 =>
+                if (index >= 0 && index < this.profiles.size) {
+                    let targetName = this.profiles[index].displayName()
+                    this.confirmThen("删除连接「" + targetName + "」？", { => this.dropProfileAt(index) })
+                }
+            },
             onCopyEntry: { index: Int64 => this.copyEntry(index) },
             onMoveEntry: { index: Int64 => this.openMovePicker(index) },
             onRowSwipeActive: { active: Bool => this.connSwipeActive = active },
             entryInfo: { index: Int64 => this.entryHoverText(index) },
-            onEditEntry: { index => this.openConnEdit(index) },
+            onEditEntry: { index: Int64 =>
+                if (index >= 0 && index < this.profiles.size) {
+                    this.openConnEdit(index)
+                }
+            },
             onBeginRename: { name => this.beginRename(name) },
             onCompose: { => this.openConnCreate() })
     }

@@ -324,9 +324,12 @@ func upsertProfile(profiles: ArrayList<ConnProfile>, profile: ConnProfile): Arra
 }
 
 func removeProfile(profiles: ArrayList<ConnProfile>, target: ConnProfile): ArrayList<ConnProfile> {
+    // 只删「相同名称 + 相同地址」的第一个，避免把仅名称不同的复制品一并删掉。
     let next = ArrayList<ConnProfile>()
+    var removed = false
     for (p in profiles) {
-        if (p.host == target.host && p.port == target.port && p.db == target.db) {
+        if (!removed && p.host == target.host && p.port == target.port && p.db == target.db && p.name == target.name) {
+            removed = true
             continue
         }
         next.add(p)
