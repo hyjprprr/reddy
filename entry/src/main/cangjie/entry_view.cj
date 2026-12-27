@@ -1048,7 +1048,7 @@ class EntryView {
         this.stateText = "已连接 ${parts[1]}"
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         this.composingForm = false
-        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
+        let profile = ConnProfile(this.connName, this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
             this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
         this.profiles = upsertProfile(this.profiles, profile)
         saveProfiles(this.profiles)
@@ -3462,11 +3462,14 @@ class EntryView {
         let host = this.host.trimAscii()
         let port = parsePortText(this.port)
         let db = parseCount(this.dbText)
+        let name = this.connName
         var found: Int64 = -1
         var i: Int64 = 0
         while (i < this.profiles.size) {
             let p = this.profiles[i]
-            if (p.host == host && p.port == port && p.db == db) {
+            let addrMatch = p.host == host && p.port == port && p.db == db
+            // 名称可用时按名称消歧（复制品与源同址，只能靠名称区分）。
+            if (addrMatch && (name.size == 0 || p.name == name)) {
                 found = i
             }
             i += 1

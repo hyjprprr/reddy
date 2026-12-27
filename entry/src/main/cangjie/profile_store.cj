@@ -307,10 +307,17 @@ func saveCollapsed(items: ArrayList<String>): Unit {
 }
 
 func upsertProfile(profiles: ArrayList<ConnProfile>, profile: ConnProfile): ArrayList<ConnProfile> {
+    // 名称优先匹配（同名同址才算同一个）；无名称时按地址只替换第一个，
+    // 否则会把同址的复制品一并替换/合并成空名对象。
     let next = ArrayList<ConnProfile>()
     var replaced = false
     for (p in profiles) {
-        if (p.host == profile.host && p.port == profile.port && p.db == profile.db) {
+        let sameKey = if (profile.name.size > 0) {
+            p.name == profile.name && p.host == profile.host && p.port == profile.port && p.db == profile.db
+        } else {
+            p.host == profile.host && p.port == profile.port && p.db == profile.db
+        }
+        if (!replaced && sameKey) {
             next.add(profile)
             replaced = true
         } else {
