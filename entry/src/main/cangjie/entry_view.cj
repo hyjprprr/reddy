@@ -1514,18 +1514,32 @@ class EntryView {
             return
         }
         if (touch.touchType == TouchType.Move && this.dockTracking) {
-            // 隐藏态：一旦检测到向下滑（且以纵向为主）立即唤出 dock，
-            // 避免列表滚动把后续 Up/Cancel 吃掉导致永远唤不出。
-            if (this.phoneDock && this.dockHidden) {
+            // 在 Move 阶段就判定竖滑，避免列表滚动把后续 Up/Cancel 吃掉导致收放失效。
+            if (this.phoneDock) {
                 let mdx = touch.screenX - this.dockStartX
                 let mdy = touch.screenY - this.dockStartY
                 let madx = if (mdx < 0.0) { -mdx } else { mdx }
                 let mady = if (mdy < 0.0) { -mdy } else { mdy }
-                if (mdy > 64.0 && mady > madx) {
-                    this.dockTracking = false
-                    getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
-                        this.dockHidden = false
-                    })
+                if (mady > 64.0 && mady > madx) {
+                    if (this.dockHidden) {
+                        if (mdy > 0.0) {
+                            // 隐藏态：向下滑即全局唤出。
+                            this.dockTracking = false
+                            getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
+                                this.dockHidden = false
+                            })
+                        }
+                    } else {
+                        // 可见态：仅底部起手向上滑才隐藏，避免滚动长列表误触。
+                        let startY = this.dockStartY
+                        let inBottom = this.rootCurHeight <= 0.0 || startY > this.rootCurHeight - 180.0
+                        if (mdy < 0.0 && inBottom) {
+                            this.dockTracking = false
+                            getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
+                                this.dockHidden = true
+                            })
+                        }
+                    }
                 }
             }
             return
