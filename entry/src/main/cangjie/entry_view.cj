@@ -4072,14 +4072,29 @@ class EntryView {
                         .textAlign(TextAlign.Center)
                         .padding(top: 40, bottom: 48)
                 } else {
-                    TextPicker(range: this.dbOptionLabels.toArray(), selected: UInt32(this.dbPickerIndex))
-                        .defaultPickerItemHeight(44)
-                        .canLoop(false)
+                    Scroll() {
+                        Column() {
+                            ForEach(this.dbOptionLabels,
+                                itemGenerator: { label: String, index: Int64 =>
+                                    Text(label)
+                                        .fontSize(fsz(14))
+                                        .fontColor(if (this.dbPickerIndex == index) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                        .width(100.percent)
+                                        .height(44)
+                                        .textAlign(TextAlign.Center)
+                                        .borderRadius(10)
+                                        .backgroundColor(if (this.dbPickerIndex == index) { UI_TOKENS.accentWash } else { Color.Transparent })
+                                        .onClick({ _ => this.dbPickerIndex = index })
+                                },
+                                keyGenerator: { label: String, index: Int64 => label + index.toString() })
+                        }
                         .width(100.percent)
-                        .height(220)
-                        .onChange({ value, index =>
-                            this.dbPickerIndex = Int64(index)
-                        })
+                    }
+                    .width(100.percent)
+                    .height(220)
+                    .scrollable(ScrollDirection.Vertical)
+                    .scrollBar(BarState.Auto)
+                    .align(Alignment.Top)
                 }
 
                 Row()

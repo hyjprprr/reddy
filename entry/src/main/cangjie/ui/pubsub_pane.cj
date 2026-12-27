@@ -1023,14 +1023,29 @@ public class PubSubPane {
                         .textAlign(TextAlign.Center)
                         .padding(top: 40, bottom: 48)
                 } else {
-                    TextPicker(range: this.streamKeyLabels.toArray(), selected: UInt32(this.pickerIndex))
-                        .defaultPickerItemHeight(44)
-                        .canLoop(false)
+                    Scroll() {
+                        Column() {
+                            ForEach(this.streamKeyLabels,
+                                itemGenerator: { label: String, index: Int64 =>
+                                    Text(label)
+                                        .fontSize(fsz(14))
+                                        .fontColor(if (this.pickerIndex == index) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+                                        .width(100.percent)
+                                        .height(44)
+                                        .textAlign(TextAlign.Center)
+                                        .borderRadius(10)
+                                        .backgroundColor(if (this.pickerIndex == index) { UI_TOKENS.accentWash } else { Color.Transparent })
+                                        .onClick({ _ => this.pickerIndex = index })
+                                },
+                                keyGenerator: { label: String, index: Int64 => label + index.toString() })
+                        }
                         .width(100.percent)
-                        .height(220)
-                        .onChange({ value, index =>
-                            this.pickerIndex = Int64(index)
-                        })
+                    }
+                    .width(100.percent)
+                    .height(220)
+                    .scrollable(ScrollDirection.Vertical)
+                    .scrollBar(BarState.Auto)
+                    .align(Alignment.Top)
                 }
 
                 Row()
