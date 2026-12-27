@@ -187,16 +187,28 @@ public class SettingsPane {
     var onOpenLink: (String) -> Unit
 
     @State
+    @Watch[onSectionChanged]
     var section: String = "general"
 
     @State
     var pressedSection: String = ""
 
     @State
+    var sectPillY: Float64 = 0.0
+    @State
+    var sectPillH: Float64 = 34.0
+
+    @State
     var gripAssist: Bool = true
 
     @State
     var diagShowPassword: Bool = false
+
+    @State
+    var diagContentH: Float64 = 0.0
+
+    @State
+    var diagViewH: Float64 = 0.0
 
     @State
     var logFilterKey: String = "all"
@@ -213,10 +225,61 @@ public class SettingsPane {
 
     public func aboutToAppear(): Unit {
         this.rebuildLogRows()
+        this.sectPillY = this.sectSlotY(this.sectIndex())
+        this.sectPillH = this.sectSlotH()
     }
 
     func onLogRowsChanged(): Unit {
         this.rebuildLogRows()
+    }
+
+    private func sectSlotH(): Float64 {
+        return 34.0
+    }
+
+    private func sectSlotStep(): Float64 {
+        return this.sectSlotH() + 4.0
+    }
+
+    private func sectIndex(): Int64 {
+        if (this.section == "diag") {
+            return 1
+        }
+        if (this.section == "logs") {
+            return 2
+        }
+        if (this.section == "feedback") {
+            return 3
+        }
+        if (this.section == "about") {
+            return 4
+        }
+        return 0
+    }
+
+    private func sectSlotY(index: Int64): Float64 {
+        return Float64(index) * this.sectSlotStep()
+    }
+
+    /** 纵向两段动画：先拉伸覆盖旧+新跨距，再阻尼收拢到目标槽位。 */
+    func onSectionChanged(): Unit {
+        let curY = this.sectPillY
+        let curB = this.sectPillY + this.sectPillH
+        let tY = this.sectSlotY(this.sectIndex())
+        let tB = tY + this.sectSlotH()
+        let sTop = if (curY < tY) { curY } else { tY }
+        let sBot = if (curB > tB) { curB } else { tB }
+        let settle = { => getUIContext().animateTo(AnimateParam(duration: 320, curve: Curve.Friction), { =>
+            this.sectPillY = tY
+            this.sectPillH = this.sectSlotH()
+        }) }
+        getUIContext().animateTo(
+            AnimateParam(duration: 110, curve: Curve.FastOutSlowIn, onFinish: Some(settle)),
+            { =>
+                this.sectPillY = sTop
+                this.sectPillH = sBot - sTop
+            }
+        )
     }
 
     private func rebuildLogRows(): Unit {
@@ -439,7 +502,7 @@ public class SettingsPane {
             .textAlign(TextAlign.Center)
             .maxLines(1)
             .borderRadius(8)
-            .backgroundColor(if (this.section == key) { UI_TOKENS.accentWash } else { Color.Transparent })
+            .backgroundColor(Color.Transparent)
             .scale(x: if (this.pressedSection == key) { 0.96 } else { 1.0 },
                 y: if (this.pressedSection == key) { 0.96 } else { 1.0 })
             .onTouch({ event =>
@@ -485,12 +548,25 @@ public class SettingsPane {
             .justifyContent(FlexAlign.Center)
             .padding(bottom: 316)
 
-            Column(space: 4) {
-                this.sectionItem("常规", "general")
-                this.sectionItem("诊断", "diag")
-                this.sectionItem("日志", "logs")
-                this.sectionItem("反馈", "feedback")
-                this.sectionItem("关于", "about")
+            Column() {
+                Stack(alignContent: Alignment.TopStart) {
+                    Column()
+                        .width(100.percent)
+                        .height(this.sectPillH)
+                        .borderRadius(8)
+                        .backgroundColor(UI_TOKENS.accentWash)
+                        .border(width: 1, color: UI_TOKENS.accentBorder)
+                        .offset(x: 0.0, y: this.sectPillY)
+                    Column(space: 4) {
+                        this.sectionItem("常规", "general")
+                        this.sectionItem("诊断", "diag")
+                        this.sectionItem("日志", "logs")
+                        this.sectionItem("反馈", "feedback")
+                        this.sectionItem("关于", "about")
+                    }
+                    .width(100.percent)
+                }
+                .width(100.percent)
             }
             .width(100.percent)
             .height(100.percent)
@@ -782,6 +858,8 @@ public class SettingsPane {
                 Row() {
                     TextInput(placeholder: "主机", text: this.diagHost)
                         .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .placeholderColor(UI_TOKENS.textTertiary)
                         .height(34)
                         .layoutWeight(1)
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -789,6 +867,8 @@ public class SettingsPane {
                         .onChange({ value => this.onDiagHost(value) })
                     TextInput(placeholder: "端口", text: this.diagPort)
                         .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .placeholderColor(UI_TOKENS.textTertiary)
                         .height(34)
                         .width(96)
                         .margin(left: 8)
@@ -835,6 +915,8 @@ public class SettingsPane {
                     .onClick({ _ => this.diagShowPassword = !this.diagShowPassword })
                     TextInput(placeholder: "库", text: this.diagDb)
                         .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .placeholderColor(UI_TOKENS.textTertiary)
                         .height(34)
                         .width(72)
                         .margin(left: 8)
@@ -952,15 +1034,21 @@ public class SettingsPane {
             }
             .width(100.percent)
             .padding(16)
-            .margin(top: 20, bottom: 110)
+            .margin(top: 20, bottom: 20)
             .backgroundColor(UI_TOKENS.bgSurface)
             .borderRadius(14)
             .alignItems(HorizontalAlign.Start)
+            .onAreaChange({ _, now => this.diagContentH = now.height.value })
         }
         .width(100.percent)
         .height(100.percent)
         .padding(left: 20, right: 20)
-        .align(Alignment.TopStart)
+        .onAreaChange({ _, now => this.diagViewH = now.height.value })
+        .align(if (this.diagViewH > 0.0 && this.diagContentH < this.diagViewH) {
+            Alignment.Center
+        } else {
+            Alignment.TopStart
+        })
     }
 
     @Builder
@@ -1219,10 +1307,10 @@ public class SettingsPane {
 
                 Column(space: 6) {
                     this.sectionTitle("第三方依赖")
-                    this.infoRow("运行时", "yaml 1.10.2 · ISC")
+                    this.infoRow("运行时", "redis-sdk 3.0.0 · hyperion 3.0.0 · cangjie-stdx 1.2.0.1")
                     this.infoRow("测试框架", "hypium 1.0.25 · hamock 1.0.0")
                     this.infoRow("平台能力", "HarmonyOS SDK（@kit.*）")
-                    Text("Redis 协议解析、连接路由、键浏览与值格式化均为本项目自研，未集成第三方 Redis 客户端。运行时唯一的第三方库是 yaml@1.10.2（ISC），仅用于将已解析的 JSON 序列化为 YAML，不解析用户输入的 YAML。hypium 与 hamock 均为 Apache-2.0，仅用于开发期测试，不进入发布包；@kit.* 属于系统 SDK，不属于第三方依赖。")
+                    Text("界面与展示逻辑由仓颉实现，不存在 ArkTS 回退；数据通道基于仓颉 redis-sdk（RESP2/RESP3、命令、订阅、哨兵与集群），其 TCP 通信由 hyperion 提供，TLS 与密码学由 cangjie-stdx（stdx.net.tls / stdx.crypto，底层 OpenSSL）提供。hypium 与 hamock 仅用于开发期测试，不进入发布包；@kit.* 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。")
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.textTertiary)
                         .lineHeight(16)

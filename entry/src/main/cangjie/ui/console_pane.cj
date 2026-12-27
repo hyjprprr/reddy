@@ -279,6 +279,8 @@ public class ConsolePane {
                 .onClick({ _ => this.onToggleDbPicker() })
             TextInput(placeholder: "输入命令，↑↓ 历史，Tab 补全", text: this.cmdText)
                 .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textPrimary)
+                .placeholderColor(UI_TOKENS.textTertiary)
                 .fontFamily("HarmonyOS Sans Mono")
                 .height(36)
                 .layoutWeight(1)

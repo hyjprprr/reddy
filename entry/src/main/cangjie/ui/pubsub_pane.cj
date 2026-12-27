@@ -23,6 +23,7 @@ public class PubSubPane {
     @Prop
     var onKeyPickerChange: (Bool) -> Unit
     @Prop
+    @Watch[onModeTabChanged]
     var tab: String
     @Prop
     var labels: ArrayList<String>
@@ -55,6 +56,7 @@ public class PubSubPane {
     @Prop
     var streamCanMore: Bool
     @Prop
+    @Watch[onStreamViewChanged]
     var streamView: String
     @Prop
     var groupInput: String
@@ -127,6 +129,7 @@ public class PubSubPane {
 
     /** 频道模式内的三视图：订阅 / 消息 / 已发布。 */
     @State
+    @Watch[onChanViewChanged]
     var channelView: String = "subs"
 
     /** Stream key 底部滚轮选择器开关（点击“切换”或选择器条打开）。 */
@@ -137,23 +140,124 @@ public class PubSubPane {
     @State
     var pickerIndex: Int64 = 0
 
+    @State
+    var modePillX: Float64 = 0.0
+    @State
+    var modePillW: Float64 = 72.0
+    @State
+    var chanPillX: Float64 = 0.0
+    @State
+    var chanPillW: Float64 = 92.0
+    @State
+    var streamPillX: Float64 = 0.0
+    @State
+    var streamPillW: Float64 = 72.0
+
+    public func aboutToAppear(): Unit {
+        this.modePillX = this.pillSlotX(this.modeIndex(), this.modeSlotW())
+        this.modePillW = this.modeSlotW()
+        this.chanPillX = this.pillSlotX(this.chanIndex(), this.chanSlotW())
+        this.chanPillW = this.chanSlotW()
+        this.streamPillX = this.pillSlotX(this.streamIndex(), this.streamSlotW())
+        this.streamPillW = this.streamSlotW()
+    }
+
+    private func pillSlotX(index: Int64, slotW: Float64): Float64 {
+        return Float64(index) * (slotW + 4.0)
+    }
+
+    private func modeSlotW(): Float64 {
+        return 72.0
+    }
+
+    private func chanSlotW(): Float64 {
+        return 92.0
+    }
+
+    private func streamSlotW(): Float64 {
+        return 72.0
+    }
+
+    private func modeIndex(): Int64 {
+        return if (this.tab == "stream") { 1 } else { 0 }
+    }
+
+    private func chanIndex(): Int64 {
+        if (this.channelView == "messages") {
+            return 1
+        }
+        if (this.channelView == "published") {
+            return 2
+        }
+        return 0
+    }
+
+    private func streamIndex(): Int64 {
+        return if (this.streamView == "groups") { 1 } else { 0 }
+    }
+
+    /** 两段动画：先快速拉伸覆盖旧+新跨距，再阻尼收拢到目标槽位。 */
+    private func stretchPill(curX: Float64, curW: Float64, targetX: Float64, targetW: Float64,
+        apply: (Float64, Float64) -> Unit): Unit {
+        let curRight = curX + curW
+        let newRight = targetX + targetW
+        let sL = if (curX < targetX) { curX } else { targetX }
+        let sR = if (curRight > newRight) { curRight } else { newRight }
+        let settle = { => getUIContext().animateTo(AnimateParam(duration: 320, curve: Curve.Friction), { => apply(targetX, targetW) }) }
+        getUIContext().animateTo(
+            AnimateParam(duration: 110, curve: Curve.FastOutSlowIn, onFinish: Some(settle)),
+            { => apply(sL, sR - sL) }
+        )
+    }
+
+    func onModeTabChanged(): Unit {
+        this.stretchPill(this.modePillX, this.modePillW,
+            this.pillSlotX(this.modeIndex(), this.modeSlotW()), this.modeSlotW(),
+            { x, w => this.modePillX = x
+                this.modePillW = w })
+    }
+
+    func onChanViewChanged(): Unit {
+        this.stretchPill(this.chanPillX, this.chanPillW,
+            this.pillSlotX(this.chanIndex(), this.chanSlotW()), this.chanSlotW(),
+            { x, w => this.chanPillX = x
+                this.chanPillW = w })
+    }
+
+    func onStreamViewChanged(): Unit {
+        this.stretchPill(this.streamPillX, this.streamPillW,
+            this.pillSlotX(this.streamIndex(), this.streamSlotW()), this.streamSlotW(),
+            { x, w => this.streamPillX = x
+                this.streamPillW = w })
+    }
+
     @Builder
     func modeTab(label: String, mode: String) {
         Text(label)
             .fontSize(fsz(12))
-            .fontColor(if (this.tab == mode) { UI_TOKENS.textPrimary } else { UI_TOKENS.textSecondary })
-            .padding(left: 16, right: 16, top: 4, bottom: 4)
-            .borderRadius(8)
-            .backgroundColor(if (this.tab == mode) { UI_TOKENS.bgSurface } else { UI_TOKENS.bgSurfaceTertiary })
-            .margin(right: 4)
+            .fontColor(if (this.tab == mode) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .width(this.modeSlotW())
+            .height(30)
+            .textAlign(TextAlign.Center)
             .onClick({ _ => this.onTab(mode) })
     }
 
     @Builder
     func modeTabs() {
         Row() {
-            this.modeTab("频道", "sub")
-            this.modeTab("Stream", "stream")
+            Stack(alignContent: Alignment.TopStart) {
+                Column()
+                    .width(this.modePillW)
+                    .height(30)
+                    .borderRadius(15)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .offset(x: this.modePillX, y: 0.0)
+                Row(space: 4.0) {
+                    this.modeTab("频道", "sub")
+                    this.modeTab("Stream", "stream")
+                }
+            }
         }
         .width(100.percent)
         .padding(left: 12, right: 12, top: 8, bottom: 8)
@@ -165,19 +269,32 @@ public class PubSubPane {
         Text(label)
             .fontSize(fsz(11))
             .fontColor(if (this.channelView == view) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-            .padding(left: 10, right: 10, top: 5, bottom: 5)
+            .width(this.chanSlotW())
+            .height(30)
+            .textAlign(TextAlign.Center)
             .onClick({ _ => this.channelView = view })
     }
 
     @Builder
     func channelTabs() {
         Row() {
-            this.channelTab("订阅", "subs")
-            this.channelTab("消息", "messages")
-            this.channelTab("已发布 (${this.pubReceipts.size})", "published")
+            Stack(alignContent: Alignment.TopStart) {
+                Column()
+                    .width(this.chanPillW)
+                    .height(30)
+                    .borderRadius(15)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .offset(x: this.chanPillX, y: 0.0)
+                Row(space: 4.0) {
+                    this.channelTab("订阅", "subs")
+                    this.channelTab("消息", "messages")
+                    this.channelTab("已发布 (${this.pubReceipts.size})", "published")
+                }
+            }
         }
         .width(100.percent)
-        .padding(left: 6, right: 6, top: 6, bottom: 6)
+        .padding(left: 12, right: 12, top: 6, bottom: 6)
         .backgroundColor(UI_TOKENS.bgSurface)
     }
 
@@ -201,6 +318,8 @@ public class PubSubPane {
                 TextInput(placeholder: if (this.patternMode) { "模式 sensor:*" } else { "频道名" },
                     text: this.channelInput)
                     .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .placeholderColor(UI_TOKENS.textTertiary)
                     .height(36)
                     .layoutWeight(1)
                     .margin(left: 8)
@@ -290,6 +409,8 @@ public class PubSubPane {
             Row() {
                 TextInput(placeholder: "按频道或内容过滤", text: this.filterInput)
                     .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .placeholderColor(UI_TOKENS.textTertiary)
                     .height(36)
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -376,6 +497,7 @@ public class PubSubPane {
         Row() {
             TextInput(placeholder: "频道", text: this.pubChannel)
                 .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textPrimary)
                 .height(36)
                 .width(96)
                 .placeholderColor(UI_TOKENS.textTertiary)
@@ -391,6 +513,7 @@ public class PubSubPane {
                 .onChange({ value => this.onPubChannel(value) })
             TextInput(placeholder: "消息内容", text: this.pubPayload)
                 .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textPrimary)
                 .height(36)
                 .layoutWeight(1)
                 .margin(left: 8)
@@ -455,15 +578,28 @@ public class PubSubPane {
         Text(label)
             .fontSize(fsz(12))
             .fontColor(if (this.streamView == view) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-            .padding(left: 10, right: 10, top: 5, bottom: 5)
+            .width(this.streamSlotW())
+            .height(30)
+            .textAlign(TextAlign.Center)
             .onClick({ _ => this.onStreamView(view) })
     }
 
     @Builder
     func streamTabs() {
         Row() {
-            this.streamTab("时间线", "timeline")
-            this.streamTab("消费组", "groups")
+            Stack(alignContent: Alignment.TopStart) {
+                Column()
+                    .width(this.streamPillW)
+                    .height(30)
+                    .borderRadius(15)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .offset(x: this.streamPillX, y: 0.0)
+                Row(space: 4.0) {
+                    this.streamTab("时间线", "timeline")
+                    this.streamTab("消费组", "groups")
+                }
+            }
         }
         .width(100.percent)
         .margin(top: 6)
@@ -475,6 +611,8 @@ public class PubSubPane {
             Row() {
                 TextInput(placeholder: "消费组名称", text: this.groupInput)
                     .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .placeholderColor(UI_TOKENS.textTertiary)
                     .height(34)
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -503,6 +641,8 @@ public class PubSubPane {
             Row() {
                 TextInput(placeholder: "消费者名称", text: this.consumerInput)
                     .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .placeholderColor(UI_TOKENS.textTertiary)
                     .height(34)
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -532,6 +672,8 @@ public class PubSubPane {
             Row() {
                 TextInput(placeholder: "消息 ID", text: this.pendingId)
                     .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .placeholderColor(UI_TOKENS.textTertiary)
                     .height(34)
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -693,6 +835,8 @@ public class PubSubPane {
             Row() {
                 TextInput(placeholder: "追加字段，例如 f1=v1 f2=v2", text: this.streamFields)
                     .fontSize(fsz(11))
+                    .fontColor(UI_TOKENS.textPrimary)
+                    .placeholderColor(UI_TOKENS.textTertiary)
                     .height(32)
                     .layoutWeight(1)
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -758,6 +902,8 @@ public class PubSubPane {
                         .fontColor(UI_TOKENS.textTertiary)
                     TextInput(placeholder: "stream key", text: this.streamKeyInput)
                         .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .placeholderColor(UI_TOKENS.textTertiary)
                         .height(34)
                         .width(100.percent)
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)

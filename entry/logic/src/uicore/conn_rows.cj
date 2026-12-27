@@ -19,9 +19,11 @@ public class ConnRow {
     public let indent: Bool
     public let desc: String
     public let count: Int64
+    public let topology: String
+    public let tls: Bool
 
     public init(kind: String, label: String, group: String, entryIndex: Int64, expanded: Bool, indent: Bool,
-        desc!: String = "", count!: Int64 = 0) {
+        desc!: String = "", count!: Int64 = 0, topology!: String = "", tls!: Bool = false) {
         this.kind = kind
         this.label = label
         this.group = group
@@ -30,6 +32,8 @@ public class ConnRow {
         this.indent = indent
         this.desc = desc
         this.count = count
+        this.topology = topology
+        this.tls = tls
     }
 }
 
@@ -58,6 +62,13 @@ func textAt(items: ArrayList<String>, index: Int64): String {
     return ""
 }
 
+func boolAt(items: ArrayList<Bool>, index: Int64): Bool {
+    if (index >= 0 && index < items.size) {
+        return items[index]
+    }
+    return false
+}
+
 func countGroup(groups: ArrayList<String>, name: String): Int64 {
     var total: Int64 = 0
     for (g in groups) {
@@ -69,7 +80,9 @@ func countGroup(groups: ArrayList<String>, name: String): Int64 {
 }
 
 public func buildConnRows(labels: ArrayList<String>, groups: ArrayList<String>, folders: ArrayList<String>,
-    collapsed: ArrayList<String>, descs!: ArrayList<String> = ArrayList<String>()): ArrayList<ConnRow> {
+    collapsed: ArrayList<String>, descs!: ArrayList<String> = ArrayList<String>(),
+    topologies!: ArrayList<String> = ArrayList<String>(),
+    tlsFlags!: ArrayList<Bool> = ArrayList<Bool>()): ArrayList<ConnRow> {
     let rows = ArrayList<ConnRow>()
     let ungrouped = ArrayList<Int64>()
     var i: Int64 = 0
@@ -83,7 +96,8 @@ public func buildConnRows(labels: ArrayList<String>, groups: ArrayList<String>, 
     if (ungrouped.size > 0) {
         // 参考版没有「未分组」表头：顶层连接直接铺卡片，不缩进、不带引导线。
         for (index in ungrouped) {
-            rows.add(ConnRow("entry", labels[index], "", index, true, false, desc: textAt(descs, index)))
+            rows.add(ConnRow("entry", labels[index], "", index, true, false, desc: textAt(descs, index),
+                topology: textAt(topologies, index), tls: boolAt(tlsFlags, index)))
         }
     }
     for (folder in folders) {
@@ -95,7 +109,8 @@ public func buildConnRows(labels: ArrayList<String>, groups: ArrayList<String>, 
             var j: Int64 = 0
             while (j < labels.size) {
                 if (groupAt(groups, j) == folder) {
-                    rows.add(ConnRow("entry", labels[j], folder, j, true, true, desc: textAt(descs, j)))
+                    rows.add(ConnRow("entry", labels[j], folder, j, true, true, desc: textAt(descs, j),
+                        topology: textAt(topologies, j), tls: boolAt(tlsFlags, j)))
                 }
                 j += 1
             }

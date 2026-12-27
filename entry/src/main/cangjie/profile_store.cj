@@ -131,7 +131,9 @@ func profileToConn(profile: Profile): ConnProfile {
     if (profile.port > 0 && profile.port <= 65535) {
         port = UInt16(profile.port)
     }
-    return ConnProfile(profile.name, profile.host, port, profile.db, "", group: profile.group)
+    let topo = if (profile.topology.size > 0) { profile.topology } else { "standalone" }
+    return ConnProfile(profile.name, profile.host, port, profile.db, "", group: profile.group,
+        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName)
 }
 
 func connToProfile(conn: ConnProfile): Profile {
@@ -141,7 +143,9 @@ func connToProfile(conn: ConnProfile): Profile {
     profile.host = conn.host
     profile.port = Int64(conn.port)
     profile.db = conn.db
-    profile.topology = "standalone"
+    profile.topology = if (conn.topology.size > 0) { conn.topology } else { "standalone" }
+    profile.tls = conn.tlsEnabled
+    profile.masterName = conn.masterName
     profile.group = conn.group
     return profile
 }

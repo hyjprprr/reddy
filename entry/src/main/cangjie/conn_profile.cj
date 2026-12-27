@@ -14,14 +14,21 @@ class ConnProfile {
     var db: Int64
     var password: String
     var group: String
+    var topology: String
+    var tlsEnabled: Bool
+    var masterName: String
 
-    init(name: String, host: String, port: UInt16, db: Int64, password: String, group!: String = "") {
+    init(name: String, host: String, port: UInt16, db: Int64, password: String, group!: String = "",
+        topology!: String = "standalone", tlsEnabled!: Bool = false, masterName!: String = "") {
         this.name = name
         this.host = host
         this.port = port
         this.db = db
         this.password = password
         this.group = group
+        this.topology = topology
+        this.tlsEnabled = tlsEnabled
+        this.masterName = masterName
     }
 
     func label(): String {
@@ -39,9 +46,10 @@ class ConnProfile {
         return "${this.host}:${this.port}"
     }
 
-    /** 列表副标题：redis://host:port/db，与参考版 describe() 一致。 */
+    /** 列表副标题：redis://host:port/db；TLS 时用 rediss://。 */
     func describe(): String {
-        return "redis://${this.host}:${this.port}/${this.db}"
+        let scheme = if (this.tlsEnabled) { "rediss" } else { "redis" }
+        return "${scheme}://${this.host}:${this.port}/${this.db}"
     }
 }
 

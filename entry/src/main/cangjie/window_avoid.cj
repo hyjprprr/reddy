@@ -4,6 +4,7 @@ import kit.ArkUI.{AvoidAreaType, Window, WindowCallbackType, getDefaultDisplaySy
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.business_exception.BusinessException
 import ohos.callback_invoke.Callback1Argument
+import ohos.window.SystemBarProperties
 
 /*
  * 窗口避让：底部手势条与键盘。
@@ -119,6 +120,21 @@ class KeyboardHeightObserver <: Callback1Argument<UInt32> {
             windowKeyboardLastHeightVp = windowKeyboardHeightVp
         }
         Hilog.info(1, "ReddyCJ", "keyboard=${windowKeyboardUp} height=${windowKeyboardHeightVp}")
+    }
+}
+
+/** 设置主窗口状态栏内容色：深色主题白字、浅色主题黑字（背景保持沉浸透明）。 */
+func applyStatusBarContent(dark: Bool): Unit {
+    match (windowRef) {
+        case Some(win) =>
+            try {
+                let bar = SystemBarProperties()
+                bar.statusBarContentColor = if (dark) { "#FFFFFFFF" } else { "#FF000000" }
+                win.setWindowSystemBarProperties(bar)
+            } catch (err: Exception) {
+                Hilog.warn(1, "ReddyCJ", "状态栏颜色设置失败 ${err}")
+            }
+        case None => ()
     }
 }
 

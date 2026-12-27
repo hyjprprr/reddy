@@ -1,4 +1,4 @@
-# Reddy
+﻿# Reddy
 
 Reddy 是一款基于 **HarmonyOS NEXT** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里。界面与业务逻辑均由仓颉（Cangjie）实现，UI 通过仓颉 ArkUI 绑定直接渲染；连接、键浏览、值读写、终端、发布订阅与服务器概览等能力基于 `redis-sdk`，TLS 由仓颉 `stdx` + OpenSSL 提供。包内不含 ArkTS 页面与 `.abc`，ArkTS 源码仅作为迁移参照归档在 `docs/reference/arkts-source/`。
 
@@ -196,7 +196,6 @@ UI 同款 `CangjieSession` 冒烟），取回报告断言结果。构建务必�
 
 | 依赖 | 版本 | 许可证 | 用途 |
 | --- | --- | --- | --- |
-| `yaml` | 1.10.2 | ISC | 运行时将已解析的 JSON 序列化为 YAML；不解析用户输入的 YAML |
 | `redis-sdk` | 3.0.0 | Apache-2.0（含运行时例外） | 仓颉 Redis 客户端，RESP2/RESP3、命令、订阅、哨兵与集群 |
 | `hyperion` | 3.0.0 | Apache-2.0（含运行时例外） | `redis-sdk` 使用的仓颉 TCP 通信框架，含 TLS 客户端支持 |
 | `cangjie-stdx` | 1.2.0.1 | Apache-2.0（含运行时例外） | 仓颉扩展库，提供 `stdx.net.tls`、`stdx.crypto.*` |

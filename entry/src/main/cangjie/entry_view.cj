@@ -12,6 +12,7 @@ import ohos_app_cangjie_entry.ui.ConsolePane
 import ohos_app_cangjie_entry.ui.KeyPane
 import ohos_app_cangjie_entry.ui.NavItem
 import ohos_app_cangjie_entry.ui.NavGlyph
+import ohos_app_cangjie_entry.ui.ActionGlyph
 import ohos_app_cangjie_entry.ui.NavRail
 import ohos_app_cangjie_entry.ui.PlaceholderPane
 import ohos_app_cangjie_entry.ui.PubSubPane
@@ -813,6 +814,13 @@ class EntryView {
         this.host = profile.host
         this.port = profile.port.toString()
         this.dbText = profile.db.toString()
+        if (profile.topology.size > 0) {
+            this.connMode = profile.topology
+        }
+        this.tlsEnabled = profile.tlsEnabled
+        if (profile.masterName.size > 0) {
+            this.masterName = profile.masterName
+        }
         if (profile.password.size > 0) {
             this.password = profile.password
         } else {
@@ -849,7 +857,8 @@ class EntryView {
             this.detailText = ""
             return
         }
-        let profile = ConnProfile(this.resolvedConnName(), this.host.trimAscii(), port, parseCount(this.dbText), this.password)
+        let profile = ConnProfile(this.resolvedConnName(), this.host.trimAscii(), port, parseCount(this.dbText), this.password,
+            topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
         if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
             let info = inspectCertificatePem(this.tlsCa)
             if (!info.ok) {
@@ -1012,7 +1021,7 @@ class EntryView {
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         this.composingForm = false
         let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
-            this.password)
+            this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
         this.profiles = upsertProfile(this.profiles, profile)
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
@@ -1469,6 +1478,7 @@ class EntryView {
     private func refreshTheme(): Unit {
         applyThemeMode(this.themeMode, this.systemDark())
         this.themeVersion = this.themeVersion + 1
+        applyStatusBarContent(this.themeMode == "dark" || (this.themeMode == "system" && this.systemDark()))
     }
 
     private func themeGlyph(): String {
@@ -1493,7 +1503,96 @@ class EntryView {
 
     /** 全局竖滑：上滑隐藏 dock、下滑显示 dock（阈值判定，忽略纯点击）。 */
     private func onPageTouch(event: TouchEvent): Unit {
-        // 参考版底部 dock 常驻：不再用全局上滑手势隐藏，避免滚动列表时误触发导致 dock 消失。
+        if (event.touches.size == 0) {
+            return
+        }
+        let touch = event.touches[0]
+        if (touch.touchType == TouchType.Down) {
+            this.dockStartX = touch.screenX
+            this.dockStartY = touch.screenY
+            this.dockTracking = true
+            return
+        }
+        if (touch.touchType == TouchType.Up && this.dockTracking) {
+            this.dockTracking = false
+            let dx = touch.screenX - this.dockStartX
+            let dy = touch.screenY - this.dockStartY
+            let adx = if (dx < 0.0) { -dx } else { dx }
+            let ady = if (dy < 0.0) { -dy } else { dy }
+            if (adx >= ady) {
+                if (adx > 64.0) {
+                    this.swipeHorizontal(if (dx < 0.0) { 1 } else { -1 })
+                }
+            } else if (ady > 64.0 && this.phoneDock) {
+                // 仅从页面底部区域起手才收放 dock，避免滚动长列表误触。
+                let startY = this.dockStartY
+                let inBottom = this.rootCurHeight <= 0.0 || startY > this.rootCurHeight - 180.0
+                if (inBottom) {
+                    let hide = dy < 0.0
+                    if (hide != this.dockHidden) {
+                        getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
+                            this.dockHidden = hide
+                        })
+                    }
+                }
+            }
+        } else if (touch.touchType == TouchType.Cancel) {
+            this.dockTracking = false
+        }
+    }
+
+    /** 水平分层切页：值为详情打开时整页豁免。dir=1 左滑(前进)、-1 右滑(后退)。 */
+    private func swipeHorizontal(dir: Int64): Unit {
+        if (this.nav == NAV_KEYS && this.selectedKey.size > 0) {
+            return
+        }
+        if (dir > 0) {
+            this.swipeForward()
+        } else {
+            this.swipeBackward()
+        }
+    }
+
+    private func swipeForward(): Unit {
+        if (this.nav == NAV_KEYS) {
+            if (this.connTab == "server") {
+                this.switchConnTab("keys")
+            } else {
+                this.selectNav(NAV_CONSOLE)
+            }
+        } else if (this.nav == NAV_CONN) {
+            this.selectNav(NAV_CONSOLE)
+        } else if (this.nav == NAV_CONSOLE) {
+            this.switchPubTab("sub")
+            this.selectNav(NAV_PUBSUB)
+        } else if (this.nav == NAV_PUBSUB) {
+            if (this.pubTab == "sub") {
+                this.switchPubTab("stream")
+            } else {
+                this.selectNav(NAV_SETTINGS)
+            }
+        }
+    }
+
+    private func swipeBackward(): Unit {
+        if (this.nav == NAV_KEYS) {
+            if (this.connTab == "keys") {
+                this.switchConnTab("server")
+            } else {
+                this.selectNav(NAV_CONN)
+            }
+        } else if (this.nav == NAV_CONSOLE) {
+            this.selectNav(NAV_CONN)
+        } else if (this.nav == NAV_PUBSUB) {
+            if (this.pubTab == "stream") {
+                this.switchPubTab("sub")
+            } else {
+                this.selectNav(NAV_CONSOLE)
+            }
+        } else if (this.nav == NAV_SETTINGS) {
+            this.switchPubTab("sub")
+            this.selectNav(NAV_PUBSUB)
+        }
     }
 
     /** 键/服务器是连接工作区子页：dock 高亮仍落在「连接」。 */
@@ -2883,12 +2982,17 @@ class EntryView {
         let labels = ArrayList<String>()
         let groups = ArrayList<String>()
         let descs = ArrayList<String>()
+        let topologies = ArrayList<String>()
+        let tlsFlags = ArrayList<Bool>()
         for (profile in this.profiles) {
             labels.add(profile.displayName())
             groups.add(profile.group)
             descs.add(profile.describe())
+            topologies.add(profile.topology)
+            tlsFlags.add(profile.tlsEnabled)
         }
-        this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups, descs: descs)
+        this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups, descs: descs,
+            topologies: topologies, tlsFlags: tlsFlags)
         // 行列表只含展开分组里的条目；头部计数要显示档案总数，否则折叠后会出现「连接 0」。
         this.connProfileTotal = this.profiles.size
     }
@@ -3366,9 +3470,7 @@ class EntryView {
                             .maxLines(1)
                             .textOverflow(TextOverflow.Ellipsis)
                             .constraintSize(maxWidth: 78)
-                        Text("⌄")
-                            .fontSize(fsz(11))
-                            .fontColor(UI_TOKENS.textSecondary)
+                        ActionGlyph(kind: "chevronDown", size: 10, color: UI_TOKENS.textSecondary)
                     }
                     .height(24)
                     .padding(left: 8, right: 8)
@@ -4054,13 +4156,16 @@ class EntryView {
             .width(75.percent)
             .height(60)
             .padding(left: 6, right: 6)
+            .border(width: 1, color: UI_TOKENS.dockRim)
             .borderRadius(30)
             .backgroundColor(dockSurfaceColor())
-            .shadow(radius: 22.0, color: 0x33000000, offsetX: 0.0, offsetY: 8.0)
+            .shadow(radius: 26.0, color: UI_TOKENS.dockShadow, offsetX: 0.0, offsetY: 10.0)
         }
         .width(100.percent)
         .padding(bottom: 10 + this.insetBottom)
         .alignItems(HorizontalAlign.Center)
+        .offset(x: 0.0, y: if (this.dockHidden) { 120.0 } else { 0.0 })
+        .opacity(if (this.dockHidden) { 0.0 } else { 1.0 })
     }
 
     /** 子页签的固定槽位：滑块位置按槽位算，不依赖文字实测宽度。 */
@@ -4118,7 +4223,7 @@ class EntryView {
     func connSubTab(label: String, target: String) {
         Text(label)
             .fontSize(fsz(12))
-            .fontColor(if (this.connTab == target) { UI_TOKENS.textPrimary } else { UI_TOKENS.textSecondary })
+            .fontColor(if (this.connTab == target) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
             .width(this.connTabSlotWidth())
             .height(30)
             .textAlign(TextAlign.Center)
@@ -4134,7 +4239,8 @@ class EntryView {
                     .width(this.tabPillW)
                     .height(30)
                     .borderRadius(15)
-                    .backgroundColor(UI_TOKENS.bgSurface)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .border(width: 1, color: UI_TOKENS.accentBorder)
                     .offset(x: this.tabPillX, y: 0.0)
                 Row(space: this.connTabSlotGap()) {
                     this.connSubTab("概览", "server")
@@ -4475,7 +4581,7 @@ class EntryView {
                 // dock 作为浮层压在内容之上，内容铺满整屏并可从胶囊下方滚过；
                 // 上滑隐藏后内容自然铺满到手势区。
                 // 键盘弹起（终端输入框聚焦）时自动收起 dock，给输出与输入条腾出空间。
-                if (this.phoneDock && !this.dockHidden && !this.consoleInputFocused
+                if (this.phoneDock && !this.consoleInputFocused
                     && !this.pubInputFocused && !this.pubPickerOpen && !this.dbPickerOpen) {
                     this.dockBar()
                 }

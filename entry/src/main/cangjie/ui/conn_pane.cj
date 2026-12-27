@@ -34,9 +34,31 @@ public func connStatusColor(state: String): Int64 {
     return UI_TOKENS.textTertiary
 }
 
+func connTopoLabel(topology: String): String {
+    if (topology == "sentinel") {
+        return "Sentinel"
+    }
+    if (topology == "cluster") {
+        return "集群"
+    }
+    if (topology == "standalone") {
+        return "单机"
+    }
+    return ""
+}
+
+func connTopoColor(topology: String): Int64 {
+    if (topology == "sentinel") {
+        return UI_TOKENS.warn
+    }
+    if (topology == "cluster") {
+        return UI_TOKENS.accent
+    }
+    return UI_TOKENS.textSecondary
+}
+
 /** 参考版 statusLabel()：只有当前承载会话的行才有运行态。 */
-public func connRowState(stateText: String): String {
-    if (stateText.startsWith("已连接")) {
+public func connRowState(stateText: String): String {    if (stateText.startsWith("已连接")) {
         return "已连接"
     }
     if (stateText.startsWith("连接中")) {
@@ -252,7 +274,7 @@ public class ConnPane {
                                                 Text(item.count.toString())
                                                     .fontSize(fsz(10))
                                                     .fontWeight(FontWeight.Medium)
-                                                    .fontColor(UI_TOKENS.textSecondary)
+                                                    .fontColor(if (item.expanded) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
                                                     .width(44)
                                                     .textAlign(TextAlign.End)
                                                 // Chevron（ShellParts.ets:889）：两条折线，开合换端点
@@ -367,6 +389,24 @@ public class ConnPane {
                                                         .maxLines(1)
                                                         .textOverflow(TextOverflow.Ellipsis)
                                                         .layoutWeight(1)
+                                                    if (item.topology.size > 0) {
+                                                        Text(connTopoLabel(item.topology))
+                                                            .fontSize(fsz(9))
+                                                            .fontColor(connTopoColor(item.topology))
+                                                            .padding(left: 4, right: 4, top: 1, bottom: 1)
+                                                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                                            .borderRadius(4)
+                                                            .margin(left: 4)
+                                                    }
+                                                    if (item.tls) {
+                                                        Text("TLS")
+                                                            .fontSize(fsz(9))
+                                                            .fontColor(UI_TOKENS.success)
+                                                            .padding(left: 4, right: 4, top: 1, bottom: 1)
+                                                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                                            .borderRadius(4)
+                                                            .margin(left: 2)
+                                                    }
                                                     Row(space: 4) {
                                                         Circle()
                                                             .width(6)

@@ -31,13 +31,17 @@ public class ThemeTokens {
     public let folderBody: Int64
     /** 展开时露出的内页：比主体浅一档。 */
     public let folderInner: Int64
+    /** dock 边缘描边：深色偏亮半透白、浅色偏深细边，用于与页面背景区分。 */
+    public let dockRim: Int64
+    /** dock 投影色（含透明度），制造悬浮层次。 */
+    public let dockShadow: Int64
 
     public init(bgPage: Int64, bgRail: Int64, bgSurface: Int64, bgSurfaceTertiary: Int64, border: Int64,
         textPrimary: Int64,
         textSecondary: Int64, textTertiary: Int64, accent: Int64, accentWash: Int64, accentWashSoft: Int64,
         accentSoft: Int64, accentBorder: Int64,
         success: Int64,
-        warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64) {
+        warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64, dockRim: Int64, dockShadow: Int64) {
         this.bgPage = bgPage
         this.bgRail = bgRail
         this.bgSurface = bgSurface
@@ -56,19 +60,21 @@ public class ThemeTokens {
         this.danger = danger
         this.folderBody = folderBody
         this.folderInner = folderInner
+        this.dockRim = dockRim
+        this.dockShadow = dockShadow
     }
 }
 
 public func darkTokens(): ThemeTokens {
     return ThemeTokens(0xFF0E1014, 0xFF13161B, 0xFF171A20, 0xFF1E222A, 0xFF282D36, 0xFFE7EAEE, 0xFF8D97A5,
         0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0x146B9BFF, 0xFF1A2333, 0xFF2C3D5C, 0xFF4ADE80, 0xFFF5A623,
-        0xFFF07470, 0xFF6B9BFF, 0xFF3F5B99)
+        0xFFF07470, 0xFF6B9BFF, 0xFF3F5B99, 0x40FFFFFF, 0x66000000)
 }
 
 public func lightTokens(): ThemeTokens {
     return ThemeTokens(0xFFF4F5F7, 0xFFF0F2F5, 0xFFFFFFFF, 0xFFF0F2F5, 0xFFE3E7ED, 0xFF15181D, 0xFF667085,
         0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0x0A2563EB, 0xFFEAF1FF, 0xFFC7DAFC, 0xFF16A34A, 0xFFD97706,
-        0xFFDC2626, 0xFF2563EB, 0xFF9DBBF5)
+        0xFFDC2626, 0xFF2563EB, 0xFF9DBBF5, 0xFFD7DCE4, 0x22000000)
 }
 
 /** 主题模式 + 系统深浅 → 选中的 token 表。 */
