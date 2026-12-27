@@ -4292,7 +4292,7 @@ class EntryView {
                     .height(30)
                     .borderRadius(15)
                     .backgroundColor(UI_TOKENS.accentWash)
-                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.tabPillX, y: 0.0)
                 Row(space: this.connTabSlotGap()) {
                     this.connSubTab("概览", "server")

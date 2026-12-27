@@ -2252,7 +2252,7 @@ public class KeyPane {
                                     .margin(right: 6)
                                     .backgroundColor(if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurface })
                                     .fontColor(if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
-                                    .border(width: 1, color: if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accentBorder } else { UI_TOKENS.bgSurface })
+                                    .border(width: 1, color: if (this.formatIds[index] == this.previewFormat) { UI_TOKENS.accentBorder } else { UI_TOKENS.bgSurface }, radius: 8)
                                     .borderRadius(8)
                                     .onClick({ _ => this.onSwitchFormat(this.formatIds[index]) })
                             },

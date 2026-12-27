@@ -555,7 +555,7 @@ public class SettingsPane {
                         .height(this.sectPillH)
                         .borderRadius(8)
                         .backgroundColor(UI_TOKENS.accentWash)
-                        .border(width: 1, color: UI_TOKENS.accentBorder)
+                        .border(width: 1, color: UI_TOKENS.accentBorder, radius: 8)
                         .offset(x: 0.0, y: this.sectPillY)
                     Column(space: 4) {
                         this.sectionItem("常规", "general")

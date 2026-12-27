@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry.ui
+﻿package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
@@ -251,7 +251,7 @@ public class PubSubPane {
                     .height(30)
                     .borderRadius(15)
                     .backgroundColor(UI_TOKENS.accentWash)
-                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.modePillX, y: 0.0)
                 Row(space: 4.0) {
                     this.modeTab("频道", "sub")
@@ -284,7 +284,7 @@ public class PubSubPane {
                     .height(30)
                     .borderRadius(15)
                     .backgroundColor(UI_TOKENS.accentWash)
-                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.chanPillX, y: 0.0)
                 Row(space: 4.0) {
                     this.channelTab("订阅", "subs")
@@ -593,7 +593,7 @@ public class PubSubPane {
                     .height(30)
                     .borderRadius(15)
                     .backgroundColor(UI_TOKENS.accentWash)
-                    .border(width: 1, color: UI_TOKENS.accentBorder)
+                    .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.streamPillX, y: 0.0)
                 Row(space: 4.0) {
                     this.streamTab("时间线", "timeline")
