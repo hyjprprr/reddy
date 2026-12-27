@@ -210,6 +210,8 @@ public class KeyPane {
     @Prop
     var onDeletePrefix: (String) -> Unit
     @Prop
+    var onSwipeActive: (Bool) -> Unit
+    @Prop
     var onToggleReadOnly: () -> Unit
     @Prop
     var onBack: () -> Unit
@@ -649,6 +651,8 @@ public class KeyPane {
             this.swipeY0 = t.screenY
             this.swipeHoriz = false
             this.suppressClick = false
+            // 新一轮手势：解除横滑拦截；若判定为行左滑，Move 时再置真并保持到下次按下。
+            this.onSwipeActive(false)
             return
         }
         if (this.swipeKey0 != key) {
@@ -661,6 +665,7 @@ public class KeyPane {
         if (t.touchType == TouchType.Move) {
             if (adx > 12.0 && adx > ady) {
                 this.swipeHoriz = true
+                this.onSwipeActive(true)
                 if (this.swipeKey != key) {
                     this.swipeKey = key
                 }

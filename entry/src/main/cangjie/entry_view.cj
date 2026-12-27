@@ -3636,6 +3636,7 @@ class EntryView {
             onDeleteKey: { => this.deleteSelectedKey() },
             onDeleteKeyAt: { key: String => this.deleteKeyAt(key) },
             onDeletePrefix: { prefix: String => this.deletePrefixAsk(prefix) },
+            onSwipeActive: { active: Bool => this.connSwipeActive = active },
             onToggleReadOnly: { => this.toggleReadOnly() },
             onBack: { => this.selectNav(NAV_CONN) },
             onClosePreview: { => this.clearSelectedKey() },
