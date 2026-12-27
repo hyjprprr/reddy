@@ -3,7 +3,7 @@
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
-import reddy_engine.{KEY_TREE_ROW_GROUP, KeyTreeRow, isExpanded}
+import reddy_engine.{KEY_TREE_ROW_GROUP, KeyTreeRow, isExpanded, TREE_PATH_SEP}
 import reddy_engine.{actionsForType, canInspectCell, canAdd, addLabel, allowedViewTypes, W_ADD, W_UPDATE, W_REMOVE, T_HASH, T_LIST, T_SET, T_ZSET, T_STREAM, T_BITMAP, T_HLL, T_GEO, VALUE_PAGE_LIMIT}
 import reddy_engine.{REFRESH_PRESETS, refreshLabel, countdownText, parseRefreshSeconds}
 import reddy_engine.format.{CELL_VIEWS, cellViewLabel, cellHasStructure, cellSummary, renderCellValue, profileValue, ValueProfile, FormatState, ChainStep, RichLine, RichSegment, EF_RAW, EF_JSON, EF_YAML, BASE_RAW, BASE_COMPACT_JSON, BASE_PRETTY_JSON, BASE_YAML, detectBaseFormat, formatForEdit, serializeForSaveStrict, editorHighlightSegments, EditorFormatResult, R_KEY, R_STRING, R_NUMBER, R_BOOL, R_NULL, R_PUNCT, R_INDEX, R_COMMENT, R_BRACE, R_TEXT}
@@ -205,6 +205,10 @@ public class KeyPane {
     var onSaveEdit: () -> Unit
     @Prop
     var onDeleteKey: () -> Unit
+    @Prop
+    var onDeleteKeyAt: (String) -> Unit
+    @Prop
+    var onDeletePrefix: (String) -> Unit
     @Prop
     var onToggleReadOnly: () -> Unit
     @Prop
@@ -590,6 +594,121 @@ public class KeyPane {
         .padding(16)
     }
 
+    private var swipeX0: Float64 = 0.0
+    private var swipeY0: Float64 = 0.0
+    private var swipeKey0: String = ""
+    private var swipeHoriz: Bool = false
+    private var suppressClick: Bool = false
+    @State
+    var swipeKey: String = ""
+    @State
+    var swipeDx: Float64 = 0.0
+
+    private func swipeCluster(): Float64 {
+        return 64.0
+    }
+
+    private func kFrontX(key: String): Float64 {
+        if (this.swipeKey == key) {
+            return this.swipeDx
+        }
+        return 0.0
+    }
+
+    private func closeSwipe(): Unit {
+        this.swipeKey = ""
+        this.swipeDx = 0.0
+    }
+
+    /** 目录 path（用 \u0001 分段）转 Redis 前缀：`user:profile:`。 */
+    private func treePrefix(path: String): String {
+        let parts = path.split(TREE_PATH_SEP)
+        var out = ""
+        for (p in parts) {
+            if (out.size > 0) {
+                out = out + ":"
+            }
+            out = out + p
+        }
+        return out + ":"
+    }
+
+    /** 行左滑：跟手平移露出右侧删除按钮；松手过半程保持展开。 */
+    private func swipeTouch(kind: String, key: String, event: TouchEvent): Unit {
+        // 超大列表（压力模式/十万级）下禁用左滑，避免逐帧 offset 造成卡顿。
+        if (this.keys.size + this.treeItems.size > 2000) {
+            return
+        }
+        if (event.touches.size == 0) {
+            return
+        }
+        let t = event.touches[0]
+        if (t.touchType == TouchType.Down) {
+            this.swipeKey0 = key
+            this.swipeX0 = t.screenX
+            this.swipeY0 = t.screenY
+            this.swipeHoriz = false
+            this.suppressClick = false
+            return
+        }
+        if (this.swipeKey0 != key) {
+            return
+        }
+        let dx = t.screenX - this.swipeX0
+        let dy = t.screenY - this.swipeY0
+        let adx = if (dx < 0.0) { -dx } else { dx }
+        let ady = if (dy < 0.0) { -dy } else { dy }
+        if (t.touchType == TouchType.Move) {
+            if (adx > 12.0 && adx > ady) {
+                this.swipeHoriz = true
+                if (this.swipeKey != key) {
+                    this.swipeKey = key
+                }
+                let cluster = this.swipeCluster()
+                this.swipeDx = if (dx < -cluster) { -cluster } else if (dx > 0.0) { 0.0 } else { dx }
+            }
+            return
+        }
+        if (t.touchType == TouchType.Up) {
+            if (this.swipeHoriz) {
+                this.suppressClick = true
+                let cluster = this.swipeCluster()
+                let keepOpen = this.swipeDx < -(cluster / 2.0)
+                let target = if (keepOpen) { -cluster } else { 0.0 }
+                getUIContext().animateTo(AnimateParam(duration: 220, curve: Curve.Friction), { =>
+                    this.swipeDx = target
+                })
+                if (!keepOpen) {
+                    this.swipeKey = ""
+                }
+            }
+            return
+        }
+    }
+
+    /** 键行/树文件夹行的删除动作（kind: key 单键 / prefix 前缀）。 */
+    private func swipeDelete(kind: String, key: String): Unit {
+        if (kind == "prefix") {
+            this.onDeletePrefix(key)
+        } else {
+            this.onDeleteKeyAt(key)
+        }
+    }
+
+    @Builder
+    func keyDeleteBtn(action: () -> Unit) {
+        Column() {
+            Text("删除")
+                .fontSize(fsz(11))
+                .fontColor(0xFFFFFFFF)
+        }
+        .width(64)
+        .height(40)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(UI_TOKENS.danger)
+        .onClick({ _ => action() })
+    }
+
     @Builder
     func flatKeyList() {
         // 绑定层问题：ListItem 的自定义子树在 doDeepRender 会抛 NoneValueException。
@@ -598,6 +717,8 @@ public class KeyPane {
             Column() {
                 ForEach(this.keys,
                     itemGenerator: { item: String, index: Int64 =>
+                        Column() {
+                        Row() {
                         Row(space: 8) {
                             Column() {
                                 Circle()
@@ -631,7 +752,26 @@ public class KeyPane {
                         .borderRadius(8)
                         .backgroundColor(if (item == this.selectedKey) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
                         .alignItems(VerticalAlign.Center)
-                        .onClick({ _ => this.onSelect(item) })
+                        .onTouch({ e => this.swipeTouch("key", item, e) })
+                        .onClick({ _ =>
+                            if (this.suppressClick) {
+                                this.suppressClick = false
+                            } else if (this.swipeKey == item) {
+                                this.closeSwipe()
+                            } else {
+                                this.onSelect(item)
+                            }
+                        })
+                        this.keyDeleteBtn({ =>
+                            this.closeSwipe()
+                            this.swipeDelete("key", item)
+                        })
+                        }
+                        .width(100.percent)
+                        .offset(x: this.kFrontX(item), y: 0.0)
+                        }
+                        .width(100.percent)
+                        .clip(true)
                     },
                     keyGenerator: { item: String, index: Int64 => item })
                 this.listFooter()
@@ -653,6 +793,8 @@ public class KeyPane {
                 ForEach(this.treeItems,
                     itemGenerator: { item: KeyTreeRow, index: Int64 =>
                         if (item.kind == KEY_TREE_ROW_GROUP) {
+                            Column() {
+                            Row() {
                             Row(space: 8) {
                                 // 与连接页 FolderIcon 同一套几�?配色（ShellParts.ets:923）：
                                 // 19x15 蓝色剪影，展开时主体变矮露出浅色内页。
@@ -721,8 +863,29 @@ public class KeyPane {
                             .borderRadius(12)
                             .backgroundColor(if (this.isGroupOpen(item.path)) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
                             .alignItems(VerticalAlign.Center)
-                            .onClick({ _ => this.onTogglePath(item.path) })
+                            .onTouch({ e => this.swipeTouch("prefix", this.treePrefix(item.path), e) })
+                            .onClick({ _ =>
+                                if (this.suppressClick) {
+                                    this.suppressClick = false
+                                } else if (this.swipeKey == this.treePrefix(item.path)) {
+                                    this.closeSwipe()
+                                } else {
+                                    this.onTogglePath(item.path)
+                                }
+                            })
+                            this.keyDeleteBtn({ =>
+                                this.closeSwipe()
+                                this.swipeDelete("prefix", this.treePrefix(item.path))
+                            })
+                            }
+                            .width(100.percent)
+                            .offset(x: this.kFrontX(this.treePrefix(item.path)), y: 0.0)
+                            }
+                            .width(100.percent)
+                            .clip(true)
                         } else {
+                            Column() {
+                            Row() {
                             Row(space: 8) {
                                 Column() {
                                     Circle()
@@ -758,7 +921,26 @@ public class KeyPane {
                             .borderRadius(8)
                             .backgroundColor(if (item.fullKey == this.selectedKey) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
                             .alignItems(VerticalAlign.Center)
-                            .onClick({ _ => this.onSelect(item.fullKey) })
+                            .onTouch({ e => this.swipeTouch("key", item.fullKey, e) })
+                            .onClick({ _ =>
+                                if (this.suppressClick) {
+                                    this.suppressClick = false
+                                } else if (this.swipeKey == item.fullKey) {
+                                    this.closeSwipe()
+                                } else {
+                                    this.onSelect(item.fullKey)
+                                }
+                            })
+                            this.keyDeleteBtn({ =>
+                                this.closeSwipe()
+                                this.swipeDelete("key", item.fullKey)
+                            })
+                            }
+                            .width(100.percent)
+                            .offset(x: this.kFrontX(item.fullKey), y: 0.0)
+                            }
+                            .width(100.percent)
+                            .clip(true)
                         }
                     },
                     keyGenerator: { item: KeyTreeRow, index: Int64 =>

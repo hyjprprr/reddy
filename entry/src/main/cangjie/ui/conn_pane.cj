@@ -3,6 +3,7 @@ package ohos_app_cangjie_entry.ui
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
+import std.time.DateTime
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow}
 
 /*
@@ -126,10 +127,236 @@ public class ConnPane {
     var onEditEntry: (Int64) -> Unit
     @Prop
     var onDeleteEntry: (Int64) -> Unit
+    @Prop
+    var onCopyEntry: (Int64) -> Unit
+    @Prop
+    var onMoveEntry: (Int64) -> Unit
+    @Prop
+    var onCopyFolder: (String) -> Unit
+    @Prop
+    var onRowSwipeActive: (Bool) -> Unit
+    @Prop
+    var entryInfo: (Int64) -> String
 
     /** 参考版 menuFor：正在展开内联操作条的文件夹 id；空串表示没有。 */
     @State
     var menuFor: String = ""
+
+    /** 统一动作条（左滑/长按/右键触发）。 */
+    @State
+    var actionKind: String = ""
+    @State
+    var actionKey: String = ""
+    @State
+    var actionIndex: Int64 = -1
+    @State
+    var actionGroup: String = ""
+
+    /** PC hover 的入口行下标（-1 表示无）。 */
+    @State
+    var hoverIndex: Int64 = -1
+
+    /** 跟手左滑：展开行 key 与当前位移。 */
+    @State
+    var swipeKey: String = ""
+    @State
+    var swipeDx: Float64 = 0.0
+
+    private var touchKey: String = ""
+    private var touchKind: String = ""
+    private var touchIndex: Int64 = -1
+    private var touchGroup: String = ""
+    private var touchX0: Float64 = 0.0
+    private var touchY0: Float64 = 0.0
+    private var touchMs0: Int64 = 0
+    private var touchHorizontal: Bool = false
+    private var suppressClick: Bool = false
+
+    private func entryKey(index: Int64): String {
+        return "e:" + index.toString()
+    }
+
+    private func folderKey(group: String): String {
+        return "f:" + group
+    }
+
+    /** 右侧动作簇宽度：3 个 64 宽按钮 + 间距。 */
+    private func swipeCluster(): Float64 {
+        return 210.0
+    }
+
+    private func rowFrontX(key: String): Float64 {
+        if (this.swipeKey == key) {
+            return this.swipeDx
+        }
+        return 0.0
+    }
+
+    private func closeSwipeNow(): Unit {
+        this.swipeKey = ""
+        this.swipeDx = 0.0
+        this.onRowSwipeActive(false)
+    }
+
+    private func openMenu(kind: String, key: String, index: Int64, group: String): Unit {
+        this.actionKind = kind
+        this.actionKey = key
+        this.actionIndex = index
+        this.actionGroup = group
+    }
+
+    private func closeMenu(): Unit {
+        this.actionKind = ""
+        this.actionKey = ""
+    }
+
+    /** 行触摸：左滑判定 + 长按(>400ms 几乎不动) 打开动作面板。 */
+    private func rowTouch(kind: String, key: String, index: Int64, group: String, event: TouchEvent): Unit {
+        if (event.touches.size == 0) {
+            return
+        }
+        let touch = event.touches[0]
+        if (touch.touchType == TouchType.Down) {
+            this.touchKey = key
+            this.touchKind = kind
+            this.touchIndex = index
+            this.touchGroup = group
+            this.touchX0 = touch.screenX
+            this.touchY0 = touch.screenY
+            this.touchMs0 = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+            this.touchHorizontal = false
+            this.suppressClick = false
+            // 新一轮手势开始：解除横滑拦截；若本手势判定为行左滑，Move 时再置真，
+            // 且一直保持到下一次按下，避免同一次 Up 被页面横滑切页抢走。
+            this.onRowSwipeActive(false)
+            return
+        }
+        if (this.touchKey != key) {
+            return
+        }
+        let dx = touch.screenX - this.touchX0
+        let dy = touch.screenY - this.touchY0
+        let adx = if (dx < 0.0) { -dx } else { dx }
+        let ady = if (dy < 0.0) { -dy } else { dy }
+        if (touch.touchType == TouchType.Move) {
+            if (adx > 12.0 && adx > ady) {
+                if (!this.touchHorizontal) {
+                    this.touchHorizontal = true
+                }
+                this.onRowSwipeActive(true)
+                if (this.swipeKey != key) {
+                    this.swipeKey = key
+                }
+                let cluster = this.swipeCluster()
+                let next = if (dx < -cluster) { -cluster } else if (dx > 0.0) { 0.0 } else { dx }
+                this.swipeDx = next
+            }
+            return
+        }
+        if (touch.touchType == TouchType.Up) {
+            if (this.touchHorizontal) {
+                // 吞掉滑动结束后的合成 click，避免刚滑出就被自我收起。
+                this.suppressClick = true
+            }
+            let elapsed = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000 - this.touchMs0
+            if (!this.touchHorizontal && adx < 12.0 && ady < 12.0 && elapsed > 400) {
+                this.suppressClick = true
+                this.openMenu(kind, key, index, group)
+                return
+            }
+            if (this.swipeKey == key) {
+                let cluster = this.swipeCluster()
+                let keepOpen = this.swipeDx < -(cluster / 2.0)
+                let target = if (keepOpen) { -cluster } else { 0.0 }
+                getUIContext().animateTo(AnimateParam(duration: 220, curve: Curve.Friction), { =>
+                    this.swipeDx = target
+                })
+                if (!keepOpen) {
+                    this.swipeKey = ""
+                }
+            }
+            return
+        }
+    }
+
+    /** 右键：PC 模式下打开动作面板。 */
+    private func rowMouse(kind: String, key: String, index: Int64, group: String, event: MouseEvent): Unit {
+        if (event.button == MouseButton.Right && event.action == MouseAction.Press) {
+            this.openMenu(kind, key, index, group)
+        }
+    }
+
+    @Builder
+    func barBtn(label: String, color: Int64, action: () -> Unit) {
+        Text(label)
+            .fontSize(fsz(10.5))
+            .fontColor(color)
+            .onClick({ _ => action() })
+    }
+
+    /** 左滑露出的右侧动作按钮：紧贴矩形、无圆角。 */
+    @Builder
+    func swipeBtn(label: String, bg: Int64, action: () -> Unit) {
+        Column() {
+            Text(label)
+                .fontSize(fsz(11))
+                .fontColor(0xFFFFFFFF)
+        }
+        .width(64)
+        .height(44)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor(bg)
+        .onClick({ _ => action() })
+    }
+
+    /** 统一动作条：左滑 / 长按 / 右键打开，连接与文件夹共用。 */
+    @Builder
+    func actionBar(kind: String, index: Int64, group: String) {
+        Row(space: 12) {
+            if (kind == "entry") {
+                this.barBtn("连接", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onConnectEntry(index)
+                })
+                this.barBtn("编辑", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onEditEntry(index)
+                })
+                this.barBtn("复制", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onCopyEntry(index)
+                })
+                this.barBtn("移入", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onMoveEntry(index)
+                })
+                this.barBtn("删除", UI_TOKENS.danger, { =>
+                    this.closeMenu()
+                    this.onDeleteEntry(index)
+                })
+            } else {
+                this.barBtn("展开/折叠", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onToggleFolder(group)
+                })
+                this.barBtn("重命名", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onBeginRename(group)
+                })
+                this.barBtn("复制", UI_TOKENS.accent, { =>
+                    this.closeMenu()
+                    this.onCopyFolder(group)
+                })
+                this.barBtn("删除", UI_TOKENS.danger, { =>
+                    this.closeMenu()
+                    this.onDeleteFolder(group)
+                })
+            }
+        }
+        .width(100.percent)
+        .justifyContent(FlexAlign.End)
+        .padding(right: 10, top: 3, bottom: 1)
+    }
 
     /** 行状态：仅当前承载会话的档案行显示（对应参考版 entry.status）。 */
     private func rowState(item: ConnRow): String {
@@ -232,7 +459,9 @@ public class ConnPane {
                                 Column() {
                                     if (item.kind == "folder") {
                                         // ---- FolderHeader（ShellParts.ets:1001）----
-                                        Row(space: 8) {
+                                        Column() {
+                                            Row() {
+                                                Row(space: 8) {
                                             // FolderIcon（ShellParts.ets:937）：19x15 三层同色剪影
                                             // 参考版用 Rect 绘制；本工程 `Rect` 与 ohos.display.Rect 同名歧义，
                                             // 退化为 Column + backgroundColor，几何与配色保持一致。
@@ -330,14 +559,49 @@ public class ConnPane {
                                         .backgroundColor(if (item.expanded) {
                                             UI_TOKENS.accentWashSoft
                                         } else {
-                                            Color.Transparent
+                                            UI_TOKENS.bgSurface
                                         })
                                         .border(width: 1, color: if (item.expanded) {
                                             UI_TOKENS.border
                                         } else {
                                             Color.Transparent
                                         })
-                                        .onClick({ _ => this.onToggleFolder(item.group) })
+                                        .onTouch({ e => this.rowTouch("folder", this.folderKey(item.group), -1, item.group, e) })
+                                        .onMouse({ e => this.rowMouse("folder", this.folderKey(item.group), -1, item.group, e) })
+                                        .onClick({ _ =>
+                                            if (this.suppressClick) {
+                                                this.suppressClick = false
+                                            } else if (this.swipeKey == this.folderKey(item.group)) {
+                                                this.closeSwipeNow()
+                                            } else {
+                                                this.onToggleFolder(item.group)
+                                            }
+                                        })
+                                        Row(space: 0) {
+                                            this.swipeBtn("重命名", UI_TOKENS.accent, { =>
+                                                this.closeSwipeNow()
+                                                this.onBeginRename(item.group)
+                                            })
+                                            this.swipeBtn("复制", UI_TOKENS.success, { =>
+                                                this.closeSwipeNow()
+                                                this.onCopyFolder(item.group)
+                                            })
+                                            this.swipeBtn("删除", UI_TOKENS.danger, { =>
+                                                this.closeSwipeNow()
+                                                this.onDeleteFolder(item.group)
+                                            })
+                                        }
+                                        .height(44)
+                                        }
+                                        .width(100.percent)
+                                        .offset(x: this.rowFrontX(this.folderKey(item.group)), y: 0.0)
+                                        }
+                                        .width(100.percent)
+                                        .clip(true)
+
+                                        if (this.actionKind == "folder" && this.actionKey == this.folderKey(item.group)) {
+                                            this.actionBar("folder", -1, item.group)
+                                        }
 
                                         // folderMenu（ConnPane.ets:684）：⋯ 展开的内联操作条
                                         if (this.menuFor == item.group) {
@@ -370,7 +634,9 @@ public class ConnPane {
                                         }
                                     } else {
                                         // ---- entryRow（ConnPane.ets:944）----
-                                        Row(space: 6) {
+                                        Column() {
+                                            Row() {
+                                                Row(space: 6) {
                                             if (item.indent) {
                                                 Column()
                                                     .width(2.5)
@@ -417,11 +683,6 @@ public class ConnPane {
                                                             .fontColor(connRowStateColor(this.rowState(item)))
                                                     }
                                                     .alignItems(VerticalAlign.Center)
-                                                    Text("编辑")
-                                                        .fontSize(fsz(9))
-                                                        .fontColor(UI_TOKENS.accent)
-                                                        .padding(left: 4, right: 4, top: 2, bottom: 2)
-                                                        .onClick({ _ => this.onEditEntry(item.entryIndex) })
                                                 }
                                                 .width(100.percent)
                                                 .alignItems(VerticalAlign.Center)
@@ -467,11 +728,56 @@ public class ConnPane {
                                             } else {
                                                 Color.Transparent
                                             })
-                                            .onClick({ _ => this.onConnectEntry(item.entryIndex) })
+                                            .onTouch({ e => this.rowTouch("entry", this.entryKey(item.entryIndex), item.entryIndex, item.group, e) })
+                                            .onMouse({ e => this.rowMouse("entry", this.entryKey(item.entryIndex), item.entryIndex, item.group, e) })
+                                            .onHover({ h =>
+                                                if (h) {
+                                                    this.hoverIndex = item.entryIndex
+                                                } else if (this.hoverIndex == item.entryIndex) {
+                                                    this.hoverIndex = -1
+                                                }
+                                            })
+                                            .bindPopup(this.hoverIndex == item.entryIndex,
+                                                PopupOptions(message: this.entryInfo(item.entryIndex), placement: Placement.Right))
+                                            .onClick({ _ =>
+                                                if (this.suppressClick) {
+                                                    this.suppressClick = false
+                                                } else if (this.swipeKey == this.entryKey(item.entryIndex)) {
+                                                    this.closeSwipeNow()
+                                                } else {
+                                                    this.onConnectEntry(item.entryIndex)
+                                                }
+                                            })
                                         }
                                         .width(100.percent)
                                         .padding(left: if (item.indent) { 20 } else { 4 }, right: 3)
                                         .alignItems(VerticalAlign.Center)
+                                        .backgroundColor(UI_TOKENS.bgSurface)
+                                        Row(space: 0) {
+                                            this.swipeBtn("编辑", UI_TOKENS.accent, { =>
+                                                this.closeSwipeNow()
+                                                this.onEditEntry(item.entryIndex)
+                                            })
+                                            this.swipeBtn("复制", UI_TOKENS.success, { =>
+                                                this.closeSwipeNow()
+                                                this.onCopyEntry(item.entryIndex)
+                                            })
+                                            this.swipeBtn("删除", UI_TOKENS.danger, { =>
+                                                this.closeSwipeNow()
+                                                this.onDeleteEntry(item.entryIndex)
+                                            })
+                                        }
+                                        .height(44)
+                                        }
+                                        .width(100.percent)
+                                        .offset(x: this.rowFrontX(this.entryKey(item.entryIndex)), y: 0.0)
+                                        }
+                                        .width(100.percent)
+                                        .clip(true)
+
+                                        if (this.actionKind == "entry" && this.actionKey == this.entryKey(item.entryIndex)) {
+                                            this.actionBar("entry", item.entryIndex, item.group)
+                                        }
                                     }
                                 }
                                 .width(100.percent)

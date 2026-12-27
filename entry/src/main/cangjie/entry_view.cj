@@ -33,6 +33,7 @@ import ohos_app_cangjie_entry.host.StreamKeyStat
 import reddy_logic.uicore.TaskToken
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows}
 import std.collection.ArrayList
+import std.collection.HashMap
 import std.time.DateTime
 
 /**
@@ -209,6 +210,21 @@ class EntryView {
 
     @State
     var collapsedGroups: ArrayList<String> = ArrayList<String>()
+
+    @State
+    var connSwipeActive: Bool = false
+
+    /** 每连接上次成功 INFO 缓存（key = profile.label()，值 = version\u0001os）。 */
+    private var infoCache: HashMap<String, String> = HashMap<String, String>()
+    @State
+    var confirmOpen: Bool = false
+    @State
+    var confirmText: String = ""
+    private var pendingConfirm: Option<() -> Unit> = None
+    @State
+    var movePickerOpen: Bool = false
+    @State
+    var movePickerIndex: Int64 = -1
 
     @State
     var connRowsList: ArrayList<ConnRow> = ArrayList<ConnRow>()
@@ -911,6 +927,8 @@ class EntryView {
                 this.applyPreview()
             } else if (token.scope == "keys:delete") {
                 this.applyDeleteKey(value)
+            } else if (token.scope == "keys:deletePrefix") {
+                this.applyDeletePrefix(value)
             } else if (token.scope == "keys:preview:save") {
                 if (value == "OK") {
                     this.previewNote = "已写入 " + this.selectedKey
@@ -922,8 +940,10 @@ class EntryView {
                 if (value.size == 0) {
                     this.selectKey(this.selectedKey)
                     this.previewNote = "已保存并刷新"
+                    this.notify("已保存")
                 } else {
                     this.previewNote = "写入失败：" + value
+                    this.notify("写入失败")
                 }
             } else if (token.scope == "console:run") {
                 this.applyConsoleRun()
@@ -1342,6 +1362,10 @@ class EntryView {
                 this.srvRole = snapshot.role
                 this.srvPort = snapshot.port
                 this.srvOs = snapshot.os
+                if (this.activeProfileIndex >= 0 && this.activeProfileIndex < this.profiles.size) {
+                    let cacheKey = this.profiles[this.activeProfileIndex].label()
+                    this.infoCache[cacheKey] = snapshot.version + "\u{1}" + snapshot.os
+                }
                 this.srvUptime = snapshot.uptimeSeconds
                 this.srvUsedMemory = snapshot.usedMemory
                 this.srvMaxMemory = snapshot.maxMemory
@@ -1551,7 +1575,7 @@ class EntryView {
             let adx = if (dx < 0.0) { -dx } else { dx }
             let ady = if (dy < 0.0) { -dy } else { dy }
             if (adx >= ady) {
-                if (adx > 64.0) {
+                if (adx > 64.0 && !this.connSwipeActive) {
                     this.swipeHorizontal(if (dx < 0.0) { 1 } else { -1 })
                 }
             } else if (ady > 64.0 && this.phoneDock) {
@@ -2937,6 +2961,10 @@ class EntryView {
             return
         }
         let key = this.selectedKey
+        this.confirmThen("删除键「" + key + "」？", { => this.doDeleteKey(key) })
+    }
+
+    private func doDeleteKey(key: String): Unit {
         this.submitTask("keys:delete", { =>
             let args = ArrayList<String>()
             args.add(key)
@@ -2944,13 +2972,89 @@ class EntryView {
         })
     }
 
+    /** 键列表左滑删除某个具体键（带确认）。 */
+    private func deleteKeyAt(key: String): Unit {
+        if (this.readOnly) {
+            this.notify("只读模式不可删除")
+            return
+        }
+        this.confirmThen("删除键「" + key + "」？", { => this.doDeleteKey(key) })
+    }
+
+    /** 树模式左滑删除文件夹：删除该前缀下所有键（带确认）。 */
+    private func deletePrefixAsk(prefix: String): Unit {
+        if (this.readOnly) {
+            this.notify("只读模式不可删除")
+            return
+        }
+        this.confirmThen("删除前缀「" + prefix + "」下的所有键？此操作不可撤销。", { => this.submitTask("keys:deletePrefix", { => this.runDeletePrefix(prefix) }) })
+    }
+
+    private func runDeletePrefix(prefix: String): String {
+        let pattern = prefix + "*"
+        var cursor = "0"
+        var total: Int64 = 0
+        var guard: Int64 = 0
+        var error = ""
+        var done = false
+        while (!done) {
+            let page = scanKeysLoop(this.conn, pattern, cursor, 200, 100)
+            if (page.error.size > 0) {
+                error = page.error
+                done = true
+            } else {
+                var i: Int64 = 0
+                while (i < page.keys.size) {
+                    let args = ArrayList<String>()
+                    var j: Int64 = 0
+                    while (j < 20 && i < page.keys.size) {
+                        args.add(page.keys[i])
+                        i += 1
+                        j += 1
+                    }
+                    let reply = this.conn.run("DEL", args)
+                    if (reply.startsWith("ERR")) {
+                        error = reply
+                        done = true
+                        break
+                    }
+                    total += parseCount(reply.trimAscii())
+                }
+                cursor = page.cursor
+                if (cursor == "0" || cursor.size == 0) {
+                    done = true
+                }
+            }
+            guard += 1
+            if (guard > 100000) {
+                done = true
+            }
+        }
+        return if (error.size > 0) { "ERR|" + error } else { "OK|" + total.toString() }
+    }
+
+    private func applyDeletePrefix(value: String): Unit {
+        if (value.startsWith("ERR")) {
+            this.notify("批量删除失败")
+            this.scanFirst()
+            return
+        }
+        let parts = value.split("|")
+        let count = if (parts.size >= 2) { parseCount(parts[1]) } else { 0 }
+        this.notify("已删除 " + count.toString() + " 个键")
+        this.clearSelectedKey()
+        this.scanFirst()
+    }
+
     private func applyDeleteKey(value: String): Unit {
         if (value.startsWith("ERR")) {
             this.previewNote = "删除失败：" + value
+            this.notify("删除失败")
             return
         }
         let removed = value.trimAscii()
         this.previewNote = if (removed == "1") { "已删除键，正在重扫…" } else { "键已不存在，正在重扫…" }
+        this.notify(if (removed == "1") { "已删除键" } else { "键已不存在" })
         this.clearSelectedKey()
         this.scanFirst()
     }
@@ -3034,6 +3138,116 @@ class EntryView {
         this.connProfileTotal = this.profiles.size
     }
 
+    /** 统一 toast 提示。 */
+    private func notify(message: String): Unit {
+        getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
+    }
+
+    /** 统一二次确认：确认后执行 action，取消则不执行。 */
+    private func confirmThen(message: String, action: () -> Unit): Unit {
+        this.confirmText = message
+        this.pendingConfirm = Some(action)
+        this.confirmOpen = true
+    }
+
+    private func resolveConfirm(ok: Bool): Unit {
+        this.confirmOpen = false
+        match (this.pendingConfirm) {
+            case Some(action) =>
+                this.pendingConfirm = None
+                if (ok) {
+                    action()
+                }
+            case None => ()
+        }
+    }
+
+    /** 复制连接：置顶 + 名称 _Copy。 */
+    private func copyEntry(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        let names = ArrayList<String>()
+        for (p in this.profiles) {
+            names.add(p.displayName())
+        }
+        let duplicated = duplicateConnProfile(this.profiles[index], names)
+        let next = ArrayList<ConnProfile>()
+        next.add(duplicated)
+        for (p in this.profiles) {
+            next.add(p)
+        }
+        this.profiles = next
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+        this.notify("已复制：" + duplicated.displayName())
+    }
+
+    /** 复制文件夹：仅空壳 _Copy，置于顶层。 */
+    private func copyFolder(name: String): Unit {
+        let newName = duplicateFolderName(name, this.folders)
+        let next = ArrayList<String>()
+        next.add(newName)
+        for (folder in this.folders) {
+            next.add(folder)
+        }
+        this.folders = next
+        saveFolders(this.folders)
+        this.refreshConnRows()
+        this.notify("已复制文件夹：" + newName)
+    }
+
+    private func openMovePicker(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        this.movePickerIndex = index
+        this.movePickerOpen = true
+    }
+
+    private func applyMove(target: String): Unit {
+        let index = this.movePickerIndex
+        this.movePickerOpen = false
+        this.movePickerIndex = -1
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        this.profiles[index].group = target
+        saveProfiles(this.profiles)
+        this.refreshConnRows()
+        this.notify("已移入：" + (if (target.size > 0) { target } else { "未分组" }))
+    }
+
+    /** PC hover 概要文本（URL/拓扑/版本/OS/DB）。 */
+    private func entryHoverText(index: Int64): String {
+        if (index < 0 || index >= this.profiles.size) {
+            return ""
+        }
+        let p = this.profiles[index]
+        let scheme = if (p.tlsEnabled) { "rediss" } else { "redis" }
+        let tlsSuffix = if (p.tlsEnabled) { " · TLS" } else { "" }
+        var version = "连接后可见"
+        var osText = "连接后可见"
+        match (this.infoCache.get(p.label())) {
+            case Some(raw) =>
+                let parts = raw.split("\u{1}")
+                if (parts.size >= 1) {
+                    version = parts[0]
+                }
+                if (parts.size >= 2) {
+                    osText = parts[1]
+                }
+            case None => ()
+        }
+        let dbShown = if (this.connAlive && this.activeProfileIndex == index) { this.dbText } else { p.db.toString() }
+        let topo = if (p.topology.size > 0) { p.topology } else { "standalone" }
+        return "URL  " + scheme + "://" + p.host + ":" + p.port.toString() + "/" + p.db.toString()
+            + "\n拓扑  " + topo + tlsSuffix
+            + "\n版本  " + version
+            + "\n系统  " + osText
+            + "\nDB    " + dbShown
+    }
+
     private func createFolder(parent!: String = ""): Unit {
         this.folderEditingName = ""
         this.folderDialogParent = parent
@@ -3087,6 +3301,7 @@ class EntryView {
         this.collapsedGroups = collapsed
         saveCollapsed(this.collapsedGroups)
         this.refreshConnRows()
+        this.notify("已重命名：" + trimmed)
     }
 
     private func deleteFolder(name: String): Unit {
@@ -3113,6 +3328,7 @@ class EntryView {
         this.collapsedGroups = cols
         saveCollapsed(this.collapsedGroups)
         this.refreshConnRows()
+        this.notify("已删除文件夹：" + name)
     }
 
     private func toggleFolder(name: String): Unit {
@@ -3418,6 +3634,8 @@ class EntryView {
             onEditChange: { value => this.editText = value },
             onSaveEdit: { => this.saveEditedValue() },
             onDeleteKey: { => this.deleteSelectedKey() },
+            onDeleteKeyAt: { key: String => this.deleteKeyAt(key) },
+            onDeletePrefix: { prefix: String => this.deletePrefixAsk(prefix) },
             onToggleReadOnly: { => this.toggleReadOnly() },
             onBack: { => this.selectNav(NAV_CONN) },
             onClosePreview: { => this.clearSelectedKey() },
@@ -4341,6 +4559,106 @@ class EntryView {
 
     /** 连接列表面板：宽屏三栏与手机单栏共用同一份 props。 */
     @Builder
+    func confirmOverlay() {
+        if (this.confirmOpen) {
+            Stack(alignContent: Alignment.Center) {
+                Column()
+                    .width(100.percent)
+                    .height(100.percent)
+                    .backgroundColor(0x66000000)
+                    .onClick({ _ => this.resolveConfirm(false) })
+                Column(space: 14) {
+                    Text(this.confirmText)
+                        .fontSize(fsz(13))
+                        .fontColor(UI_TOKENS.textPrimary)
+                        .textAlign(TextAlign.Center)
+                        .maxLines(4)
+                    Row(space: 10) {
+                        Button("取消")
+                            .height(32)
+                            .fontSize(fsz(12))
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .onClick({ _ => this.resolveConfirm(false) })
+                        Button("确定")
+                            .height(32)
+                            .fontSize(fsz(12))
+                            .backgroundColor(UI_TOKENS.accent)
+                            .fontColor(0xFFFFFFFF)
+                            .onClick({ _ => this.resolveConfirm(true) })
+                    }
+                }
+                .width(280)
+                .padding(18)
+                .borderRadius(16)
+                .backgroundColor(UI_TOKENS.bgSurface)
+            }
+            .width(100.percent)
+            .height(100.percent)
+        }
+    }
+
+    @Builder
+    func moveRow(label: String, target: String) {
+        Text(label)
+            .fontSize(fsz(14))
+            .fontColor(if (target.size == 0) { UI_TOKENS.textSecondary } else { UI_TOKENS.textPrimary })
+            .width(100.percent)
+            .height(48)
+            .textAlign(TextAlign.Center)
+            .onClick({ _ => this.applyMove(target) })
+    }
+
+    @Builder
+    func movePickerOverlay() {
+        if (this.movePickerOpen) {
+            Stack(alignContent: Alignment.Bottom) {
+                Column()
+                    .width(100.percent)
+                    .height(100.percent)
+                    .backgroundColor(0x66000000)
+                    .onClick({ _ => this.movePickerOpen = false })
+                Column() {
+                    Row() {
+                        Text("取消")
+                            .fontSize(fsz(14))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .padding(left: 14, right: 14, top: 10, bottom: 10)
+                            .onClick({ _ => this.movePickerOpen = false })
+                        Text("移入文件夹")
+                            .fontSize(fsz(14))
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .layoutWeight(1)
+                            .textAlign(TextAlign.Center)
+                        Text("")
+                            .width(56)
+                    }
+                    .width(100.percent)
+                    .alignItems(VerticalAlign.Center)
+                    Scroll() {
+                        Column() {
+                            this.moveRow("未分组（顶层）", "")
+                            ForEach(this.folders,
+                                itemGenerator: { folder: String, index: Int64 => this.moveRow(folder, folder) },
+                                keyGenerator: { folder: String, index: Int64 => "mv-" + folder })
+                        }
+                        .width(100.percent)
+                    }
+                    .width(100.percent)
+                    .height(260)
+                    .scrollBar(BarState.Off)
+                }
+                .width(100.percent)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(18)
+            }
+            .width(100.percent)
+            .height(100.percent)
+        }
+    }
+
+    @Builder
     func connPaneView() {
         ConnPane(
             themeVersion: this.themeVersion,
@@ -4354,7 +4672,8 @@ class EntryView {
             onToggleFolder: { name => this.toggleFolder(name) },
             onCreateFolder: { => this.createFolder() },
             onCreateSubFolder: { name => this.createFolder(parent: name) },
-            onDeleteFolder: { name => this.deleteFolder(name) },
+            onDeleteFolder: { name: String => this.confirmThen("删除文件夹「" + name + "」？其中连接将移到未分组。", { => this.deleteFolder(name) }) },
+            onCopyFolder: { name: String => this.copyFolder(name) },
             onConnectEntry: { index =>
                 if (this.connAlive && this.activeProfileIndex == index) {
                     this.openOverview()
@@ -4366,7 +4685,11 @@ class EntryView {
                 }
             },
             onRetryEntry: { index => this.retryEntry(index) },
-            onDeleteEntry: { index => this.dropProfile(this.profiles[index]) },
+            onDeleteEntry: { index: Int64 => this.confirmThen("删除连接「" + this.profiles[index].displayName() + "」？", { => this.dropProfile(this.profiles[index]) }) },
+            onCopyEntry: { index: Int64 => this.copyEntry(index) },
+            onMoveEntry: { index: Int64 => this.openMovePicker(index) },
+            onRowSwipeActive: { active: Bool => this.connSwipeActive = active },
+            entryInfo: { index: Int64 => this.entryHoverText(index) },
             onEditEntry: { index => this.openConnEdit(index) },
             onBeginRename: { name => this.beginRename(name) },
             onCompose: { => this.openConnCreate() })
@@ -4662,6 +4985,8 @@ class EntryView {
                     this.connDialogOverlay()
                     this.folderDialogOverlay()
                     this.dbPickerOverlay()
+                    this.confirmOverlay()
+                    this.movePickerOverlay()
                     }
                     .width(100.percent)
                     .height(100.percent)
