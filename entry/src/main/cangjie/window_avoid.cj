@@ -123,12 +123,13 @@ class KeyboardHeightObserver <: Callback1Argument<UInt32> {
     }
 }
 
-/** 设置主窗口状态栏内容色：深色主题白字、浅色主题黑字（背景保持沉浸透明）。 */
-func applyStatusBarContent(dark: Bool): Unit {
+/** 设置主窗口状态栏：背景色与标题区一致，内容色深色白字、浅色黑字。 */
+func applyStatusBarContent(dark: Bool, bgColor: Int64): Unit {
     match (windowRef) {
         case Some(win) =>
             try {
                 let bar = SystemBarProperties()
+                bar.statusBarColor = argbHex(bgColor)
                 bar.statusBarContentColor = if (dark) { "#FFFFFFFF" } else { "#FF000000" }
                 win.setWindowSystemBarProperties(bar)
             } catch (err: Exception) {
@@ -136,6 +137,16 @@ func applyStatusBarContent(dark: Bool): Unit {
             }
         case None => ()
     }
+}
+
+func argbHex(argb: Int64): String {
+    return "#" + hex2((argb >> 24) & 0xFF) + hex2((argb >> 16) & 0xFF)
+        + hex2((argb >> 8) & 0xFF) + hex2(argb & 0xFF)
+}
+
+func hex2(v: Int64): String {
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "A", "B", "C", "D", "E", "F"]
+    return digits[(v >> 4) & 0xF] + digits[v & 0xF]
 }
 
 /** 从当前 ability 上下文拿主窗口：全屏布局 + 订阅键盘高度变化 + 首次读数。 */

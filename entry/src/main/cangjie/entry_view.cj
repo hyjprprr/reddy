@@ -1478,7 +1478,7 @@ class EntryView {
     private func refreshTheme(): Unit {
         applyThemeMode(this.themeMode, this.systemDark())
         this.themeVersion = this.themeVersion + 1
-        applyStatusBarContent(this.themeMode == "dark" || (this.themeMode == "system" && this.systemDark()))
+        applyStatusBarContent(this.themeMode == "dark" || (this.themeMode == "system" && this.systemDark()), UI_TOKENS.bgSurface)
     }
 
     private func themeGlyph(): String {
@@ -1513,6 +1513,23 @@ class EntryView {
             this.dockTracking = true
             return
         }
+        if (touch.touchType == TouchType.Move && this.dockTracking) {
+            // 隐藏态：一旦检测到向下滑（且以纵向为主）立即唤出 dock，
+            // 避免列表滚动把后续 Up/Cancel 吃掉导致永远唤不出。
+            if (this.phoneDock && this.dockHidden) {
+                let mdx = touch.screenX - this.dockStartX
+                let mdy = touch.screenY - this.dockStartY
+                let madx = if (mdx < 0.0) { -mdx } else { mdx }
+                let mady = if (mdy < 0.0) { -mdy } else { mdy }
+                if (mdy > 64.0 && mady > madx) {
+                    this.dockTracking = false
+                    getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
+                        this.dockHidden = false
+                    })
+                }
+            }
+            return
+        }
         if (touch.touchType == TouchType.Up && this.dockTracking) {
             this.dockTracking = false
             let dx = touch.screenX - this.dockStartX
@@ -1524,14 +1541,20 @@ class EntryView {
                     this.swipeHorizontal(if (dx < 0.0) { 1 } else { -1 })
                 }
             } else if (ady > 64.0 && this.phoneDock) {
-                // 仅从页面底部区域起手才收放 dock，避免滚动长列表误触。
-                let startY = this.dockStartY
-                let inBottom = this.rootCurHeight <= 0.0 || startY > this.rootCurHeight - 180.0
-                if (inBottom) {
-                    let hide = dy < 0.0
-                    if (hide != this.dockHidden) {
+                if (dy > 0.0) {
+                    // 下滑呼出：隐藏态下任意位置起手都生效。
+                    if (this.dockHidden) {
                         getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
-                            this.dockHidden = hide
+                            this.dockHidden = false
+                        })
+                    }
+                } else {
+                    // 上滑隐藏：仅从页面底部区域起手才收放，避免滚动长列表误触。
+                    let startY = this.dockStartY
+                    let inBottom = this.rootCurHeight <= 0.0 || startY > this.rootCurHeight - 180.0
+                    if (inBottom && !this.dockHidden) {
+                        getUIContext().animateTo(AnimateParam(duration: 280, curve: Curve.Friction), { =>
+                            this.dockHidden = true
                         })
                     }
                 }
