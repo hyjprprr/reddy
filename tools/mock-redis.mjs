@@ -17,7 +17,7 @@
  *   MOCK FRAGMENT <n>    把下一条回复拆成每次 1 字节发送，验证半包重组
  *   MOCK MOVED           下一条回复返回 MOVED 重定向，验证路由改道
  *   MOCK ASK             下一条回复返回 ASK 重定向
- *   MOCK SILENT <ms>     下一条命令不回复，用于验证超时
+ *   SUBSCRIBE / PSUBSCRIBE / UNSUBSCRIBE / PUNSUBSCRIBE / PUBLISH   简化 pub/sub\n *   MOCK KILLSUBS        断开所有订阅连接，用于验证订阅断线恢复\n *   MOCK SUBSCOUNT       返回当前订阅连接数，用于核对重连后是否重新订阅\n *   MOCK SILENT <ms>     下一条命令不回复，用于验证超时
  *   MOCK DROP            下一条命令直接断开连接，用于验证断线与重连
  *   MOCK GARBAGE         下一条回复写入非法字节，用于验证协议错误处理
  *   MOCK RESET           清除上述所有注入
@@ -89,6 +89,15 @@ const integer = (n) => Buffer.from(`:${n}\r\n`);
 const error = (s) => Buffer.from(`-${s}\r\n`);
 // 数组编码支持嵌套（CLUSTER SLOTS 是「数组套数组套数组」）
 const array = (items) => Buffer.concat([Buffer.from(`*${items.length}\r\n`), ...items.map((it) => (Array.isArray(it) ? array(it) : it))]);
+/** 简化版 pub/sub：足够验证订阅、模式订阅与断线恢复。 */
+const pubsubClients = new Set();
+function globToRegExp(pattern) {
+  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp('^' + escaped + '$');
+}
+function pubsubCount(client) {
+  return client.channels.size + client.patterns.size;
+}
 
 function hashOf(store, key) {
   const entry = store.get(key);
@@ -640,6 +649,7 @@ function handle(args, state) {
 const server = net.createServer((socket) => {
   const state = newState();
   let buffer = Buffer.alloc(0);
+  const client = { socket, channels: new Set(), patterns: new Set() };
   // MOCK_TRACE=1 时把每条命令连同连接号打出来，
   // 用来确认「这条命令到底走了哪个连接、哪个节点」
   const sid = (globalThis.__mockSid = (globalThis.__mockSid || 0) + 1);
@@ -662,6 +672,58 @@ const server = net.createServer((socket) => {
       }
       if (!parsed) return;
       buffer = parsed.rest;
+
+      const subCmd = (parsed.args[0] || '').toUpperCase();
+      if (subCmd === 'SUBSCRIBE' || subCmd === 'PSUBSCRIBE' || subCmd === 'UNSUBSCRIBE' ||
+        subCmd === 'PUNSUBSCRIBE') {
+        const isPattern = subCmd.startsWith('P');
+        const adding = !subCmd.includes('UNSUB');
+        const store = isPattern ? client.patterns : client.channels;
+        for (const name of parsed.args.slice(1)) {
+          if (adding) {
+            store.add(name);
+          } else {
+            store.delete(name);
+          }
+          pubsubClients.add(client);
+          socket.write(array([bulk(subCmd.toLowerCase()), bulk(name), integer(pubsubCount(client))]));
+        }
+        if (pubsubCount(client) === 0) {
+          pubsubClients.delete(client);
+        }
+        continue;
+      }
+      if (subCmd === 'PUBLISH') {
+        const channel = parsed.args[1] ?? '';
+        const payload = parsed.args[2] ?? '';
+        let receivers = 0;
+        for (const sub of pubsubClients) {
+          if (sub.channels.has(channel)) {
+            sub.socket.write(array([bulk('message'), bulk(channel), bulk(payload)]));
+            receivers += 1;
+          }
+          for (const pattern of sub.patterns) {
+            if (globToRegExp(pattern).test(channel)) {
+              sub.socket.write(array([bulk('pmessage'), bulk(pattern), bulk(channel), bulk(payload)]));
+              receivers += 1;
+            }
+          }
+        }
+        socket.write(integer(receivers));
+        continue;
+      }
+      if (subCmd === 'MOCK' && (parsed.args[1] || '').toUpperCase() === 'SUBSCOUNT') {
+        socket.write(integer(pubsubClients.size));
+        continue;
+      }
+      if (subCmd === 'MOCK' && (parsed.args[1] || '').toUpperCase() === 'KILLSUBS') {
+        for (const sub of pubsubClients) {
+          sub.socket.destroy();
+        }
+        pubsubClients.clear();
+        socket.write(simple('OK'));
+        continue;
+      }
 
       // 先取走上一条 MOCK 设置的注入，再执行本命令：
       // 否则 MOCK 会把自己的 +OK 也按注入规则处理，注入永远作用在错误的那一条上
@@ -718,6 +780,7 @@ const server = net.createServer((socket) => {
   });
 
   socket.on('error', () => {});
+  socket.on('close', () => pubsubClients.delete(client));
 });
 
 // 预置一组键：验证「断线重连后自动补扫」时，数据必须在重连成功之前就存在，

@@ -8,6 +8,7 @@
 
 # 本地校验脚本的临时产物（tools/verify-resp.mjs 生成，运行结束自动清理）
 /.verify
+/.cache/
 
 # ---------------------------------------------------------------------
 # 依赖与包管理
@@ -30,11 +31,13 @@ ohpm-cache/
 # IDE / 工具链缓存
 # ---------------------------------------------------------------------
 /.idea/
+/.openidea/
 *.iml
 /.hvigor/
 **/.hvigor/
 /.hvigor-build.log
 /.verify/
+/.sign/
 /.clangd
 /.clang-format
 /.clang-tidy
@@ -43,11 +46,15 @@ ohpm-cache/
 # CodeArts Doer 本地索引缓存（skills / agents 配置保留，便于团队共享）
 /.codeartsdoer/.codebase/
 /.codeartsdoer/cache.properties
+# deveco code
+/.deveco/
+/.deveco-cli/
 
 # ---------------------------------------------------------------------
 # 构建产物
 # ---------------------------------------------------------------------
 **/build/
+**/target/
 **/.preview/
 **/.test/
 **/.cxx/
@@ -72,16 +79,17 @@ ohpm-cache/
 # 提示：build-profile.json5 的 signingConfigs 中不要硬编码明文密码
 
 # ---------------------------------------------------------------------
-# OpenSpec / AI 工具链本地配置（不提交，重新 init 即可复原）
-#   openspec/           规格工作区（config.yaml、specs、changes）
-#   .codebuddy/         `openspec init` 生成的 opsx 命令与 skill
-#   .codeartsdoer/skills/openspec-*   同上的 CodeArts 版本
-# 若将来需要团队共享规格，删掉 /openspec/ 一行并保留 specs/ changes/ 即可
+# OpenSpec / AI 工具链本地配置
+#   openspec/           已入库（规格与变更记录随仓库共享）
+#   .codebuddy/         `openspec init` 生成的 opsx 命令与 skill（本地）
+#   .codeartsdoer/skills/openspec-*   同上的 CodeArts 版本（本地）
 # ---------------------------------------------------------------------
-/openspec/
 /.codebuddy/
 /.codeartsdoer/skills/openspec-*/
 /.codeartsdoer/skills/ProjectSkillStatus.txt
+
+# WorkBuddy 本地会话/记忆数据，不属于源码，不入库
+/.workbuddy/
 
 # ---------------------------------------------------------------------
 # 日志与覆盖率
@@ -102,10 +110,8 @@ desktop.ini
 *~
 
 # 数据层单测/压测的临时转译产物（可随时手删）
-/.verify-data
 /.verify-bench
 /.verify-format
-/.verify-shell
 
 # ---------------------------------------------------------------------
 # 开发期临时产物：真机控件树 dump、截图、验证脚本缓存与 lint 报告
@@ -114,6 +120,7 @@ desktop.ini
 /.tmp-artifacts/
 /.tmp-proto/
 /.tmp_edit/
+/.tmp/
 /.verify-*/
 /.cur-layout.json
 /.layout.json
@@ -128,3 +135,16 @@ desktop.ini
 
 # design/ 是开发过程截图（体积很大），本地保留作参考，不入库
 /design/
+
+**/cj_res
+**/*.cj.macrocall
+**/ability_mainability_entry.cj
+**/module_**_entry.cj
+**/IDL_Dependencies_List~
+**/build-script-cache
+/dist
+/.parked-libs
+
+# 构建期注入（entry/hvigorfile.ts 每次构建覆盖）
+/entry/src/main/resources/rawfile/build_info.json
+
