@@ -153,6 +153,12 @@ class EntryView {
     @Watch[onNavChanged]
     var nav: String = NAV_CONN
 
+    /** 宽屏导航轨滑动胶囊位置/高度（弹簧切换）。 */
+    @State
+    var navPillY: Float64 = 0.0
+    @State
+    var navPillH: Float64 = 40.0
+
     /** 宽屏三栏下连接列表的宽度（参考版 connsWidth 默认 216vp）。 */
     @State
     var connsWidth: Float64 = 216.0
@@ -1468,6 +1474,8 @@ class EntryView {
 
     public func aboutToAppear(): Unit {
         AppStorage.setOrCreate<String>("navKey", this.nav)
+        this.navPillY = this.navSlotY(this.navIndex())
+        this.navPillH = this.navItemHeight()
         // 跟随系统主题：把系统深浅色绑定进 AppStorage，再由 @StorageProp 驱动重绘。
         Environment.envProp<ColorMode>("colorMode", ColorMode.Light)
         applyFontScale(this.settingsValue(KEY_MONO_FONT))
@@ -3505,12 +3513,55 @@ class EntryView {
         this.phoneDock = width < 600.0
     }
 
+    private func navItemHeight(): Float64 {
+        return 40.0
+    }
+
+    private func navStep(): Float64 {
+        return this.navItemHeight() + 4.0
+    }
+
+    private func navIndex(): Int64 {
+        if (this.nav == NAV_CONSOLE) {
+            return 1
+        }
+        if (this.nav == NAV_PUBSUB) {
+            return 2
+        }
+        if (this.nav == NAV_SETTINGS) {
+            return 3
+        }
+        return 0
+    }
+
+    private func navSlotY(index: Int64): Float64 {
+        return Float64(index) * this.navStep()
+    }
+
     private func onNavChanged(): Unit {
         // 宽屏导航轨在主题缓存子树里，@Prop 是快照；改由 AppStorage 驱动其高亮。
         let updated = AppStorage.set<String>("navKey", this.nav)
         if (!updated) {
             AppStorage.setOrCreate<String>("navKey", this.nav)
         }
+        // 竖排胶囊两段弹簧：先拉伸覆盖旧+新跨距，再阻尼收拢到目标槽位。
+        let curY = this.navPillY
+        let curB = this.navPillY + this.navPillH
+        let tY = this.navSlotY(this.navIndex())
+        let tB = tY + this.navItemHeight()
+        let sTop = if (curY < tY) { curY } else { tY }
+        let sBot = if (curB > tB) { curB } else { tB }
+        let settle = { => getUIContext().animateTo(AnimateParam(duration: 320, curve: Curve.Friction), { =>
+            this.navPillY = tY
+            this.navPillH = this.navItemHeight()
+        }) }
+        getUIContext().animateTo(
+            AnimateParam(duration: 110, curve: Curve.FastOutSlowIn, onFinish: Some(settle)),
+            { =>
+                this.navPillY = sTop
+                this.navPillH = sBot - sTop
+            }
+        )
     }
 
     private func selectNav(key: String): Unit {
@@ -3712,14 +3763,12 @@ class EntryView {
             .fontSize(fsz(12))
             .fontColor(if (this.navActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
             .width(64)
-            .height(48)
+            .height(this.navItemHeight())
             .textAlign(TextAlign.Center)
-            .backgroundColor(if (this.navActive(key)) { UI_TOKENS.accentWash } else { UI_TOKENS.bgRail })
-            .borderRadius(12)
             .onClick({ _ => this.selectNav(key) })
     }
 
-    /** 宽屏左侧导航轨：用内置节点读 this.nav 直接高亮（避免缓存子树里 @Prop 快照）。 */
+    /** 宽屏左侧导航轨：滑动胶囊 + 内置节点按 this.nav 高亮（避免缓存子树 @Prop 快照）。 */
     @Builder
     func navRail() {
         Column() {
@@ -3727,15 +3776,25 @@ class EntryView {
                 .width(22)
                 .height(22)
                 .fillColor(UI_TOKENS.accent)
-                .margin(bottom: 20)
-            this.navRailItem("连接", NAV_CONN)
-            this.navRailItem("终端", NAV_CONSOLE)
-            this.navRailItem("订阅", NAV_PUBSUB)
-            this.navRailItem("设置", NAV_SETTINGS)
+                .margin(bottom: 14)
+            Stack(alignContent: Alignment.TopStart) {
+                Column()
+                    .width(64)
+                    .height(this.navPillH)
+                    .borderRadius(12)
+                    .backgroundColor(UI_TOKENS.accentWash)
+                    .offset(x: 0.0, y: this.navPillY)
+                Column(space: 4) {
+                    this.navRailItem("连接", NAV_CONN)
+                    this.navRailItem("终端", NAV_CONSOLE)
+                    this.navRailItem("订阅", NAV_PUBSUB)
+                    this.navRailItem("设置", NAV_SETTINGS)
+                }
+            }
         }
         .width(if (this.wideFlag) { 96.0 } else { 88.0 })
         .height(100.percent)
-        .padding(top: 18, bottom: 18)
+        .padding(top: 12, bottom: 12)
         .backgroundColor(UI_TOKENS.bgRail)
         .alignItems(HorizontalAlign.Center)
     }
