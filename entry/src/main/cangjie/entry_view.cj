@@ -4,6 +4,7 @@ import kit.ArkUI.*
 import kit.AbilityKit.Want
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.arkui.state_macro_manage.*
+import ohos.arkui.state_management.AppStorage
 import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
 import ohos_app_cangjie_entry.ui.ConnPane
 import ohos_app_cangjie_entry.ui.FloatField
@@ -149,6 +150,7 @@ func prettyGroupReply(reply: String): ArrayList<String> {
 @Component
 class EntryView {
     @State
+    @Watch[onNavChanged]
     var nav: String = NAV_CONN
 
     /** 宽屏三栏下连接列表的宽度（参考版 connsWidth 默认 216vp）。 */
@@ -1465,6 +1467,7 @@ class EntryView {
     }
 
     public func aboutToAppear(): Unit {
+        AppStorage.setOrCreate<String>("navKey", this.nav)
         // 跟随系统主题：把系统深浅色绑定进 AppStorage，再由 @StorageProp 驱动重绘。
         Environment.envProp<ColorMode>("colorMode", ColorMode.Light)
         applyFontScale(this.settingsValue(KEY_MONO_FONT))
@@ -3502,6 +3505,14 @@ class EntryView {
         this.phoneDock = width < 600.0
     }
 
+    private func onNavChanged(): Unit {
+        // 宽屏导航轨在主题缓存子树里，@Prop 是快照；改由 AppStorage 驱动其高亮。
+        let updated = AppStorage.set<String>("navKey", this.nav)
+        if (!updated) {
+            AppStorage.setOrCreate<String>("navKey", this.nav)
+        }
+    }
+
     private func selectNav(key: String): Unit {
         this.nav = key
         let plan = planFor(this.widthVp, this.shellScreen())
@@ -3686,6 +3697,47 @@ class EntryView {
             return base + this.layoutSuffix()
         }
         return navTitle(this.nav)
+    }
+
+    private func navActive(key: String): Bool {
+        if (key == NAV_CONN) {
+            return this.nav == NAV_CONN || this.nav == NAV_KEYS
+        }
+        return this.nav == key
+    }
+
+    @Builder
+    func navRailItem(label: String, key: String) {
+        Text(label)
+            .fontSize(fsz(12))
+            .fontColor(if (this.navActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
+            .width(64)
+            .height(48)
+            .textAlign(TextAlign.Center)
+            .backgroundColor(if (this.navActive(key)) { UI_TOKENS.accentWash } else { UI_TOKENS.bgRail })
+            .borderRadius(12)
+            .onClick({ _ => this.selectNav(key) })
+    }
+
+    /** 宽屏左侧导航轨：用内置节点读 this.nav 直接高亮（避免缓存子树里 @Prop 快照）。 */
+    @Builder
+    func navRail() {
+        Column() {
+            Image(BRAND_MARK_URI)
+                .width(22)
+                .height(22)
+                .fillColor(UI_TOKENS.accent)
+                .margin(bottom: 20)
+            this.navRailItem("连接", NAV_CONN)
+            this.navRailItem("终端", NAV_CONSOLE)
+            this.navRailItem("订阅", NAV_PUBSUB)
+            this.navRailItem("设置", NAV_SETTINGS)
+        }
+        .width(if (this.wideFlag) { 96.0 } else { 88.0 })
+        .height(100.percent)
+        .padding(top: 18, bottom: 18)
+        .backgroundColor(UI_TOKENS.bgRail)
+        .alignItems(HorizontalAlign.Center)
     }
 
     @Builder
@@ -4747,7 +4799,7 @@ class EntryView {
             Row() {
                 // ---- 左侧导航轨（宽屏） ----
                 if (!this.phoneDock) {
-                    NavRail(themeVersion: this.themeVersion, nav: this.nav, onSelect: { key => this.selectNav(key) }, wide: this.wideFlag)
+                    this.navRail()
                 }
 
                 // ---- 右侧主区 ----

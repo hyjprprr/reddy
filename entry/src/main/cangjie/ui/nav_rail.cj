@@ -1,4 +1,4 @@
-package ohos_app_cangjie_entry.ui
+﻿package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
@@ -19,8 +19,12 @@ public class NavRail {
     @Prop
     var wide: Bool
 
+    /** 当前选中入口：由 AppStorage 驱动，规避主题缓存子树里 @Prop 快照不更新。 */
+    @StorageProp["navKey"]
+    let navKey: String = "conn"
+
     private func connActive(): Bool {
-        return this.nav == "conn" || this.nav == "keys"
+        return this.navKey == "conn" || this.navKey == "keys"
     }
 
     func build() {
@@ -36,22 +40,22 @@ public class NavRail {
             }
             .width(64)
             Column() {
-                NavItem(themeVersion: this.themeVersion, label: "终端", active: this.nav == "console", onSelect: { => this.onSelect("console") })
+                NavItem(themeVersion: this.themeVersion, label: "终端", active: this.navKey == "console", onSelect: { => this.onSelect("console") })
             }
             .width(64)
             .margin(top: 6)
             Column() {
-                NavItem(themeVersion: this.themeVersion, label: "订阅", active: this.nav == "pubsub", onSelect: { => this.onSelect("pubsub") })
+                NavItem(themeVersion: this.themeVersion, label: "订阅", active: this.navKey == "pubsub", onSelect: { => this.onSelect("pubsub") })
             }
             .width(64)
             .margin(top: 6)
             Column() {
-                NavItem(themeVersion: this.themeVersion, label: "设置", active: this.nav == "settings", onSelect: { => this.onSelect("settings") })
+                NavItem(themeVersion: this.themeVersion, label: "设置", active: this.navKey == "settings", onSelect: { => this.onSelect("settings") })
             }
             .width(64)
             .margin(top: 6)
         }
-        .width(if (this.wide) { 140.0 } else { 88.0 })
+        .width(if (this.wide) { 96.0 } else { 88.0 })
         .height(100.percent)
         .padding(top: 18, right: 0, bottom: 18, left: 0)
         .backgroundColor(UI_TOKENS.bgRail)
