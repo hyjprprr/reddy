@@ -1048,12 +1048,26 @@ class EntryView {
         this.stateText = "已连接 ${parts[1]}"
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         this.composingForm = false
-        let profile = ConnProfile(this.connName, this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
-            this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
-        this.profiles = upsertProfile(this.profiles, profile)
+        if (this.connectingIndex >= 0 && this.connectingIndex < this.profiles.size) {
+            // 从列表建连：就地更新该档案（保留名称与位置），不按地址 upsert。
+            let target = this.profiles[this.connectingIndex]
+            target.host = this.host.trimAscii()
+            target.port = parsePortText(this.port)
+            target.db = parseCount(this.dbText)
+            target.password = this.password
+            target.topology = this.connMode
+            target.tlsEnabled = this.tlsEnabled
+            target.masterName = this.masterName
+            this.activeProfileIndex = this.connectingIndex
+            this.connectingIndex = -1
+        } else {
+            let profile = ConnProfile(this.connName, this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
+                this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
+            this.profiles = upsertProfile(this.profiles, profile)
+            this.syncActiveProfileIndex()
+        }
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
-        this.syncActiveProfileIndex()
         this.loadServerInfo()
         this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
         this.ensureTick()
@@ -1072,6 +1086,7 @@ class EntryView {
         this.pubsub.close()
         this.connAlive = false
         this.activeProfileIndex = -1
+        this.connectingIndex = -1
         this.stateText = "未连接"
         this.detailText = ""
         this.serverLines = ArrayList<String>()
@@ -3457,6 +3472,9 @@ class EntryView {
     @State
     var activeProfileIndex: Int64 = -1
 
+    /** 从列表点连接时记录的被连接档案下标；建连成功后就地更新该档案，避免按地址误合并复制品。 */
+    private var connectingIndex: Int64 = -1
+
     /** 按当前表单地址回填 activeProfileIndex，供连接页高亮承载会话的那一行。 */
     private func syncActiveProfileIndex(): Unit {
         let host = this.host.trimAscii()
@@ -4002,6 +4020,7 @@ class EntryView {
     /** 打开「新建连接」弹窗。 */
     private func openConnCreate(): Unit {
         this.connEditingIndex = -1
+        this.connectingIndex = -1
         this.connName = ""
         this.composingForm = true
     }
@@ -4011,6 +4030,7 @@ class EntryView {
         if (index < 0 || index >= this.profiles.size) {
             return
         }
+        this.connectingIndex = -1
         this.connEditingIndex = index
         this.applyProfile(this.profiles[index])
         this.connName = this.profiles[index].name
@@ -4824,6 +4844,7 @@ class EntryView {
                         this.openOverview()
                     } else {
                         this.activeProfileIndex = index
+                        this.connectingIndex = index
                         this.loadAndConnect(this.profiles[index])
                         // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
                         this.openOverview()
