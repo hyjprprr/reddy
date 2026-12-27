@@ -243,7 +243,7 @@ class EntryView {
     var keyTypes: ArrayList<String> = ArrayList<String>()
 
     @State
-    var keyMode: String = "list"
+    var keyMode: String = "tree"
 
     @State
     var treeItems: ArrayList<KeyTreeRow> = ArrayList<KeyTreeRow>()
