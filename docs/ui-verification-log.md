@@ -997,3 +997,25 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - 仅剩 medium：dock 无毛玻璃（绑定未暴露 backgroundBlurStyle，已知限制）。
 - **12 页逐页叠图收尾**：连接/概览/键/值/终端/订阅/设置(常规/诊断/日志/反馈/关于) 全部过一遍；high/medium 实质清零，剩余均为：dock 毛玻璃（限制）、窄屏省略号、状态/内容动态差异、compare 工具误判。
 - 验证：devecocli build 通过；各页实机截图存档核对。
+
+## 71. 连接/键交互集成走查 + 10 万键压测（6.2 / 6.3，2026-12-28）
+
+- 6.2 实机逐项走查通过（用户确认）：连接页左滑/长按/右键/hover/复制/移入文件夹/删除确认/toast 与键页左滑删除、树前缀批量删除均可用。
+- 6.3 在 Mate 80 Pro Max 模拟器（127.0.0.1:5557，HarmonyOS 7.0.0）走查 10 万键压测：
+  - 修复模拟器启动崩溃：`applyStatusBarContent` 的 `setWindowSystemBarProperties` 在 x86_64 模拟器 strlen 段错误（真机正常），模拟器跳过状态栏 FFI 设置。
+  - 修复 `db375c1` 强制树模式覆盖压力演示：`runStressDemo` 在 `switchConnTab/selectNav` 之后设置 `keyMode = "list"`，10 万键分页列表恢复显示（首屏 300 行）。
+  - 手势禁用：KeyPane 新增 `stressMode`，压力模式下左滑被吞（不展开删除、不误触选中），压力键页禁用页面横滑；纵向滚动保持正常。
+  - 修复压测树模式空白：`currentKeyRows` 在 `stressActive` 时只取已加载页（`stressLoadedRows`），避免重建时一次铺 10 万行；`toggleKeyMode` 切树时与 `loadStressPage` 追加页后按已加载行重算 `treeItems`。
+  - 走查结果：首屏 300 行纵向滑动流畅；「继续加载」300→600 无卡顿；左右滑不翻页/不误选；切树模式显示 6 个顶层分组（各 50，随加载更多刷新为 100），展开/收起正常，切回列表仍为 600 行；无崩溃。
+  - 文案修正：键页模式切换按钮改为显示当前模式（列表模式显示「列表」、树模式显示「树」）。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` Smoke PASS。
+
+## 72. PC 2in1 模拟器运行时兼容、默认悬浮窗与弹窗宽度（2026-12-28）
+
+- **MateBook Pro 2in1 模拟器缺系统 cjsdk**：镜像无 `/system/lib64/platformsdk/cjsdk`，纯仓颉入口启动失败（`load library failed: libcangjie-runtime.so` / `libohos.data.preferences.so`），且独缺 `libutf16string.z.so`（缺它在 `dlopen_impl` 段错误）。
+  - 新增 `tools/stage-emulator-cjsdk.mjs` 从 phone 镜像 `system.img` 提取 cjsdk + `libutf16string.z.so` 缓存到 `.cache/emulator-cjsdk/x86_64`；`tools/build-abi.ps1` 新增 `-Abi x86_64 -EmulatorRuntime`（可 `-PhoneSystemImage`）构建时暂放 `entry/libs/x86_64/runtime`、结束自动清理并归档 `dist/reddy-<version>-x86_64-emulator.hap`。
+  - 验证：2in1 启动至 `first frame`；带 runtime 的包在已有系统 cjsdk 的 Mate 80 模拟器也正常启动（系统运行时优先，兜底不冲突）；默认 arm64 产物无 `runtime/` 条目。
+- **PC/2in1 默认悬浮窗**：`module.json5` 配置窗口 metadata（1200×800vp 居中、`isMaximize=false`、`supportWindowModeInFreeMultiWindow=floating,fullscreen`、显式 `supportWindowMode`）；`window_avoid.cj` 在 2in1 启动阶段跳过 `setWindowLayoutFullScreen`（避免触发 WMS 先最大化再还原）。冷启动日志直接 `windowMode:102`（floating），无 `maximizeFromScene`/`recover`，截图确认首帧即悬浮窗。
+- **新建连接/文件夹弹窗宽度**：原 `.width(92.percent)` 相对整个窗口，PC 1200vp 悬浮窗下约 1104vp 过宽；对齐参考版 `W_DIALOG_MEDIUM=400vp` / `W_DIALOG_SMALL=320vp`，加 `.constraintSize(maxWidth: 400)` / `maxWidth: 320`（窄屏仍按 92%/86% 收缩）。
+- **待续（WIP，未入库）**：PC 右键菜单与 hover tooltip 复测异常。已定位 onMouse/onHover 事件本身能触发（实测 hover=true、右键 Press/Release），但 `.bindPopup(show=hoverIndex)` 会引起 hover 反复 true/false 循环导致浮层不显示；右键当前仅打开行内动作条而非鼠标处菜单。计划改为 ConnPane 内自定义 overlay 菜单/浮层；部分实验改动已回退，未提交。
+- 验证：`devecocli build` / `tools/build-abi.ps1` 通过（x86_64-emulator 与 arm64-v8a）。

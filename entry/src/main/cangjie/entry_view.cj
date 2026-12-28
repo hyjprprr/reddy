@@ -1239,8 +1239,31 @@ class EntryView {
         return out
     }
 
+    private func stressLoadedRows(): Array<KeyRow> {
+        let out = ArrayList<KeyRow>()
+        var i: Int64 = 0
+        while (i < this.stressOffset && i < this.stressRows.size) {
+            out.add(this.stressRows[i])
+            i += 1
+        }
+        return out.toArray()
+    }
+
     private func currentKeyRows(): Array<KeyRow> {
         let needle = this.scanPattern.trimAscii()
+        if (this.stressActive) {
+            let loaded = this.stressLoadedRows()
+            if (hasWildcard(needle)) {
+                return loaded
+            }
+            let matched = ArrayList<KeyRow>()
+            for (row in loaded) {
+                if (row.key.contains(needle)) {
+                    matched.add(row)
+                }
+            }
+            return matched.toArray()
+        }
         let filtered = if (hasWildcard(needle)) { this.keyModel.filteredBy("") } else { this.keyModel.filteredBy(needle) }
         return filtered.all()
     }
@@ -1256,6 +1279,9 @@ class EntryView {
 
     private func toggleKeyMode(): Unit {
         this.keyMode = if (this.keyMode == "tree") { "list" } else { "tree" }
+        if (this.keyMode == "tree") {
+            this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+        }
     }
 
     private func reloadHistory(): Unit {
@@ -1633,6 +1659,9 @@ class EntryView {
         if (this.nav == NAV_KEYS && this.selectedKey.size > 0) {
             return
         }
+        if (this.stressActive && this.nav == NAV_KEYS) {
+            return
+        }
         if (dir > 0) {
             this.swipeForward()
         } else {
@@ -1916,7 +1945,6 @@ class EntryView {
     private func runStressDemo(): Unit {
         this.keyModel.reset()
         this.keyModel.generateDemo(100000)
-        this.keyMode = "list"
         this.selectedKey = ""
         this.scanError = ""
         this.scanCursor = "0"
@@ -1930,6 +1958,7 @@ class EntryView {
         this.diagStatus = "已载入 10 万键演示数据，切到「键」页分页滚动查看"
         this.switchConnTab("keys")
         this.selectNav(NAV_KEYS)
+        this.keyMode = "list"
     }
 
     /** 追加一页演示键到列表（避免一次性渲染 10 万行卡死）。 */
@@ -1962,6 +1991,9 @@ class EntryView {
         this.hasMoreKeys = end < this.stressRows.size
         this.keys = merged
         this.keyTypes = mergedTypes
+        if (this.keyMode == "tree") {
+            this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+        }
     }
 
 
@@ -3679,6 +3711,7 @@ class EntryView {
             treeItems: this.treeItems,
             expanded: this.expandedKeys,
             keyMode: this.keyMode,
+            stressMode: this.stressActive,
             scanPattern: this.scanPattern,
             selectedKey: this.selectedKey,
             previewType: this.previewType,
@@ -4253,6 +4286,7 @@ class EntryView {
             .margin(top: 4)
         }
         .width(92.percent)
+        .constraintSize(maxWidth: 400)
         .padding(top: 18, right: 16, bottom: 18, left: 16)
         .backgroundColor(UI_TOKENS.bgSurface)
         .borderRadius(22)
@@ -4293,6 +4327,7 @@ class EntryView {
             .margin(top: 4)
         }
         .width(86.percent)
+        .constraintSize(maxWidth: 320)
         .padding(top: 18, right: 16, bottom: 18, left: 16)
         .backgroundColor(UI_TOKENS.bgSurface)
         .borderRadius(22)
