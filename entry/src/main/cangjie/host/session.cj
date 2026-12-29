@@ -36,6 +36,8 @@ class SessionSlot {
     var sink: ?SessionSink = None
     private let stateEvents = ArrayList<SessionStateEvent>()
     private let eventMutex = Mutex()
+    /** 同一会话的打开/关闭与命令执行串行化（TLS 的 stdx 流不是线程安全的，并发读写会导致 TLS failed to read data）。 */
+    let cmdMutex = Mutex()
 
     /**
      * 状态事件先入队（供拉取兜底），再投递给宿主注入的 SessionSink。
@@ -116,9 +118,15 @@ func releaseClient(slot: SessionSlot): Unit {
     }
 }
 
-func closeSlot(slot: SessionSlot): Unit {
+func closeSlotLocked(slot: SessionSlot): Unit {
     releaseClient(slot)
     setSessionState(slot, "idle", "", "")
+}
+
+func closeSlot(slot: SessionSlot): Unit {
+    synchronized(slot.cmdMutex) {
+        closeSlotLocked(slot)
+    }
 }
 
 /** 前端在 open 之前挂好事件出口；slot 不存在则创建，保证能收到「连接中」事件。 */
@@ -160,10 +168,9 @@ func selectDb(client: UnifiedRedisClient, db: Int64): Unit {
     }
 }
 
-public func openSession(id: String, host: String, port: UInt16, credential: String, db: Int64, timeoutMs: Int64,
-    tlsConfig: ?TlsClientConfig): String {
-    let slot = getOrCreateSlot(id)
-    closeSlot(slot)
+func openStandaloneLocked(slot: SessionSlot, host: String, port: UInt16, credential: String, db: Int64,
+    timeoutMs: Int64, tlsConfig: ?TlsClientConfig): String {
+    closeSlotLocked(slot)
     slot.mode = "standalone"
     slot.host = host
     slot.port = port
@@ -199,75 +206,98 @@ public func openSession(id: String, host: String, port: UInt16, credential: Stri
     }
 }
 
+func openSentinelLocked(slot: SessionSlot, mode: String, host: String, port: UInt16, masterName: String,
+    credential: String, db: Int64, tlsConfig: ?TlsClientConfig): String {
+    closeSlotLocked(slot)
+    slot.mode = mode
+    slot.host = host
+    slot.port = port
+    slot.credential = credential
+    slot.tlsConfig = tlsConfig
+    setSessionState(slot, "connecting", "", "")
+    try {
+        let hosts = ArrayList<HostAndPort>()
+        hosts.add(HostAndPort(host, port))
+        let builder = SentinelRedisClientBuilder.builder(masterName)
+        builder.addSentinelHostAndPorts(hosts.toArray())
+        if (credential.size > 0) {
+            builder.masterPassword(credential)
+        }
+        if (let Some(tls) <- tlsConfig) {
+            builder.tlsEnabled(true)
+            builder.tlsClientConfig(tls)
+        }
+        let client: RedisClient = builder.build()
+        slot.client = Some(client)
+        client.ping()
+        if (db > 0) {
+            selectDb(client, db)
+        }
+        setSessionState(slot, "connected", "", "")
+        return slot.state
+    } catch (err: Exception) {
+        releaseClient(slot)
+        setSessionState(slot, "failed", "connect_failed", err.message)
+        throw err
+    }
+}
+
+func openClusterLocked(slot: SessionSlot, mode: String, host: String, port: UInt16,
+    credential: String, tlsConfig: ?TlsClientConfig): String {
+    closeSlotLocked(slot)
+    slot.mode = mode
+    slot.host = host
+    slot.port = port
+    slot.credential = credential
+    slot.tlsConfig = tlsConfig
+    setSessionState(slot, "connecting", "", "")
+    try {
+        let builder = ClusterRedisClientBuilder.builder()
+        builder.addClusterHostAndPort(host, port)
+        if (credential.size > 0) {
+            builder.password(credential)
+        }
+        if (let Some(tls) <- tlsConfig) {
+            builder.tlsEnabled(true)
+            builder.tlsClientConfig(tls)
+        }
+        let client: ClusterRedisClient = builder.build()
+        slot.client = Some(client)
+        client.ping()
+        setSessionState(slot, "connected", "", "")
+        return slot.state
+    } catch (err: Exception) {
+        releaseClient(slot)
+        setSessionState(slot, "failed", "connect_failed", err.message)
+        throw err
+    }
+}
+
+public func openSession(id: String, host: String, port: UInt16, credential: String, db: Int64, timeoutMs: Int64,
+    tlsConfig: ?TlsClientConfig): String {
+    let slot = getOrCreateSlot(id)
+    var state = ""
+    synchronized(slot.cmdMutex) {
+        state = openStandaloneLocked(slot, host, port, credential, db, timeoutMs, tlsConfig)
+    }
+    return state
+}
+
 public func openSessionMode(id: String, mode: String, host: String, port: UInt16, masterName: String, credential: String,
     db: Int64, timeoutMs: Int64, tlsConfig: ?TlsClientConfig): String {
+    let slot = getOrCreateSlot(id)
     let topology = normalizeTopology(mode)
-    if (topology == "sentinel") {
-        let slot = getOrCreateSlot(id)
-        closeSlot(slot)
-        slot.mode = mode
-        slot.host = host
-        slot.port = port
-        slot.credential = credential
-        slot.tlsConfig = tlsConfig
-        setSessionState(slot, "connecting", "", "")
-        try {
-            let hosts = ArrayList<HostAndPort>()
-            hosts.add(HostAndPort(host, port))
-            let builder = SentinelRedisClientBuilder.builder(masterName)
-            builder.addSentinelHostAndPorts(hosts.toArray())
-            if (credential.size > 0) {
-                builder.masterPassword(credential)
-            }
-            if (let Some(tls) <- tlsConfig) {
-                builder.tlsEnabled(true)
-                builder.tlsClientConfig(tls)
-            }
-            let client: RedisClient = builder.build()
-            slot.client = Some(client)
-            client.ping()
-            if (db > 0) {
-                selectDb(client, db)
-            }
-            setSessionState(slot, "connected", "", "")
-            return slot.state
-        } catch (err: Exception) {
-            releaseClient(slot)
-            setSessionState(slot, "failed", "connect_failed", err.message)
-            throw err
+    var state = ""
+    synchronized(slot.cmdMutex) {
+        if (topology == "sentinel") {
+            state = openSentinelLocked(slot, mode, host, port, masterName, credential, db, tlsConfig)
+        } else if (topology == "cluster") {
+            state = openClusterLocked(slot, mode, host, port, credential, tlsConfig)
+        } else {
+            state = openStandaloneLocked(slot, host, port, credential, db, timeoutMs, tlsConfig)
         }
     }
-    if (topology == "cluster") {
-        let slot = getOrCreateSlot(id)
-        closeSlot(slot)
-        slot.mode = mode
-        slot.host = host
-        slot.port = port
-        slot.credential = credential
-        slot.tlsConfig = tlsConfig
-        setSessionState(slot, "connecting", "", "")
-        try {
-            let builder = ClusterRedisClientBuilder.builder()
-            builder.addClusterHostAndPort(host, port)
-            if (credential.size > 0) {
-                builder.password(credential)
-            }
-            if (let Some(tls) <- tlsConfig) {
-                builder.tlsEnabled(true)
-                builder.tlsClientConfig(tls)
-            }
-            let client: ClusterRedisClient = builder.build()
-            slot.client = Some(client)
-            client.ping()
-            setSessionState(slot, "connected", "", "")
-            return slot.state
-        } catch (err: Exception) {
-            releaseClient(slot)
-            setSessionState(slot, "failed", "connect_failed", err.message)
-            throw err
-        }
-    }
-    return openSession(id, host, port, credential, db, timeoutMs, tlsConfig)
+    return state
 }
 
 func requireSlot(id: String): SessionSlot {
@@ -287,30 +317,37 @@ public func requireClient(id: String): UnifiedRedisClient {
 
 public func executeOnSession(id: String, commandName: String, args: Array<String>, timeoutMs: Int64): (String, String) {
     let slot = requireSlot(id)
-    let client = requireClient(id)
-    if (slot.readOnly && isWriteCommand(commandName)) {
-        throw ReadOnlyViolationException(commandName)
+    var outType = ""
+    var outText = ""
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        if (slot.readOnly && isWriteCommand(commandName)) {
+            throw ReadOnlyViolationException(commandName)
+        }
+        if (commandName.size == 0) {
+            throw RedisException("empty command name")
+        }
+        let commandArgs = CommandArgs()
+        for (arg in args) {
+            commandArgs.add(arg)
+        }
+        let command = match (resolveCommandType(commandName)) {
+            case Some(found) => RedisCommand(found, commandArgs)
+            case None => RedisCommand(commandName, commandArgs)
+        }
+        let executor = client.getCommandExecutor()
+        if (timeoutMs > 0) {
+            executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+        }
+        let reply = executor.executeCommand(command)
+        match (reply) {
+            case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
+            case _ =>
+                outType = reply.getType().toString()
+                outText = reply.toString()
+        }
     }
-    if (commandName.size == 0) {
-        throw RedisException("empty command name")
-    }
-    let commandArgs = CommandArgs()
-    for (arg in args) {
-        commandArgs.add(arg)
-    }
-    let command = match (resolveCommandType(commandName)) {
-        case Some(found) => RedisCommand(found, commandArgs)
-        case None => RedisCommand(commandName, commandArgs)
-    }
-    let executor = client.getCommandExecutor()
-    if (timeoutMs > 0) {
-        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
-    }
-    let reply = executor.executeCommand(command)
-    match (reply) {
-        case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
-        case _ => (reply.getType().toString(), reply.toString())
-    }
+    return (outType, outText)
 }
 
 /**
@@ -319,30 +356,34 @@ public func executeOnSession(id: String, commandName: String, args: Array<String
  */
 public func executeArrayOnSession(id: String, commandName: String, args: Array<String>, timeoutMs: Int64): Array<String> {
     let slot = requireSlot(id)
-    let client = requireClient(id)
-    if (slot.readOnly && isWriteCommand(commandName)) {
-        throw ReadOnlyViolationException(commandName)
+    var out = Array<String>()
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        if (slot.readOnly && isWriteCommand(commandName)) {
+            throw ReadOnlyViolationException(commandName)
+        }
+        if (commandName.size == 0) {
+            throw RedisException("empty command name")
+        }
+        let commandArgs = CommandArgs()
+        for (arg in args) {
+            commandArgs.add(arg)
+        }
+        let command = match (resolveCommandType(commandName)) {
+            case Some(found) => RedisCommand(found, commandArgs)
+            case None => RedisCommand(commandName, commandArgs)
+        }
+        let executor = client.getCommandExecutor()
+        if (timeoutMs > 0) {
+            executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+        }
+        let reply = executor.executeCommand(command)
+        match (reply) {
+            case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
+            case _ => out = flattenReplyStrings(reply)
+        }
     }
-    if (commandName.size == 0) {
-        throw RedisException("empty command name")
-    }
-    let commandArgs = CommandArgs()
-    for (arg in args) {
-        commandArgs.add(arg)
-    }
-    let command = match (resolveCommandType(commandName)) {
-        case Some(found) => RedisCommand(found, commandArgs)
-        case None => RedisCommand(commandName, commandArgs)
-    }
-    let executor = client.getCommandExecutor()
-    if (timeoutMs > 0) {
-        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
-    }
-    let reply = executor.executeCommand(command)
-    match (reply) {
-        case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
-        case _ => flattenReplyStrings(reply)
-    }
+    return out
 }
 
 func flattenReplyStrings(message: RedisMessage): Array<String> {
@@ -368,44 +409,50 @@ func flattenReplyStrings(message: RedisMessage): Array<String> {
 }
 
 public func scanOnSession(id: String, cursor: String, count: Int64, pattern: String, timeoutMs: Int64): (String, Array<String>) {
-    let client = requireClient(id)
-    let commandArgs = CommandArgs()
-    commandArgs.add(cursor)
-    commandArgs.add("COUNT")
-    commandArgs.add(count)
-    if (pattern.size > 0) {
-        commandArgs.add("MATCH")
-        commandArgs.add(pattern)
-    }
-    let executor = client.getCommandExecutor()
-    if (timeoutMs > 0) {
-        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
-    }
-    let reply = executor.executeCommand(RedisCommand(CommandType.SCAN, commandArgs))
-    match (reply) {
-        case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
-        case arr: ArraysRedisMessage =>
-            let children = match (arr.getValue()) {
-                case Some(list) => list
-                case None => throw RedisException("empty SCAN reply")
-            }
-            if (children.size < 2) {
-                throw RedisException("malformed SCAN reply")
-            }
-            let nextCursor = children[0].toString()
-            let keys = ArrayList<String>()
-            match (children[1]) {
-                case keysArray: ArraysRedisMessage =>
-                    if (let Some(list) <- keysArray.getValue()) {
-                        for (item in list) {
-                            keys.add(item.toString())
+    let slot = requireSlot(id)
+    var nextCursor = ""
+    var keys = Array<String>()
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        let commandArgs = CommandArgs()
+        commandArgs.add(cursor)
+        commandArgs.add("COUNT")
+        commandArgs.add(count)
+        if (pattern.size > 0) {
+            commandArgs.add("MATCH")
+            commandArgs.add(pattern)
+        }
+        let executor = client.getCommandExecutor()
+        if (timeoutMs > 0) {
+            executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+        }
+        let reply = executor.executeCommand(RedisCommand(CommandType.SCAN, commandArgs))
+        match (reply) {
+            case err: ErrorRedisMessage => throw RedisServerReplyException(err.getValue())
+            case arr: ArraysRedisMessage =>
+                let children = match (arr.getValue()) {
+                    case Some(list) => list
+                    case None => throw RedisException("empty SCAN reply")
+                }
+                if (children.size < 2) {
+                    throw RedisException("malformed SCAN reply")
+                }
+                nextCursor = children[0].toString()
+                let found = ArrayList<String>()
+                match (children[1]) {
+                    case keysArray: ArraysRedisMessage =>
+                        if (let Some(list) <- keysArray.getValue()) {
+                            for (item in list) {
+                                found.add(item.toString())
+                            }
                         }
-                    }
-                case _ => ()
-            }
-            return (nextCursor, keys.toArray())
-        case _ => throw RedisException("malformed SCAN reply")
+                    case _ => ()
+                }
+                keys = found.toArray()
+            case _ => throw RedisException("malformed SCAN reply")
+        }
     }
+    return (nextCursor, keys)
 }
 
 /** 从 `CLUSTER NODES` 文本里挑出所有主节点的地址。 */
@@ -524,9 +571,11 @@ public func scanAllOnSession(id: String, pattern: String, count: Int64, timeoutM
         }
         return result.toArray()
     }
-    let client = requireClient(id)
-    let nodesReply = executeRaw(client, CommandType.CLUSTER, singleArg("NODES"), timeoutMs)
-    let masters = clusterMasterAddresses(nodesReply.toString())
+    var nodesText = ""
+    synchronized(slot.cmdMutex) {
+        nodesText = executeRaw(requireClient(id), CommandType.CLUSTER, singleArg("NODES"), timeoutMs).toString()
+    }
+    let masters = clusterMasterAddresses(nodesText)
     let seen = HashMap<String, Bool>()
     for (master in masters) {
         let temp = openTempClient(slot, master.host, master.port)
@@ -559,14 +608,20 @@ func scanStreamKeysOnSession(id: String, count: Int64, timeoutMs: Int64): Array<
     }
     let result = ArrayList<String>()
     if (slot.mode != "cluster") {
-        for (key in scanStreamKeysWithClient(requireClient(id), batch, timeoutMs)) {
+        var scanned = Array<String>()
+        synchronized(slot.cmdMutex) {
+            scanned = scanStreamKeysWithClient(requireClient(id), batch, timeoutMs)
+        }
+        for (key in scanned) {
             result.add(key)
         }
         return result.toArray()
     }
-    let client = requireClient(id)
-    let nodesReply = executeRaw(client, CommandType.CLUSTER, singleArg("NODES"), timeoutMs)
-    let masters = clusterMasterAddresses(nodesReply.toString())
+    var nodesText = ""
+    synchronized(slot.cmdMutex) {
+        nodesText = executeRaw(requireClient(id), CommandType.CLUSTER, singleArg("NODES"), timeoutMs).toString()
+    }
+    let masters = clusterMasterAddresses(nodesText)
     let seen = HashMap<String, Bool>()
     for (master in masters) {
         let temp = openTempClient(slot, master.host, master.port)
@@ -677,26 +732,29 @@ public class StreamKeyStat {
 
 /** 扫 stream key 并顺带取 XLEN / XINFO GROUPS 摘要，供选择器直接展示。 */
 public func streamKeyStatsOnSession(id: String, count: Int64, timeoutMs: Int64): Array<StreamKeyStat> {
+    let slot = requireSlot(id)
     let names = scanStreamKeysOnSession(id, count, timeoutMs)
-    let client = requireClient(id)
     let result = ArrayList<StreamKeyStat>()
-    for (name in names) {
-        var len: Int64 = 0
-        try {
-            len = Int64.parse(executeRaw(client, CommandType.XLEN, singleArg(name), timeoutMs).toString())
-        } catch (err: Exception) {
-            len = 0
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        for (name in names) {
+            var len: Int64 = 0
+            try {
+                len = Int64.parse(executeRaw(client, CommandType.XLEN, singleArg(name), timeoutMs).toString())
+            } catch (err: Exception) {
+                len = 0
+            }
+            var groups: Int64 = 0
+            try {
+                let groupArgs = CommandArgs()
+                groupArgs.add("GROUPS")
+                groupArgs.add(name)
+                groups = replyArraySize(executeRaw(client, CommandType.XINFO, groupArgs, timeoutMs))
+            } catch (err: Exception) {
+                groups = 0
+            }
+            result.add(StreamKeyStat(name, len, groups))
         }
-        var groups: Int64 = 0
-        try {
-            let groupArgs = CommandArgs()
-            groupArgs.add("GROUPS")
-            groupArgs.add(name)
-            groups = replyArraySize(executeRaw(client, CommandType.XINFO, groupArgs, timeoutMs))
-        } catch (err: Exception) {
-            groups = 0
-        }
-        result.add(StreamKeyStat(name, len, groups))
     }
     return result.toArray()
 }
@@ -704,7 +762,7 @@ public func streamKeyStatsOnSession(id: String, count: Int64, timeoutMs: Int64):
 /** XRANGE 原始条目：id + 字段对，供 Stream 工作台时间线使用。 */
 public func streamEntriesOnSession(id: String, key: String, start: String, end: String, count: Int64,
     timeoutMs: Int64): Array<StreamEntry> {
-    let client = requireClient(id)
+    let slot = requireSlot(id)
     let args = CommandArgs()
     args.add(key)
     args.add(start)
@@ -713,22 +771,24 @@ public func streamEntriesOnSession(id: String, key: String, start: String, end: 
         args.add("COUNT")
         args.add(count)
     }
-    let reply = executeRaw(client, CommandType.XRANGE, args, timeoutMs)
     let entries = ArrayList<StreamEntry>()
-    for (item in arrayChildren(reply)) {
-        let parts = arrayChildren(item)
-        if (parts.size < 2) {
-            continue
+    synchronized(slot.cmdMutex) {
+        let reply = executeRaw(requireClient(id), CommandType.XRANGE, args, timeoutMs)
+        for (item in arrayChildren(reply)) {
+            let parts = arrayChildren(item)
+            if (parts.size < 2) {
+                continue
+            }
+            let entryId = parts[0].toString()
+            let flat = arrayChildren(parts[1])
+            let fields = ArrayList<Array<String>>()
+            var i: Int64 = 0
+            while (i + 1 < flat.size) {
+                fields.add([flat[i].toString(), flat[i + 1].toString()])
+                i += 2
+            }
+            entries.add(StreamEntry(entryId, fields.toArray()))
         }
-        let entryId = parts[0].toString()
-        let flat = arrayChildren(parts[1])
-        let fields = ArrayList<Array<String>>()
-        var i: Int64 = 0
-        while (i + 1 < flat.size) {
-            fields.add([flat[i].toString(), flat[i + 1].toString()])
-            i += 2
-        }
-        entries.add(StreamEntry(entryId, fields.toArray()))
     }
     return entries.toArray()
 }
@@ -807,8 +867,8 @@ func parseOffset(cursor: String): Int64 {
     }
 }
 
-public func readValueOnSession(id: String, key: String, cursor: String, count: Int64, timeoutMs: Int64): ReadValuePage {
-    let client = requireClient(id)
+func readValueWithClient(client: UnifiedRedisClient, key: String, cursor: String, count: Int64,
+    timeoutMs: Int64): ReadValuePage {
     var batch = count
     if (batch <= 0) {
         batch = 64
@@ -871,33 +931,47 @@ public func readValueOnSession(id: String, key: String, cursor: String, count: I
     }
 }
 
+public func readValueOnSession(id: String, key: String, cursor: String, count: Int64, timeoutMs: Int64): ReadValuePage {
+    let slot = requireSlot(id)
+    var page: ?ReadValuePage = None
+    synchronized(slot.cmdMutex) {
+        page = Some(readValueWithClient(requireClient(id), key, cursor, count, timeoutMs))
+    }
+    match (page) {
+        case Some(found) => return found
+        case None => throw RedisException("read value failed")
+    }
+}
+
 public func executeBatchOnSession(id: String, commands: Array<Array<String>>, timeoutMs: Int64): Array<RedisMessage> {
     let slot = requireSlot(id)
-    let client = requireClient(id)
-    let executor = client.getCommandExecutor()
-    if (timeoutMs > 0) {
-        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
-    }
     let results = ArrayList<RedisMessage>()
-    for (command in commands) {
-        if (command.size == 0) {
-            throw RedisException("empty command")
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        let executor = client.getCommandExecutor()
+        if (timeoutMs > 0) {
+            executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
         }
-        let name = command[0]
-        if (slot.readOnly && isWriteCommand(name)) {
-            throw ReadOnlyViolationException(name)
+        for (command in commands) {
+            if (command.size == 0) {
+                throw RedisException("empty command")
+            }
+            let name = command[0]
+            if (slot.readOnly && isWriteCommand(name)) {
+                throw ReadOnlyViolationException(name)
+            }
+            let args = CommandArgs()
+            var index: Int64 = 1
+            while (index < command.size) {
+                args.add(command[index])
+                index = index + 1
+            }
+            let reply = match (resolveCommandType(name)) {
+                case Some(found) => executor.executeCommand(RedisCommand(found, args))
+                case None => executor.executeCommand(RedisCommand(name, args))
+            }
+            results.add(reply)
         }
-        let args = CommandArgs()
-        var index: Int64 = 1
-        while (index < command.size) {
-            args.add(command[index])
-            index = index + 1
-        }
-        let reply = match (resolveCommandType(name)) {
-            case Some(found) => executor.executeCommand(RedisCommand(found, args))
-            case None => executor.executeCommand(RedisCommand(name, args))
-        }
-        results.add(reply)
     }
     return results.toArray()
 }
@@ -952,39 +1026,45 @@ public class SessionKeyMeta {
 }
 
 public func keyMetaOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<SessionKeyMeta> {
-    let client = requireClient(id)
+    let slot = requireSlot(id)
     let result = ArrayList<SessionKeyMeta>()
-    for (key in keys) {
-        let typeReply = executeRaw(client, CommandType.TYPE, singleArg(key), timeoutMs)
-        var typeName = typeReply.toString()
-        if (typeName.size == 0) {
-            typeName = "string"
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        for (key in keys) {
+            let typeReply = executeRaw(client, CommandType.TYPE, singleArg(key), timeoutMs)
+            var typeName = typeReply.toString()
+            if (typeName.size == 0) {
+                typeName = "string"
+            }
+            let ttlReply = executeRaw(client, CommandType.TTL, singleArg(key), timeoutMs)
+            var ttl: Int64 = -1
+            try {
+                ttl = Int64.parse(ttlReply.toString())
+            } catch (err: Exception) {
+                ttl = -1
+            }
+            result.add(SessionKeyMeta(key, typeName, ttl))
         }
-        let ttlReply = executeRaw(client, CommandType.TTL, singleArg(key), timeoutMs)
-        var ttl: Int64 = -1
-        try {
-            ttl = Int64.parse(ttlReply.toString())
-        } catch (err: Exception) {
-            ttl = -1
-        }
-        result.add(SessionKeyMeta(key, typeName, ttl))
     }
     return result.toArray()
 }
 
 /** 只取 TYPE 的批量版本：扫描页列表着色用，省掉 TTL 的一次往返。 */
 public func keyTypesOnSession(id: String, keys: Array<String>, timeoutMs: Int64): Array<String> {
-    let client = requireClient(id)
-    let executor = client.getCommandExecutor()
-    if (timeoutMs > 0) {
-        executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
-    }
+    let slot = requireSlot(id)
     let out = ArrayList<String>()
-    for (key in keys) {
-        let reply = executor.executeCommand(RedisCommand(CommandType.TYPE, singleArg(key)))
-        match (reply) {
-            case err: ErrorRedisMessage => out.add("")
-            case _ => out.add(reply.toString())
+    synchronized(slot.cmdMutex) {
+        let client = requireClient(id)
+        let executor = client.getCommandExecutor()
+        if (timeoutMs > 0) {
+            executor.setWaitResponseTimeout(Duration.millisecond * timeoutMs)
+        }
+        for (key in keys) {
+            let reply = executor.executeCommand(RedisCommand(CommandType.TYPE, singleArg(key)))
+            match (reply) {
+                case err: ErrorRedisMessage => out.add("")
+                case _ => out.add(reply.toString())
+            }
         }
     }
     return out.toArray()
@@ -1002,31 +1082,39 @@ public class RawRead {
 }
 
 public func strlenOnSession(id: String, key: String, timeoutMs: Int64): Int64 {
-    let client = requireClient(id)
-    let reply = executeRaw(client, CommandType.STRLEN, singleArg(key), timeoutMs)
-    try {
-        return Int64.parse(reply.toString())
-    } catch (err: Exception) {
-        return -1
+    let slot = requireSlot(id)
+    var result: Int64 = -1
+    synchronized(slot.cmdMutex) {
+        let reply = executeRaw(requireClient(id), CommandType.STRLEN, singleArg(key), timeoutMs)
+        try {
+            result = Int64.parse(reply.toString())
+        } catch (err: Exception) {
+            result = -1
+        }
     }
+    return result
 }
 
 /** 只读区间读取；返回原始字节，失败时 error 给出可读原因。 */
 public func readRangeOnSession(id: String, key: String, start: Int64, end: Int64, timeoutMs: Int64): RawRead {
-    let client = requireClient(id)
+    let slot = requireSlot(id)
     let args = CommandArgs()
     args.add(key)
     args.add(start)
     args.add(end)
-    let reply = executeRaw(client, CommandType.GETRANGE, args, timeoutMs)
-    match (reply) {
-        case bulk: BulkStringRedisMessage =>
-            match (bulk.getByteArray()) {
-                case Some(bytes) => return RawRead(bytes, "")
-                case None => return RawRead(Array<UInt8>(), "")
-            }
-        case _ => return RawRead(Array<UInt8>(), "GETRANGE 回复不是二进制串")
+    var raw = RawRead(Array<UInt8>(), "GETRANGE reply is not a bulk string")
+    synchronized(slot.cmdMutex) {
+        let reply = executeRaw(requireClient(id), CommandType.GETRANGE, args, timeoutMs)
+        match (reply) {
+            case bulk: BulkStringRedisMessage =>
+                match (bulk.getByteArray()) {
+                    case Some(bytes) => raw = RawRead(bytes, "")
+                    case None => raw = RawRead(Array<UInt8>(), "")
+                }
+            case _ => raw = RawRead(Array<UInt8>(), "GETRANGE reply is not a bulk string")
+        }
     }
+    return raw
 }
 
 public func setSessionReadOnly(id: String, readOnly: Bool): String {

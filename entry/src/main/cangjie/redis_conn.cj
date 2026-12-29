@@ -18,15 +18,26 @@ class RedisConn {
     private let timeoutMs: Int64 = 5000
     var connected: Bool = false
     var lostConnection: Bool = false
+    /** 本次建连/测试在未填 CA 时自动抓取到的服务端证书 PEM（TOFU）。 */
+    var lastFetchedCaPem: String = ""
     /** 最近一次 SCAN 的失败原因；空串表示成功。供 UI 展示可重试的错误态。 */
     var lastScanError: String = ""
 
     func connect(profile: ConnProfile, mode: String, masterName: String, tlsEnabled: Bool, verifyName: String,
         caPem: String): String {
-        this.close()
+        this.connected = false
+        this.lastFetchedCaPem = ""
         var tls: ?TlsClientConfig = None
-        if (tlsEnabled && caPem.trimAscii().size > 0) {
-            tls = Some(buildTlsConfig(verifyName, caPem))
+        if (tlsEnabled) {
+            var effectiveCa = caPem
+            if (caPem.trimAscii().size == 0) {
+                let fetched = fetchServerCertPem(profile.host, profile.port, this.timeoutMs)
+                if (fetched.size > 0) {
+                    effectiveCa = fetched
+                    this.lastFetchedCaPem = fetched
+                }
+            }
+            tls = Some(buildTlsConfig(verifyName, effectiveCa))
         }
         try {
             if (mode == "sentinel" || mode == "cluster") {
@@ -40,6 +51,39 @@ class RedisConn {
             return ""
         } catch (err: Exception) {
             this.connected = false
+            return err.message
+        }
+    }
+
+    /** 测试连接：使用独立会话 id，不关闭/干扰当前活动会话；成功返回空串，失败返回错误原因。 */
+    func testConnection(profile: ConnProfile, mode: String, masterName: String, tlsEnabled: Bool, verifyName: String,
+        caPem: String): String {
+        let testId = "cjapp-test"
+        closeSessionById(testId)
+        this.lastFetchedCaPem = ""
+        var tls: ?TlsClientConfig = None
+        if (tlsEnabled) {
+            var effectiveCa = caPem
+            if (caPem.trimAscii().size == 0) {
+                let fetched = fetchServerCertPem(profile.host, profile.port, this.timeoutMs)
+                if (fetched.size > 0) {
+                    effectiveCa = fetched
+                    this.lastFetchedCaPem = fetched
+                }
+            }
+            tls = Some(buildTlsConfig(verifyName, effectiveCa))
+        }
+        try {
+            if (mode == "sentinel" || mode == "cluster") {
+                openSessionMode(testId, mode, profile.host, profile.port, masterName, profile.password, profile.db,
+                    this.timeoutMs, tls)
+            } else {
+                openSession(testId, profile.host, profile.port, profile.password, profile.db, this.timeoutMs, tls)
+            }
+            closeSessionById(testId)
+            return ""
+        } catch (err: Exception) {
+            closeSessionById(testId)
             return err.message
         }
     }
@@ -59,7 +103,9 @@ class RedisConn {
         } catch (err: RedisServerReplyException) {
             return "ERR ${err.reply}"
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             return "ERR ${err.message}"
         }
     }
@@ -79,7 +125,9 @@ class RedisConn {
             out.add(err.reply)
             return out
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             out.add("ERR ${err.message}")
             return out
         }
@@ -96,7 +144,9 @@ class RedisConn {
                 out.add(item)
             }
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
         }
         return out
     }
@@ -121,7 +171,9 @@ class RedisConn {
             }
             return (next, keys)
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             this.lastScanError = err.message
             return ("", keys)
         }
@@ -165,7 +217,9 @@ class RedisConn {
         try {
             return streamKeyStatsOnSession(this.sessionId, count, this.timeoutMs)
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             return Array<StreamKeyStat>()
         }
     }
@@ -174,7 +228,9 @@ class RedisConn {
         try {
             return streamEntriesOnSession(this.sessionId, key, start, end, count, this.timeoutMs)
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             return Array<StreamEntry>()
         }
     }
@@ -226,7 +282,9 @@ class RedisConn {
         try {
             return executeRespBatchOnSession(this.sessionId, commands, this.timeoutMs)
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             return Array<RespValue>()
         }
     }
@@ -239,11 +297,15 @@ class RedisConn {
         try {
             let length = strlenOnSession(this.sessionId, key, this.timeoutMs)
             if (length < 0) {
+                if (this.connected) {
                 this.lostConnection = true
+            }
             }
             return length
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             return -1
         }
     }
@@ -260,7 +322,9 @@ class RedisConn {
             }
             return (read.bytes, "")
         } catch (err: Exception) {
-            this.lostConnection = true
+            if (this.connected) {
+                this.lostConnection = true
+            }
             return (Array<UInt8>(), err.message)
         }
     }

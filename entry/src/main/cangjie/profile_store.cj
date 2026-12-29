@@ -133,7 +133,7 @@ func profileToConn(profile: Profile): ConnProfile {
     }
     let topo = if (profile.topology.size > 0) { profile.topology } else { "standalone" }
     return ConnProfile(profile.name, profile.host, port, profile.db, "", group: profile.group,
-        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName)
+        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName, caPem: profile.caPem)
 }
 
 func profileNodeId(conn: ConnProfile): String {
@@ -150,6 +150,7 @@ func connToProfile(conn: ConnProfile): Profile {
     profile.topology = if (conn.topology.size > 0) { conn.topology } else { "standalone" }
     profile.tls = conn.tlsEnabled
     profile.masterName = conn.masterName
+    profile.caPem = conn.caPem
     profile.group = conn.group
     return profile
 }

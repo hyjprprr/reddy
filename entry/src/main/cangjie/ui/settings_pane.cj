@@ -740,6 +740,8 @@ public class SettingsPane {
                     Row() {
                         TextInput(placeholder: "0", text: this.refreshInterval)
                             .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
                             .height(34)
                             .layoutWeight(1)
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -766,6 +768,8 @@ public class SettingsPane {
                     Row() {
                         TextInput(placeholder: "1000", text: this.consoleBuffer)
                             .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
                             .height(34)
                             .layoutWeight(1)
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)

@@ -677,6 +677,15 @@ class EntryView {
     @State
     var connEditingIndex: Int64 = -1
 
+    /** 弹窗内「测试连接」的运行/结果状态。 */
+    @State
+    var connTestRunning: Bool = false
+    @State
+    var connTestOk: Bool = false
+    @State
+    var connTestState: String = ""
+    private var connTestSeq: Int64 = 0
+
     /** 文件夹弹窗是否打开。 */
     @State
     var folderDialogOpen: Bool = false
@@ -833,6 +842,9 @@ class EntryView {
     /** 危险命令二次确认：记住上一次待确认的原文，再执行一次才真正下发。 */
     private var pendingDangerCommand: String = ""
     private var reconnectInFlight: Bool = false
+    /** 用户建连代际：新点击建连会作废在途的自动重连，避免旧结果覆盖新连接。 */
+    private var connAttemptSeq: Int64 = 0
+    private var autoReconnectAttempt: Int64 = 0
 
     private func applyProfile(profile: ConnProfile): Unit {
         this.host = profile.host
@@ -842,6 +854,7 @@ class EntryView {
             this.connMode = profile.topology
         }
         this.tlsEnabled = profile.tlsEnabled
+        this.tlsCa = profile.caPem
         if (profile.masterName.size > 0) {
             this.masterName = profile.masterName
         }
@@ -853,6 +866,10 @@ class EntryView {
     }
 
     private func updateTlsCa(value: String): Unit {
+        if (value == this.tlsCa) {
+            return
+        }
+        this.resetConnTest()
         this.tlsCa = value
         if (value.trimAscii().size == 0) {
             this.caStatus = ""
@@ -882,7 +899,7 @@ class EntryView {
             return
         }
         let profile = ConnProfile(this.resolvedConnName(), this.host.trimAscii(), port, parseCount(this.dbText), this.password,
-            topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
+            topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName, caPem: this.tlsCa)
         if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
             let info = inspectCertificatePem(this.tlsCa)
             if (!info.ok) {
@@ -894,8 +911,15 @@ class EntryView {
         }
         this.stateText = "连接中…"
         this.detailText = ""
+        this.connAttemptSeq += 1
+        let attemptSeq = this.connAttemptSeq
+        this.conn.lostConnection = false
+        this.reconnectInFlight = false
         // 连接 + INFO + DBSIZE 放到后台线程，UI 线程只负责提交与展示。
         this.submitTask("conn:open", { =>
+            if (attemptSeq != this.connAttemptSeq) {
+                return "CANCELLED"
+            }
             let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
             if (failure.size > 0) {
                 return "ERR|" + failure
@@ -924,7 +948,9 @@ class EntryView {
         }
         this.tasks.drain({ token, value =>
             if (token.scope == "conn:open") {
-                this.applyConnResult(value)
+                if (value != "CANCELLED") {
+                    this.applyConnResult(value)
+                }
             } else if (token.scope == "keys:scan:first") {
                 this.applyScanFirst()
             } else if (token.scope == "keys:scan:more") {
@@ -981,10 +1007,18 @@ class EntryView {
                 this.applyFeedback()
             } else if (token.scope == "conn:auto") {
                 this.reconnectInFlight = false
-                if (value.startsWith("OK|")) {
-                    this.applyConnResult(value)
+                if (value == "CANCELLED") {
+                    ()
+                } else if (this.autoReconnectAttempt != this.connAttemptSeq) {
+                    ()
+                } else if (value.startsWith("OK|")) {
+                    this.applyReconnectResult(value)
                 } else {
                     this.stateText = "重连失败"
+                }
+            } else if (token.scope.startsWith("conn:test")) {
+                if (token.scope == "conn:test:" + this.connTestSeq.toString()) {
+                    this.applyConnTestResult(value)
                 }
             }
         })
@@ -1016,6 +1050,8 @@ class EntryView {
             return
         }
         this.reconnectInFlight = true
+        let attemptSeq = this.connAttemptSeq
+        this.autoReconnectAttempt = attemptSeq
         let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
         let mode = this.connMode
         let master = this.masterName
@@ -1024,6 +1060,9 @@ class EntryView {
         let ca = this.tlsCa
         this.submitTask("conn:auto", { =>
             sleep(Duration.millisecond * 1500)
+            if (attemptSeq != this.connAttemptSeq) {
+                return "CANCELLED"
+            }
             let failure = this.conn.connect(profile, mode, master, tlsEn, verifyName, ca)
             if (failure.size > 0) {
                 return "ERR|" + failure
@@ -1032,8 +1071,25 @@ class EntryView {
         })
     }
 
+    private func writeFormToProfile(target: ConnProfile, withName: Bool): Unit {
+        if (withName) {
+            target.name = this.connName.trimAscii()
+        }
+        target.host = this.host.trimAscii()
+        target.port = parsePortText(this.port)
+        target.db = parseCount(this.dbText)
+        target.password = this.password
+        target.topology = this.connMode
+        target.tlsEnabled = this.tlsEnabled
+        target.masterName = this.masterName
+        target.caPem = this.tlsCa
+    }
+
     private func applyConnResult(value: String) {
         if (value.startsWith("ERR|")) {
+            this.connEditingIndex = -1
+            this.connectingIndex = -1
+            this.connAlive = false
             this.stateText = "连接失败：${value[4..]}"
             this.detailText = value[4..]
             this.logEvent("E", "conn", this.stateText)
@@ -1041,6 +1097,9 @@ class EntryView {
         }
         let parts = value.split("|")
         if (parts.size < 4) {
+            this.connEditingIndex = -1
+            this.connectingIndex = -1
+            this.connAlive = false
             this.stateText = "连接失败：结果异常"
             return
         }
@@ -1048,23 +1107,40 @@ class EntryView {
         this.stateText = "已连接 ${parts[1]}"
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         this.composingForm = false
+        // 切连时旧会话关闭可能残留 lostConnection，成功建连后清掉避免误触发自动重连。
+        this.conn.lostConnection = false
+        let editingIndex = this.connEditingIndex
+        this.connEditingIndex = -1
+        var updatedIndex: Int64 = -1
         if (this.connectingIndex >= 0 && this.connectingIndex < this.profiles.size) {
-            // 从列表建连：就地更新该档案（保留名称与位置），不按地址 upsert。
-            let target = this.profiles[this.connectingIndex]
-            target.host = this.host.trimAscii()
-            target.port = parsePortText(this.port)
-            target.db = parseCount(this.dbText)
-            target.password = this.password
-            target.topology = this.connMode
-            target.tlsEnabled = this.tlsEnabled
-            target.masterName = this.masterName
-            this.activeProfileIndex = this.connectingIndex
+            // 从列表建连：就地更新该档案（保留名称、分组与位置），不按地址 upsert。
+            let idx = this.connectingIndex
+            let target = this.profiles[idx]
+            this.writeFormToProfile(target, false)
+            this.activeProfileIndex = idx
             this.connectingIndex = -1
+            updatedIndex = idx
+        } else if (editingIndex >= 0 && editingIndex < this.profiles.size) {
+            // 编辑连接：就地更新原档案，保留分组归属与排序位置。
+            let target = this.profiles[editingIndex]
+            this.writeFormToProfile(target, true)
+            this.activeProfileIndex = editingIndex
+            this.connectingIndex = -1
+            updatedIndex = editingIndex
         } else {
             let profile = ConnProfile(this.connName, this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
-                this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
+                this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName,
+                caPem: this.tlsCa)
             this.profiles = upsertProfile(this.profiles, profile)
             this.syncActiveProfileIndex()
+            updatedIndex = this.activeProfileIndex
+        }
+        if (updatedIndex >= 0 && updatedIndex < this.profiles.size) {
+            let target = this.profiles[updatedIndex]
+            if (target.tlsEnabled && target.caPem.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
+                target.caPem = this.conn.lastFetchedCaPem
+                this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
+            }
         }
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
@@ -1072,6 +1148,34 @@ class EntryView {
         this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
         this.ensureTick()
         // 参考版 selectConnection 建连后立刻 scanKeys(true)，键页不会停在空态。
+        this.scanFirst()
+        this.logEvent("I", "conn", this.stateText)
+    }
+
+    /** 自动重连结果：只恢复会话状态并回写活动档案，不新建/upsert 档案（避免分组被空 group 覆盖）。 */
+    private func applyReconnectResult(value: String) {
+        let parts = value.split("|")
+        if (parts.size < 4) {
+            this.stateText = "重连失败"
+            return
+        }
+        this.connAlive = true
+        this.conn.lostConnection = false
+        this.stateText = "已连接 ${parts[1]}"
+        this.detailText = "${parts[2]} · keys=${parts[3]}"
+        if (this.activeProfileIndex >= 0 && this.activeProfileIndex < this.profiles.size) {
+            let target = this.profiles[this.activeProfileIndex]
+            this.writeFormToProfile(target, false)
+            if (target.tlsEnabled && target.caPem.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
+                target.caPem = this.conn.lastFetchedCaPem
+                this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
+            }
+            saveProfiles(this.profiles)
+            this.refreshProfileLabels()
+        }
+        this.loadServerInfo()
+        this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+        this.ensureTick()
         this.scanFirst()
         this.logEvent("I", "conn", this.stateText)
     }
@@ -3667,6 +3771,9 @@ class EntryView {
         if (index < 0 || index >= this.profiles.size) {
             return
         }
+        this.activeProfileIndex = index
+        this.connectingIndex = index
+        this.connEditingIndex = -1
         this.loadAndConnect(this.profiles[index])
     }
 
@@ -4194,6 +4301,11 @@ class EntryView {
 
     /** 弹窗字段分发：所有输入框统一写回状态。 */
     private func onDialogField(field: String, value: String): Unit {
+        if (field == "folder") {
+            this.folderDialogName = value
+            return
+        }
+        this.resetConnTest()
         if (field == "host") {
             this.host = value
         } else if (field == "port") {
@@ -4206,8 +4318,6 @@ class EntryView {
             this.connName = value
         } else if (field == "master") {
             this.masterName = value
-        } else if (field == "folder") {
-            this.folderDialogName = value
         }
     }
 
@@ -4220,11 +4330,143 @@ class EntryView {
         return this.host.trimAscii() + ":" + this.port
     }
 
+    private func resetConnTest(): Unit {
+        this.connTestSeq += 1
+        this.connTestRunning = false
+        this.connTestOk = false
+        this.connTestState = ""
+    }
+
+    private func closeConnDialog(): Unit {
+        this.composingForm = false
+        this.connEditingIndex = -1
+        this.resetConnTest()
+    }
+
+    /** 测试当前表单配置（不保存、不影响当前活动会话）。 */
+    private func startConnTest(): Unit {
+        if (this.connTestRunning) {
+            return
+        }
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.connTestOk = false
+            this.connTestState = "连接失败：端口无效"
+            return
+        }
+        if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
+            let info = inspectCertificatePem(this.tlsCa)
+            if (!info.ok) {
+                this.connTestOk = false
+                this.connTestState = "连接失败：CA 证书格式无效 · " + info.error
+                return
+            }
+        }
+        let profile = ConnProfile(this.resolvedConnName(), this.host.trimAscii(), port, parseCount(this.dbText),
+            this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
+        let mode = this.connMode
+        let master = this.masterName
+        let tlsEn = this.tlsEnabled
+        let verifyName = this.tlsVerifyName
+        let ca = this.tlsCa
+        this.connTestSeq += 1
+        let seq = this.connTestSeq
+        this.connTestRunning = true
+        this.connTestOk = false
+        this.connTestState = "正在测试连接…"
+        this.submitTask("conn:test:" + seq.toString(), { =>
+            let failure = this.conn.testConnection(profile, mode, master, tlsEn, verifyName, ca)
+            if (failure.size == 0) {
+                return "OK|"
+            }
+            return "ERR|" + failure
+        })
+    }
+
+    private func applyFetchedCaPem(pem: String): Unit {
+        this.tlsCa = pem
+        let info = inspectCertificatePem(pem)
+        if (info.ok) {
+            this.caStatus = "证书已识别（自动获取，${info.certCount} 张，${info.derBytes} B）· SHA-256 ${info.sha256[0..16]}…"
+        } else {
+            this.caStatus = "已自动获取服务器证书"
+        }
+    }
+
+    private func applyConnTestResult(value: String): Unit {
+        this.connTestRunning = false
+        if (value.startsWith("OK|")) {
+            this.connTestOk = true
+            if (this.tlsEnabled && this.tlsCa.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
+                this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
+                this.connTestState = "连接成功（已自动获取服务器证书）"
+            } else {
+                this.connTestState = "连接成功"
+            }
+        } else if (value.startsWith("ERR|")) {
+            this.connTestOk = false
+            if (this.tlsEnabled && this.tlsCa.trimAscii().size == 0) {
+                if (this.conn.lastFetchedCaPem.size > 0) {
+                    this.connTestState = "连接失败（已自动获取证书，校验证书失败）：" + value[4..]
+                } else {
+                    this.connTestState = "连接失败（自动获取服务器证书失败）：" + value[4..]
+                }
+            } else {
+                this.connTestState = "连接失败：" + value[4..]
+            }
+        } else {
+            this.connTestOk = false
+            this.connTestState = "连接失败：结果异常"
+        }
+    }
+
+    /** 弹窗提交前先落盘表单：编辑保留原分组/位置，新建按名称+地址 upsert 并保留被替换档案的分组。 */
+    private func saveDialogProfile(editing: Int64, port: UInt16): Int64 {
+        if (editing >= 0 && editing < this.profiles.size) {
+            let target = this.profiles[editing]
+            this.writeFormToProfile(target, true)
+            saveCredential(credentialRef(target), this.password)
+            saveProfiles(this.profiles)
+            this.refreshProfileLabels()
+            return editing
+        }
+        let nameText = this.connName.trimAscii()
+        let hostText = this.host.trimAscii()
+        let dbVal = parseCount(this.dbText)
+        let topo = if (this.connMode.size > 0) { this.connMode } else { "standalone" }
+        var savedIndex = this.profiles.size
+        var matchedGroup = ""
+        var found = false
+        var idx: Int64 = 0
+        while (idx < this.profiles.size) {
+            let p = this.profiles[idx]
+            let sameKey = if (nameText.size > 0) {
+                p.name == nameText && p.host == hostText && p.port == port && p.db == dbVal
+            } else {
+                p.host == hostText && p.port == port && p.db == dbVal
+            }
+            if (!found && sameKey) {
+                savedIndex = idx
+                matchedGroup = p.group
+                found = true
+            }
+            idx += 1
+        }
+        let profile = ConnProfile(nameText, hostText, port, dbVal, this.password, group: matchedGroup,
+            topology: topo, tlsEnabled: this.tlsEnabled, masterName: this.masterName, caPem: this.tlsCa)
+        this.profiles = upsertProfile(this.profiles, profile)
+        saveCredential(credentialRef(profile), this.password)
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+        return savedIndex
+    }
+
     /** 打开「新建连接」弹窗。 */
     private func openConnCreate(): Unit {
         this.connEditingIndex = -1
         this.connectingIndex = -1
         this.connName = ""
+        this.resetConnTest()
         this.composingForm = true
     }
 
@@ -4237,12 +4479,27 @@ class EntryView {
         this.connEditingIndex = index
         this.applyProfile(this.profiles[index])
         this.connName = this.profiles[index].name
+        this.resetConnTest()
         this.composingForm = true
     }
 
-    /** 保存并连接（新建与编辑共用；doConnect 内部按地址 upsert）。 */
+    /** 保存并连接：编辑/新建都先保存表单，再尝试连接；连接失败也不丢修改。 */
     private func submitConnDialog(): Unit {
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.connTestRunning = false
+            this.connTestOk = false
+            this.connTestState = "连接失败：端口无效"
+            return
+        }
+        let editing = this.connEditingIndex
         this.composingForm = false
+        this.resetConnTest()
+        let savedIndex = this.saveDialogProfile(editing, port)
+        this.connEditingIndex = -1
+        this.connectingIndex = savedIndex
+        this.activeProfileIndex = savedIndex
+        this.notify("已保存")
         this.doConnect()
     }
 
@@ -4306,7 +4563,10 @@ class EntryView {
             } else {
                 UI_TOKENS.bgPage
             })
-            .onClick({ _ => this.connMode = mode })
+            .onClick({ _ =>
+                this.connMode = mode
+                this.resetConnTest()
+            })
             .margin(right: 8)
     }
 
@@ -4335,7 +4595,7 @@ class EntryView {
                     Text("TLS 加密连接")
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textPrimary)
-                    Text("启用后走 rediss://，按系统信任链校验；自签名证书会被拒绝。")
+                    Text("启用后走 rediss://；CA 留空会自动下载并信任服务器证书。")
                         .fontSize(fsz(9))
                         .fontColor(UI_TOKENS.textSecondary)
                         .margin(top: 2)
@@ -4344,7 +4604,10 @@ class EntryView {
                 .layoutWeight(1)
                 Toggle(ToggleType.Switch, isOn: this.tlsEnabled)
                     .selectedColor(UI_TOKENS.accent)
-                    .onChange({ on => this.tlsEnabled = on })
+                    .onChange({ on =>
+                        this.tlsEnabled = on
+                        this.resetConnTest()
+                    })
             }
             .width(100.percent)
             .padding(left: 10, right: 10, top: 6, bottom: 6)
@@ -4355,7 +4618,7 @@ class EntryView {
             if (this.tlsEnabled) {
                 Column(space: 6) {
                     Row() {
-                        Text("自定义 CA（PEM，可留空使用系统 CA）")
+                        Text("自定义 CA（PEM，留空则自动获取服务器证书）")
                             .fontSize(fsz(10))
                             .fontColor(UI_TOKENS.textSecondary)
                             .layoutWeight(1)
@@ -4370,7 +4633,7 @@ class EntryView {
                     .width(100.percent)
                     .alignItems(VerticalAlign.Center)
 
-                    TextArea(placeholder: "-----BEGIN CERTIFICATE-----\n（单行粘贴会自动折行；留空按系统信任链校验）",
+                    TextArea(placeholder: "-----BEGIN CERTIFICATE-----\n（单行粘贴会自动折行；留空将自动获取服务器证书）",
                         text: this.tlsCa)
                         .height(84)
                         .width(100.percent)
@@ -4430,6 +4693,28 @@ class EntryView {
 
             this.dialogField("名称（默认 主机:端口）", this.connName, "name")
 
+            Button(if (this.connTestRunning) { "测试中…" } else { "测试连接" })
+                .height(38)
+                .width(100.percent)
+                .fontSize(fsz(13))
+                .backgroundColor(UI_TOKENS.accentWash)
+                .fontColor(UI_TOKENS.accent)
+                .borderRadius(19)
+                .onClick({ _ => this.startConnTest() })
+
+            if (this.connTestState.size > 0) {
+                Text(this.connTestState)
+                    .fontSize(fsz(11))
+                    .fontColor(if (this.connTestRunning) {
+                        UI_TOKENS.textSecondary
+                    } else if (this.connTestOk) {
+                        UI_TOKENS.success
+                    } else {
+                        UI_TOKENS.danger
+                    })
+                    .width(100.percent)
+            }
+
             Row(space: 8) {
                 Button("取消")
                     .height(44)
@@ -4438,7 +4723,7 @@ class EntryView {
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .fontColor(UI_TOKENS.textPrimary)
                     .borderRadius(22)
-                    .onClick({ _ => this.composingForm = false })
+                    .onClick({ _ => this.closeConnDialog() })
                 Button(if (this.connEditingIndex >= 0) {
                     "保存"
                 } else {
@@ -4511,7 +4796,7 @@ class EntryView {
                     .width(100.percent)
                     .height(100.percent)
                     .backgroundColor(0x66000000)
-                    .onClick({ _ => this.composingForm = false })
+                    .onClick({ _ => this.closeConnDialog() })
                 this.connDialogCard()
             }
             .width(100.percent)

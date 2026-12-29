@@ -1054,3 +1054,59 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - 活动高亮：连上 mock 后拖动已连接行，`已连接` 徽标与顶部状态随档案移动到新位置，`activeProfileIndex` 重定位且 profiles.v1 顺序正确。
 - **被拖行激活高亮（用户反馈补强）**：`ConnPane` 在 `onTouch Down` 启动 400ms `Animator` 定时，满 400ms 立即进入 `dragArmed` 预备态，通过不透明 `accentSoft` 浅蓝底 + 2vp `accent` 加粗描边 + `scale(1.02)` + 18 高度投影的 `dragGhost` 高亮被按行（无需等指针移动）；随后移动则由 `beginDrag` 接管跟手拖动，未移动松手仍清掉高亮并弹出长按动作菜单，横滑/滚动/取消会取消定时并清高亮。MateBook Pro 2in1 模拟器实测长按不动 650–800ms 截图高亮清晰，继续拖动/松手菜单/文件夹重排均正常。
 - 验证：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS；默认 `devecocli build` 全量通过。
+
+## 76. 修复深色主题下设置-常规输入框文字发黑（2026-12-29）
+
+- `settings_pane.cj` 的 `generalSection` 中「刷新间隔」与「终端输出缓冲行数」两个 `TextInput` 缺少文字色，深色主题沿用默认黑色；补 `.fontColor(UI_TOKENS.textPrimary)` 与 `.placeholderColor(UI_TOKENS.textTertiary)`，与诊断区输入框一致。
+- MateBook Pro 2in1 模拟器切到深色主题截图确认两个输入框值 `0` / `1000` 及占位文字清晰可读；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过。
+
+## 77. 修复编辑连接后分组丢失回根目录（2026-12-29）
+
+- 根因：`entry_view.applyConnResult` 只处理 `connectingIndex` 就地更新；编辑弹窗（`connEditingIndex`）走新建分支构造 `ConnProfile(group 默认 "")` 再 `upsertProfile`，把原分组覆盖为空。
+- 修复：成功回主线程时取 `editingIndex`，在 `connectingIndex` 分支之后新增编辑分支，直接更新原档案的名称/主机/端口/库/拓扑/TLS 等字段，保留 `group` 与排序位置，并把 `activeProfileIndex` 指向被编辑行；错误/结果异常时清理 `connEditingIndex`。
+- MateBook Pro 2in1 模拟器实测：长按文件夹内连接 `127.0.0.1:16379_Copy` → 编辑 → 保存，重启前 UI 仍缩进在 `logistics。jar` 文件夹内并显示已连接高亮，`profiles.v1 nodes` 的 parentId 仍为 `f:logistics。jar`；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过。
+
+## 78. 修复切换文件夹内连接后逃逸到根目录（2026-12-29）
+
+- 根因：切换已连接会话时后台建连关闭旧会话残留 `conn.lostConnection = true`，`drainTasks` 误触发 `autoReconnect()`；其 1.5s 后 `conn:auto` 成功结果复用 `applyConnResult`，此时 `connectingIndex` 已被消耗为 -1，落入新建分支按 `connName` 构造空 group 的 `ConnProfile` 并 `upsertProfile`，把文件夹内原档案替换成根目录档案、文件夹少一条。
+- 修复：`applyConnResult` 成功时清 `conn.lostConnection` 杜绝误重连；抽 `writeFormToProfile` 统一就地回写；`conn:auto` 成功走新 `applyReconnectResult`，只恢复会话状态并回写当前 `activeProfileIndex` 档案，不新建/upsert，保留名称/group/位置。
+- MateBook Pro 2in1 模拟器实测：`logistics。jar` 内放入 `copy` 与 `127.0.0.1:16379_Copy_Copy` 两条连接，先点 `copy` 建连、再切换 `127.0.0.1:16379_Copy_Copy` 并等待 3s（覆盖原 1.5s 误重连窗口），文件夹计数仍为 2、两条都留在文件夹内且已连接高亮在第二行，`profiles.v1 nodes` 两者 parentId 均为 `f:logistics。jar`。
+
+## 79. 新建/编辑连接增加测试连接；保存失败不丢修改（2026-12-29）
+
+- **测试连接**：`RedisConn.testConnection` 使用独立会话 id `cjapp-test`（不干扰当前活动会话），按当前表单拓扑/TLS/密码/库执行 `openSession`/`openSessionMode` 并 PING 后关闭；弹窗新增「测试连接」按钮与结果行（测试中/连接成功/连接失败：原因），字段/拓扑/TLS/CA 改动会清空旧结果，并用 `connTestSeq` 忽略过期测试回调。
+- **失败仍保存**：`submitConnDialog` 改为先落盘表单再连接：编辑就地更新原档案（保留 group/位置与排序、密码同步写凭据），新建按名称+地址 upsert（替换同键档案时保留其 group）；随后 `doConnect` 连接，成功仍就地刷新活动下标，失败保留已保存档案、刷新列表并在该行展示「连接失败」+重试；`applyConnResult` 错误分支清理 connecting/editing 下标并把 connAlive 置否；`retryEntry` 补 `connectingIndex = index` 避免重试成功走新建 upsert 丢分组。
+- MateBook Pro 2in1 模拟器实测：编辑分组内 `copy`，点「测试连接」显示「连接成功」且不影响会话；主机改为 `127.0.0.11` 后测试显示「连接失败：Connection refused」；点保存后连接失败但新主机已写入 `profiles.v1`、`copy` 仍在 `logistics。jar` 内（nodes parentId 保持）并显示连接失败/重试；新建空名称连接指向 `127.0.0.111` 保存并连接失败后新档案仍出现在根目录并保存。
+
+## 80. 排查修复 TLS 连接反复重连（2026-12-29）
+
+- **日志现象**：`reddy-log.jsonl` 对 `10.0.2.2:6380` 反复出现 `已连接` / `连接失败：... TLS failed to read data` / `SocketConnection[id: .. TcpSocket(closed)]` / `重连失败`，UI 行停在「重连中」，概览未加载；同时本机 TLS Redis 日志出现 `SSL routines::wrong version number`，且 `hdc` 本机 `redis-cli --tls --cacert ca.crt ping` 正常 → 排除服务端问题。
+- **根因 1（重启后 TLS 退化为明文）**：`ConnProfile`/`profile_store` 未保存 TLS 自定义 CA（`caPem`），重启后编辑回填 `tlsCa` 为空；`RedisConn.connect`/`testConnection` 及 `PubSubController.ensure` 仅在 `tlsEnabled && caPem 非空` 时才装配 TLS，于是对 TLS 端口发明文；服务端返回 wrong version number/直接断开；`buildTlsConfig` 在无自定义 CA 时也未切到 `CertificateVerifyMode.Default`。
+- **根因 2（同一会话并发命令）**：建连成功后 `loadServerInfo()` 与 `scanFirst()` 等后台任务在同一 `RedisConn` 会话上并发执行 INFO/SCAN/TYPE；stdx TLS 流非线程安全，并发读写触发 `TLS failed to read data` 并置 `lostConnection`，继而 1.5s 自动重连死循环。
+- **修复**：`ConnProfile` 增 `caPem` 并在 `profile_store`/`conn_ops`/`applyProfile`/`writeFormToProfile`/新建保存链路读写；`connect`/`testConnection`/pubsub 只要 `tlsEnabled` 即装配 TLS，`buildTlsConfig` 按 `plan.useCustomCa` 选 `CustomCA` 或 `Default`；`host/session.cj` 的 `SessionSlot` 加 `cmdMutex`，open/close 与所有会话命令（execute/scan/keyTypes/readValue/batch/stream/keyMeta/strlen/readRange 等）统一串行化，避免 TLS 流并发读写。
+- MateBook Pro 2in1 模拟器实测：给 `10.0.2.2:6380` 填 CA 后保存连接成功，概览加载 `Redis 8.12.2 · master`、26 keys；重启应用后再次点击 TLS 档案直接连接成功且等待多秒无任何重连/失败日志，`profiles.v1` 中 `caPem` 已持久化。
+
+## 81. TLS 未填 CA 时自动获取服务器证书（TOFU，2026-12-29）
+
+- `host/tls.cj` 新增 `fetchServerCertPem(host, port, timeoutMs)`：用 `std.net.TcpSocket` 连接 + `stdx.net.tls.TlsSocket.client` 以 `CertificateVerifyMode.TrustAll` 做一次临时握手，从握手结果 `peerCertificate` 取证书链并用 `X509Certificate.encodeToPem()`/`Pem.encode()` 编成 PEM 后关闭连接。
+- `RedisConn.connect/testConnection` 在 `tlsEnabled && caPem 为空` 时自动抓取服务端证书链，用抓取结果作为 `CustomCA` 真正建立/测试 TLS 连接，并记录 `lastFetchedCaPem`；`applyConnResult`/`applyReconnectResult` 自动写回档案 `caPem` 并持久化，`applyConnTestResult` 成功时把证书回填弹窗 CA 文本域并提示「连接成功（已自动获取服务器证书）」；弹窗说明同步改为留空自动获取证书；`updateTlsCa` 对程序回填同值不再清掉测试结果。
+- MateBook Pro 2in1 模拟器实测：`10.0.2.2:6380_Copy`（`caPem` 为空）点「测试连接」自动抓取 3 张证书链（PEM 3743 字符、状态显示「证书已识别」），提示「连接成功（已自动获取服务器证书）」；保存后 `profiles.v1` 写入 `caPem`，重启应用直接点击该 TLS 档案连接稳定、概览加载 26 keys 且无重连日志。
+
+## 82. 修复切换 TLS 连接时建连失败/成功后掉线反复重连（2026-12-29）
+
+- **复现与日志**：先连 `10.0.2.2:6380` 再切 `10.0.2.2:6380_Copy` 时，`hilog` 出现 `conn.run fail cmd=INFO err=session cjapp-main not connected`、旧连接残留的 `INFO`/`DBSIZE` 任务与新连接交错触发 `TLS failed to read data`；随后 `conn.run fail cmd=INFO err=Failure to create session ... TLS failed to read data`，1.5s 自动重连也 `ERR|TLS failed to read data`，最终 `stateText=重连失败` 长期无法恢复；切回时日志重复 `已连接` 形成重连循环。
+- **根因**：① `RedisConn.connect` 原先先 `this.close()` 再开新会话，关闭与打开分属两把 `cmdMutex` 锁，中间窗口让旧后台任务（server:info/scanFirst 等）跑在新连接建立过程中，报 `not connected`/TLS 读失败并把 `lostConnection` 置真；② 旧任务异常即使处于切连/重连中也会触发自动重连；③ `autoReconnect` 的 1.5s 任务未与新的用户建连请求做代际隔离，可能覆盖新连接或与新会话并发打开。
+- **修复**：`RedisConn.connect` 去掉外层 `close()`（host `openSession*` 已在 `cmdMutex` 内原子关闭+打开）并在开始置 `connected=false`；所有异常 catch 仅在 `connected==true` 时置 `lostConnection`；`entry_view` 新增 `connAttemptSeq`/`autoReconnectAttempt`，`doConnect` 递增代际并清 `lostConnection`/在途重连标志，`conn:open` 与 `conn:auto` 后台任务在启动/退避后检查代际过期返回 `CANCELLED`，drain 忽略过期 auto 结果。
+- MateBook Pro 2in1 模拟器实测：重启后先点第三行 TLS `10.0.2.2:6380` 再切第一行 `10.0.2.2:6380_Copy`，两条各只 `已连接` 一次、无 `conn.run fail`/TLS 失败日志，最终 UI 显示已连接并加载概览 26 keys，等待多秒无掉线重连。
+- **后续反馈（未解决）**：用户反馈「没好啊，点击还是一直显示重连中」。复测确认 §82 的改动没有根治：首次 TLS 建连通常成功，但随后切到第二条 TLS 档案或切回时，`connect` 的 `ping` 可短暂成功，紧接着 `SCAN`/`INFO`/`DBSIZE` 报 `TLS failed to read data`，连接失效并触发 1.5s 自动重连，UI 长期停在「重连中」或「重连失败」。
+
+## 83. TLS 连接 `TLS failed to read data` 剩余根因定位（未修复，2026-12-29）
+
+- **状态**：未修复，仅完成根因定位验证；临时诊断日志与探针代码已移除。
+- **复现与阶段日志**：带阶段日志诊断版（`host/session.cj` 的 `releaseClient begin/done`、`open cfg ready`、`open ping begin/ok`、`open failed`；`redis_conn.cj` 的 `connect token start/ok/fail`、`scan fail`、`run fail`）实测：
+  - 重启后先点 `10.0.2.2:6380`：`open ping ok` → 后续命令全部正常；
+  - 再点 `10.0.2.2:6380_Copy`（同 host:port）：`releaseClient` 后 `open ping ok`，但随后 `scan fail err=TLS failed to read data`、`run fail cmd=DBSIZE err=Failure to create session, error: Failure to create connection ... TLS failed to read data`，1.5s 后自动重连 `connect token fail ... TLS failed to read data`；
+  - 先明文 `10.0.2.2:6379` 再连 TLS 可正常；先 TLS → 明文 → TLS 时，第二次 TLS 的 `open ping ok` 后仍出现 `scan fail`/`DBSIZE fail`。本机 `redis-cli --tls --cacert ca.crt ping` 连续多次正常，服务端日志无对应报错，排除服务端问题。
+- **决定性证据（纯 stdx TLS 探针，绕开 hyperion/redis-sdk）**：用 `TcpSocket` + `TlsSocket.client(TrustAll)` 连续 6 轮建连/关闭，每轮启动一个后台线程循环 `tls.read(buf)`，主线程同时循环 `tls.write(PING)`。实测某轮后台读线程立即报 `reader err: TLS failed to read data`（关闭前即发生），其余轮次正常 → **stdx `TlsSocket` 在同一连接上后台阻塞读与另一线程写并发时会出现 `TLS failed to read data`**（与连接关闭/重连无关，属于并发读写竞态；偶发，因此首次连接有时成功、后续连接失败）。
+- **项目内触发链**：`third_party/hyperion/src/transport/client_socket_connection_factory.cj` 对 TLS 建连后，`stickyRead=true` 启动独立 `ReadLoop` 线程持续阻塞 `TlsSocket.read`；`redis_sdk` 默认 `asyncWrite=true`，命令写入由另一线程（写事件循环/调用线程）调用 `TlsSocket.write`，两者在同一个 `TlsSocket` 上并发读写；`host/session.cj` 的 `cmdMutex` 只串行化「命令」，无法消除读线程与写操作并发。`TlsSocket` 关闭/切换连接只是改变时序与暴露竞态，§82 的代际/锁修复因此无法根治。
+- **待修复方向**：在 hyperion 传输层对 TLS socket 做 socket 级读写串行化（例如包装 `StreamingSocket`/`SocketConnection`：读写共用互斥锁，读采用短超时轮询释放锁，或改为单线程事件循环 I/O；仅设 `asyncWrite=false` 仍存在读线程与命令线程并发，需验证）；也可在 `RedisConn` 层评估替换客户端实现。修复后需移除任何临时日志并重新验证多条 TLS 档案互切、等待多秒无 `TLS failed to read data`/重连循环。
