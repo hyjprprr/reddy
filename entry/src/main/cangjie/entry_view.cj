@@ -32,7 +32,7 @@ import reddy_engine.*
 import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine, civilFromDays, padNumber, floorDiv}
 import ohos_app_cangjie_entry.host.StreamKeyStat
 import reddy_logic.uicore.TaskToken
-import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows}
+import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows, moveToGroup, reorderFolder, reorderProfile}
 import std.collection.ArrayList
 import std.collection.HashMap
 import std.time.DateTime
@@ -3297,6 +3297,176 @@ class EntryView {
         this.notify("已移入：" + (if (target.size > 0) { target } else { "未分组" }))
     }
 
+    private func profileGroups(): ArrayList<String> {
+        let groups = ArrayList<String>()
+        for (profile in this.profiles) {
+            groups.add(profile.group)
+        }
+        return groups
+    }
+
+    private func captureProfileId(index: Int64): String {
+        if (index >= 0 && index < this.profiles.size) {
+            return profileIdentity(this.profiles[index])
+        }
+        return ""
+    }
+
+    private func relocateIndexById(oldId: String): Int64 {
+        if (oldId.size == 0) {
+            return -1
+        }
+        var i: Int64 = 0
+        while (i < this.profiles.size) {
+            if (profileIdentity(this.profiles[i]) == oldId) {
+                return i
+            }
+            i += 1
+        }
+        return -1
+    }
+
+    private func applyProfileReorderOrder(order: ArrayList<Int64>, groups: ArrayList<String>): Unit {
+        let old = this.profiles
+        let next = ArrayList<ConnProfile>()
+        for (idx in order) {
+            if (idx >= 0 && idx < old.size) {
+                next.add(old[idx])
+            }
+        }
+        var i: Int64 = 0
+        while (i < next.size && i < groups.size) {
+            next[i].group = groups[i]
+            i += 1
+        }
+        this.profiles = next
+    }
+
+    /** 档案重排/归组后保存，并按身份把活动连接与在建连接下标追到新位置。 */
+    private func commitProfileOrder(oldActiveId: String, oldConnectingId: String): Unit {
+        saveProfiles(this.profiles)
+        if (oldActiveId.size > 0) {
+            let pos = this.relocateIndexById(oldActiveId)
+            if (pos >= 0) {
+                this.activeProfileIndex = pos
+            }
+        }
+        if (oldConnectingId.size > 0) {
+            let pos = this.relocateIndexById(oldConnectingId)
+            if (pos >= 0) {
+                this.connectingIndex = pos
+            }
+        }
+        this.refreshProfileLabels()
+    }
+
+    private func dropEntryOnEntry(fromIndex: Int64, targetIndex: Int64, targetGroup: String): Unit {
+        if (fromIndex < 0 || fromIndex >= this.profiles.size || targetIndex < 0 || targetIndex >= this.profiles.size
+            || fromIndex == targetIndex) {
+            return
+        }
+        let oldGroup = this.profiles[fromIndex].group
+        let oldActive = this.captureProfileId(this.activeProfileIndex)
+        let oldConnecting = this.captureProfileId(this.connectingIndex)
+        let result = reorderProfile(this.profileGroups(), fromIndex, targetIndex, targetGroup)
+        this.applyProfileReorderOrder(result.order, result.groups)
+        this.commitProfileOrder(oldActive, oldConnecting)
+        if (oldGroup != targetGroup) {
+            this.notify("已移入：" + (if (targetGroup.size > 0) { targetGroup } else { "未分组" }))
+        } else {
+            this.notify("已调整顺序")
+        }
+    }
+
+    private func dropEntryOnFolder(entryIndex: Int64, folder: String): Unit {
+        if (entryIndex < 0 || entryIndex >= this.profiles.size || folder.size == 0) {
+            return
+        }
+        var folderExists = false
+        for (item in this.folders) {
+            if (item == folder) {
+                folderExists = true
+            }
+        }
+        if (!folderExists) {
+            this.notify("移入失败：目标文件夹不存在")
+            return
+        }
+        if (this.profiles[entryIndex].group == folder) {
+            return
+        }
+        let oldActive = this.captureProfileId(this.activeProfileIndex)
+        let oldConnecting = this.captureProfileId(this.connectingIndex)
+        let nextGroups = moveToGroup(this.profileGroups(), entryIndex, folder)
+        var i: Int64 = 0
+        while (i < this.profiles.size && i < nextGroups.size) {
+            this.profiles[i].group = nextGroups[i]
+            i += 1
+        }
+        this.commitProfileOrder(oldActive, oldConnecting)
+        this.notify("已移入：" + folder)
+    }
+
+    /** 拖到列表顶部/底部空白：连接移出文件夹到未分组并置顶/置底。 */
+    private func dropEntryToEdge(entryIndex: Int64, atTop: Bool): Unit {
+        if (entryIndex < 0 || entryIndex >= this.profiles.size) {
+            return
+        }
+        let targetIndex = if (atTop) { 0 } else { this.profiles.size - 1 }
+        let oldGroup = this.profiles[entryIndex].group
+        if (entryIndex == targetIndex && oldGroup.size == 0) {
+            return
+        }
+        let oldActive = this.captureProfileId(this.activeProfileIndex)
+        let oldConnecting = this.captureProfileId(this.connectingIndex)
+        let result = reorderProfile(this.profileGroups(), entryIndex, targetIndex, "")
+        this.applyProfileReorderOrder(result.order, result.groups)
+        this.commitProfileOrder(oldActive, oldConnecting)
+        if (oldGroup.size > 0) {
+            this.notify("已移出到未分组")
+        } else {
+            this.notify("已调整顺序")
+        }
+    }
+
+    private func folderIndexOf(name: String): Int64 {
+        var i: Int64 = 0
+        while (i < this.folders.size) {
+            if (this.folders[i] == name) {
+                return i
+            }
+            i += 1
+        }
+        return -1
+    }
+
+    private func dropFolderOnFolder(fromName: String, targetName: String): Unit {
+        let from = this.folderIndexOf(fromName)
+        let target = this.folderIndexOf(targetName)
+        if (from < 0 || target < 0 || from == target) {
+            return
+        }
+        this.folders = reorderFolder(this.folders, from, target)
+        saveFolders(this.folders)
+        this.refreshConnRows()
+        this.notify("已调整顺序")
+    }
+
+    private func dropFolderToEdge(folder: String, atTop: Bool): Unit {
+        let from = this.folderIndexOf(folder)
+        if (from < 0) {
+            return
+        }
+        let target = if (atTop) { 0 } else { this.folders.size - 1 }
+        if (from == target) {
+            return
+        }
+        this.folders = reorderFolder(this.folders, from, target)
+        saveFolders(this.folders)
+        this.refreshConnRows()
+        this.notify("已调整顺序")
+    }
+
     /** PC hover 概要文本（URL/拓扑/版本/OS/DB）。 */
     private func entryHoverText(index: Int64): String {
         if (index < 0 || index >= this.profiles.size) {
@@ -4895,6 +5065,13 @@ class EntryView {
             },
             onCopyEntry: { index: Int64 => this.copyEntry(index) },
             onMoveEntry: { index: Int64 => this.openMovePicker(index) },
+            onDropEntryOnEntry: { from: Int64, target: Int64, targetGroup: String =>
+                this.dropEntryOnEntry(from, target, targetGroup)
+            },
+            onDropEntryOnFolder: { index: Int64, folder: String => this.dropEntryOnFolder(index, folder) },
+            onDropEntryToEdge: { index: Int64, atTop: Bool => this.dropEntryToEdge(index, atTop) },
+            onDropFolderOnFolder: { from: String, target: String => this.dropFolderOnFolder(from, target) },
+            onDropFolderToEdge: { folder: String, atTop: Bool => this.dropFolderToEdge(folder, atTop) },
             onRowSwipeActive: { active: Bool => this.connSwipeActive = active },
             entryInfo: { index: Int64 => this.entryHoverText(index) },
             onEditEntry: { index: Int64 =>
@@ -4919,6 +5096,8 @@ class EntryView {
             }
             .width(this.connsWidth)
             .height(100.percent)
+            // hover 概要与右键菜单是自绘浮层，三栏时要越过右侧面板显示。
+            .zIndex(20)
             // 参考版是 ConnPane 自带的右边框；本绑定 border 只支持四边同宽，
             // 用 1vp 竖线等价替代，避免四边都出线。
             Column()

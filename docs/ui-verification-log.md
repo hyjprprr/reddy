@@ -1019,3 +1019,38 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - **新建连接/文件夹弹窗宽度**：原 `.width(92.percent)` 相对整个窗口，PC 1200vp 悬浮窗下约 1104vp 过宽；对齐参考版 `W_DIALOG_MEDIUM=400vp` / `W_DIALOG_SMALL=320vp`，加 `.constraintSize(maxWidth: 400)` / `maxWidth: 320`（窄屏仍按 92%/86% 收缩）。
 - **待续（WIP，未入库）**：PC 右键菜单与 hover tooltip 复测异常。已定位 onMouse/onHover 事件本身能触发（实测 hover=true、右键 Press/Release），但 `.bindPopup(show=hoverIndex)` 会引起 hover 反复 true/false 循环导致浮层不显示；右键当前仅打开行内动作条而非鼠标处菜单。计划改为 ConnPane 内自定义 overlay 菜单/浮层；部分实验改动已回退，未提交。
 - 验证：`devecocli build` / `tools/build-abi.ps1` 通过（x86_64-emulator 与 arm64-v8a）。
+
+## 73. PC 右键菜单与 hover 概要自绘浮层（2026-12-29）
+
+- **去除 bindPopup 回环**：连接行移除 `.bindPopup(show=hoverIndex)`，避免悬停显示/隐藏循环；hover 状态改由 ConnPane 内自绘 `hoverCard` overlay 承担（`entryInfo` 逐行渲染，宽 246vp，`position` + `zIndex`）。
+- **自绘右键菜单**：`rowMouse` 右键（`Right + Press`）改调 `openCtxMenu`，按行实测 global 几何（`onAreaChange` 记录 `rowGeom`，根 Stack 记录 pane 全局原点/尺寸）计算锚点并在面板内 clamp；连接菜单项：连接/编辑连接/复制连接/移入文件夹/删除连接；文件夹菜单项：展开/折叠/新建子分组/重命名/复制文件夹/删除文件夹。菜单/概要卡均以 `Stack(Alignment.TopStart)` 浮层挂到 ConnPane 根，透明 scrim 点击关闭。
+- **越过右栏**：`connWorkspaceWide` 左侧 ConnPane 外层 Column 加 `.zIndex(20)`，三栏布局下 246vp 概要卡可在右侧面板上方完整显示。
+- **MateBook Pro 2in1 模拟器实测**：悬停连接行显示 URL/拓扑/版本/系统/DB 概要卡，位置贴近对应行且不抖动；右键连接行弹出菜单，点「复制连接」后 toast「已复制：10.0.2.2:16379_Copy2」、计数 4 且列表刷新；新建文件夹后右键文件夹弹出菜单，点「展开/折叠」切换成功；菜单打开时悬停卡隐藏，点 scrim 可关闭菜单。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS。
+
+## 74. 修复“点第三个链接后列表冒出第 4 个”+ 右键菜单项 hover 高光（2026-12-29）
+
+- **复现与根因**：设备上存在历史遗留的同名同址重复档案（`10.0.2.2:16379` 两份），`ConnPane` 行 `keyGenerator` 未含 `entryIndex`，两份同名行 key 相同被 `ForEach` 折叠只显示 3 行；点击第 3 行建连成功后该行 `rowState` 变化导致 key 变化，隐藏的第 4 份重复行随之冒出来——现象正是“点第三个链接后列表变成 4 个链接”。
+- **修复**：
+  - `profile_store.cj` 新增 `profileIdentity/dedupeProfiles`，按「同名 + 同 host:port + 同 db」去重（不同名复制品靠 `_Copy` 唯一名保留），在 `loadProfiles`（v1/legacy 两路）与 `saveProfiles` 应用，清理旧遗留重复档案；
+  - `conn_pane.cj` 行 keyGenerator 增加 `item.entryIndex`，保证同名同状态的不同档案也不会互相覆盖。
+- **右键菜单项 hover 高光**：`ConnPane` 新增 `@State ctxHoverItem`，`ctxMenuItem` 加 `.onHover` + `accentWashSoft` 圆角底；菜单卡片左右 padding 6vp 使高光内嵌；打开/关闭菜单重置。实测悬停「编辑连接」「复制连接」时高光随指针移动切换，离开/关闭即清除。
+- **MateBook Pro 2in1 模拟器实测**：重启加载后列表由 4 份（显示 3 行）收敛为 3 行、头计数 3；点击第 3 个连接建连成功后列表仍为 3 行且 `profiles.v1` 保存数为 3；右键菜单高光行为正确。`devecocli build`（默认）与 `tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS。
+
+## 75. 连接列表长按拖动排序/拖入文件夹（conn-drag-reorder，2026-12-29）
+
+- **Spike 手势方案**：在 `ConnPane` 行 `onTouch` 实现长按 400ms + Move 纵向阈值进入拖动态；`Scroll.enableScrollInteraction(!dragActive)` 在拖动期禁用列表滚动；拖动行用根 `Stack` 自绘的手绘跟随浮层（`dragGhost`，不重建 ForEach 行）跟手 + 抬起边框/阴影；落点目标行画 accent 外圈高亮（`dragTargetHighlight`），列表顶部/底部空白区画插入线（`dragEdgeIndicator`）；Up/Cancel 清空状态并恢复滚动。仅有 1 行的跟手/落点 sticker 不依赖原生 `draggable`。
+- **手势仲裁实测**：400ms 内快速竖拉走滚动/不进入拖动；长按不动松手仍弹出动作条菜单（编辑/复制/移入等）；横向左滑展开「编辑/复制/删除」且页面不切页；拖动过程不翻页、不弹长按菜单、不展开左滑、悬停概要卡隐藏，松手后 hover/滚动/点击恢复。连续交替拖动 20 次无崩溃、顺序正确互换。
+- **纯逻辑与单测**：`entry/logic/src/uicore/conn_ops.cj` 新增 `reorderOrder`、`reorderProfile`（含 targetGroup，返回 order+groups）、`reorderFolder`、`moveToGroup`；`conn_ops_test.cj` 新增同层重排、文件夹内重排、跨 group 归组、移出未分组、顶/底边界、越界下标与空列表等用例；`tools/cj-test.ps1` 中 `reddy_logic` 37/37 通过（`reddy_engine` 5 个既有失败与本改动无关）。
+- **接线**：`ConnPane` 新增 5 个落点回调（entry→entry / entry→folder / entry→top|bottom / folder→folder / folder→top|bottom），`entry_view.cj` 统一走 `conn_ops` 纯函数，提交时 `saveProfiles`/`saveFolders` + `refreshProfileLabels`/`refreshConnRows` + `notify`（「已调整顺序」/「已移入：…」/「已移出到未分组」）；重排后按 `profileIdentity` 重定位 `activeProfileIndex`/`connectingIndex`。
+- **实测发现并修复的持久化缺陷**：
+  - `profiles.v1` schema v2 的 group 归属在 `nodes` 中，原 `persistV1` 传空 folders/nodes 且 `connToProfile` 的 id 重复/含 0x1F 控制字符导致重启丢分组或 JSON 损坏 → 改用安全唯一节点 id `p:<name>|<host>:<port>:<db>`，`persistV1` 写入 folders+nodes（entry parentId=目标文件夹节点），`profilesFromRawV1` 按 nodes 还原 `ConnProfile.group`；
+  - `conn.folders` / `conn.collapsed` 原用 `\u{1F}` 作分隔符，Preferences 为 XML 不能含控制字符，两个文件夹以上会整份偏好损坏 → 分隔符改用 `\n`（读取兼容旧 `\u{1F}`），保存时转义字段值。
+- **MateBook Pro 2in1 模拟器逐项走查**（新建 3 个 `127.0.0.1:16379` 档案 + 2 个文件夹，`hdc rport tcp:16379 tcp:16379` 连本机 mock 验证活动高亮）：
+  - 连接行重排：拖动第 1 行到最后一行后顺序变化、toast「已调整顺序」，节点/顺序持久化并在重启后保持；
+  - 文件夹重排：拖 archive 到 logistics。jar 上方，`conn.folders` 顺序互换且 profiles.v1 folders/nodes 同步，文件夹内连接归属保持且重启后仍在；
+  - 拖入文件夹：拖连接行到文件夹行，nodes parentId 变为 `f:logistics。jar`，文件夹计数/展开缩进刷新，重启展开仍在文件夹内；
+  - 移出到顶层：展开文件夹后将内部连接拖到列表顶部空白（插入线指示），nodes parentId 置空、连接置顶未分组，toast「已移出到未分组」并持久化；跨拖到未分组连接行同样清空 group；
+  - 活动高亮：连上 mock 后拖动已连接行，`已连接` 徽标与顶部状态随档案移动到新位置，`activeProfileIndex` 重定位且 profiles.v1 顺序正确。
+- **被拖行激活高亮（用户反馈补强）**：`ConnPane` 在 `onTouch Down` 启动 400ms `Animator` 定时，满 400ms 立即进入 `dragArmed` 预备态，通过不透明 `accentSoft` 浅蓝底 + 2vp `accent` 加粗描边 + `scale(1.02)` + 18 高度投影的 `dragGhost` 高亮被按行（无需等指针移动）；随后移动则由 `beginDrag` 接管跟手拖动，未移动松手仍清掉高亮并弹出长按动作菜单，横滑/滚动/取消会取消定时并清高亮。MateBook Pro 2in1 模拟器实测长按不动 650–800ms 截图高亮清晰，继续拖动/松手菜单/文件夹重排均正常。
+- 验证：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS；默认 `devecocli build` 全量通过。
