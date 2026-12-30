@@ -1264,7 +1264,7 @@ public class ConnPane {
                                         .width(100.percent)
                                         .height(40)
                                         .alignItems(VerticalAlign.Center)
-                                        .padding(left: 10 + if (item.indent) { 16 } else { 0 }, right: 7)
+                                        .padding(left: 10 + item.depth * 16, right: 7)
                                         .borderRadius(12)
                                         .backgroundColor(if (item.expanded) {
                                             UI_TOKENS.accentWashSoft
@@ -1384,6 +1384,15 @@ public class ConnPane {
                                                             .borderRadius(4)
                                                             .margin(left: 2)
                                                     }
+                                                    if (item.pending) {
+                                                        Text("待补全")
+                                                            .fontSize(fsz(9))
+                                                            .fontColor(UI_TOKENS.warn)
+                                                            .padding(left: 4, right: 4, top: 1, bottom: 1)
+                                                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                                            .borderRadius(4)
+                                                            .margin(left: 2)
+                                                    }
                                                     Row(space: 4) {
                                                         Circle()
                                                             .width(6)
@@ -1454,7 +1463,7 @@ public class ConnPane {
                                             })
                                         }
                                         .width(100.percent)
-                                        .padding(left: if (item.indent) { 20 } else { 4 }, right: 3)
+                                        .padding(left: 4 + item.depth * 16, right: 3)
                                         .alignItems(VerticalAlign.Center)
                                         .backgroundColor(UI_TOKENS.bgSurface)
                                         Row(space: 0) {
@@ -1490,7 +1499,7 @@ public class ConnPane {
                         keyGenerator: { item: ConnRow, index: Int64 =>
                             // expanded/count 必须进 key：ForEach 只在 key 变化时重建节点，
                             // 否则折叠后箭头与子行都停在旧状态（真机实测）。
-                            "${item.kind}:${item.entryIndex}:${item.group}:${item.label}:${item.expanded}:${item.count}:${this.rowState(item)}:${this.detailText}"
+                            "${item.kind}:${item.entryIndex}:${item.group}:${item.label}:${item.depth}:${item.expanded}:${item.count}:${item.pending}:${this.rowState(item)}:${this.detailText}"
                         })
                     }
                     .width(100.percent)

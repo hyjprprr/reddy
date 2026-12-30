@@ -185,6 +185,14 @@ public class SettingsPane {
     var onLoadFeedback: () -> Unit
     @Prop
     var onOpenLink: (String) -> Unit
+    @Prop
+    var onExportConfig: () -> Unit
+    @Prop
+    var onImportConfig: (String) -> Unit
+    @Prop
+    var onClearCredentials: () -> Unit
+    @Prop
+    var configStatus: String
 
     @State
     @Watch[onSectionChanged]
@@ -200,6 +208,12 @@ public class SettingsPane {
 
     @State
     var gripAssist: Bool = true
+
+    @State
+    var importOpen: Bool = false
+
+    @State
+    var importText: String = ""
 
     @State
     var diagShowPassword: Bool = false
@@ -789,6 +803,105 @@ public class SettingsPane {
                     .margin(top: 6)
                     .alignItems(VerticalAlign.Center)
 
+                }
+                .width(100.percent)
+                .padding(16)
+                .margin(top: 12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+
+                // Config & credentials: export/import never carry passwords; imported rows stay pending.
+                Column() {
+                    Text("配置与凭据")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                    Text("导出只包含地址、库号与文件夹结构，不含任何密码或 Token；导入的连接会标记为「待补全凭据」，补全前不发起握手。")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .lineHeight(15)
+                        .width(100.percent)
+                        .margin(top: 6)
+                    Row(space: 8) {
+                        Button("导出配置")
+                            .height(32)
+                            .fontSize(fsz(11))
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .borderRadius(8)
+                            .onClick({ _ => this.onExportConfig() })
+                        Button(if (this.importOpen) { "收起导入" } else { "粘贴导入" })
+                            .height(32)
+                            .fontSize(fsz(11))
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .borderRadius(8)
+                            .onClick({ _ =>
+                                this.importOpen = !this.importOpen
+                                if (!this.importOpen) {
+                                    this.importText = ""
+                                }
+                            })
+                    }
+                    .width(100.percent)
+                    .margin(top: 10)
+
+                    if (this.importOpen) {
+                        TextArea(placeholder: "在这里粘贴导出的 JSON（长按输入框选择粘贴）", text: this.importText)
+                            .width(100.percent)
+                            .height(96)
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .borderRadius(8)
+                            .margin(top: 8)
+                            .onChange({ value => this.importText = value })
+                        Row(space: 8) {
+                            Button("取消")
+                                .height(32)
+                                .fontSize(fsz(11))
+                                .layoutWeight(1)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .borderRadius(8)
+                                .onClick({ _ =>
+                                    this.importOpen = false
+                                    this.importText = ""
+                                })
+                            Button("确认导入")
+                                .height(32)
+                                .fontSize(fsz(11))
+                                .layoutWeight(1)
+                                .backgroundColor(UI_TOKENS.accent)
+                                .fontColor(0xFFFFFFFF)
+                                .borderRadius(8)
+                                .onClick({ _ =>
+                                    if (this.importText.trimAscii().size > 0) {
+                                        this.onImportConfig(this.importText)
+                                    }
+                                    this.importOpen = false
+                                    this.importText = ""
+                                })
+                        }
+                        .width(100.percent)
+                        .margin(top: 8)
+                    }
+
+                    Text("清除全部凭据（连接保留，密码从密钥库删除）")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.danger)
+                        .margin(top: 12)
+                        .onClick({ _ => this.onClearCredentials() })
+                    if (this.configStatus.size > 0) {
+                        Text(this.configStatus)
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .width(100.percent)
+                            .margin(top: 10)
+                    }
                 }
                 .width(100.percent)
                 .padding(16)

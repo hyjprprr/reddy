@@ -3,6 +3,7 @@
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
+import reddy_engine.unreadTabLabel
 
 /**
  * 订阅 / Stream 工作台：
@@ -29,6 +30,13 @@ public class PubSubPane {
     var labels: ArrayList<String>
     @Prop
     var messages: ArrayList<String>
+    /** 未读数走 AppStorage：@Prop 快照不会随父组件更新，角标需要实时刷新。 */
+    @StorageProp["subUnread"]
+    let unreadCount: Int64 = 0
+    @Prop
+    var onOpenMessage: (Int64) -> Unit
+    @Prop
+    var onChannelViewChange: (String) -> Unit
     @Prop
     var channelInput: String
     @Prop
@@ -154,6 +162,7 @@ public class PubSubPane {
     var streamPillW: Float64 = 72.0
 
     public func aboutToAppear(): Unit {
+        this.onChannelViewChange(this.channelView)
         this.modePillX = this.pillSlotX(this.modeIndex(), this.modeSlotW())
         this.modePillW = this.modeSlotW()
         this.chanPillX = this.pillSlotX(this.chanIndex(), this.chanSlotW())
@@ -272,7 +281,10 @@ public class PubSubPane {
             .width(this.chanSlotW())
             .height(30)
             .textAlign(TextAlign.Center)
-            .onClick({ _ => this.channelView = view })
+            .onClick({ _ =>
+                this.channelView = view
+                this.onChannelViewChange(view)
+            })
     }
 
     @Builder
@@ -287,8 +299,8 @@ public class PubSubPane {
                     .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.chanPillX, y: 0.0)
                 Row(space: 4.0) {
-                    this.channelTab("订阅", "subs")
-                    this.channelTab("消息", "messages")
+                this.channelTab("订阅", "subs")
+                this.channelTab(unreadTabLabel(this.unreadCount), "messages")
                     this.channelTab("已发布 (${this.pubReceipts.size})", "published")
                 }
             }
@@ -447,6 +459,7 @@ public class PubSubPane {
                                 .width(100.percent)
                                 .textAlign(TextAlign.Start)
                                 .padding(left: 12, right: 12, top: 8, bottom: 8)
+                                .onClick({ _ => this.onOpenMessage(index) })
                         }
                     },
                     keyGenerator: { item: String, index: Int64 => "msg-${index}-${item}" })

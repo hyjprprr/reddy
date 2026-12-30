@@ -5,7 +5,7 @@ import std.convert.*
 import kit.AbilityKit.UIAbilityContext
 import ohos.data.preferences.*
 import ohos.file.fs.{FileIo, OpenMode}
-import reddy_engine.{FolderRec, Profile, TreeNodeRef, parseProfiles, stringifyProfiles}
+import reddy_engine.{FOLDER_PATH_SEP, FolderRec, Profile, TreeNodeRef, folderPathLeaf, folderPathParent, folderPathsNormalized, parseProfiles, stringifyProfiles}
 
 /*
  * 连接档案持久化。
@@ -133,7 +133,8 @@ func profileToConn(profile: Profile): ConnProfile {
     }
     let topo = if (profile.topology.size > 0) { profile.topology } else { "standalone" }
     return ConnProfile(profile.name, profile.host, port, profile.db, "", group: profile.group,
-        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName, caPem: profile.caPem)
+        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName, caPem: profile.caPem,
+        credentialPending: profile.credentialPending)
 }
 
 func profileNodeId(conn: ConnProfile): String {
@@ -152,6 +153,7 @@ func connToProfile(conn: ConnProfile): Profile {
     profile.masterName = conn.masterName
     profile.caPem = conn.caPem
     profile.group = conn.group
+    profile.credentialPending = conn.credentialPending
     return profile
 }
 
@@ -168,6 +170,46 @@ func folderNameById(folders: ArrayList<FolderRec>, id: String): String {
     return ""
 }
 
+func folderParentNodeId(nodes: ArrayList<TreeNodeRef>, id: String): String {
+    for (node in nodes) {
+        if (node.kind == "folder" && node.id == id) {
+            return node.parentId
+        }
+    }
+    return ""
+}
+
+/** 由 nodes 的父链还原「父 / 子」路径；兼容旧数据里 folder.name 本身就是路径。 */
+func folderPathById(folders: ArrayList<FolderRec>, nodes: ArrayList<TreeNodeRef>, id: String): String {
+    let names = ArrayList<String>()
+    var current = id
+    let seen = ArrayList<String>()
+    while (current.size > 0 && !seen.contains(current)) {
+        seen.add(current)
+        let name = folderNameById(folders, current)
+        if (name.size == 0) {
+            break
+        }
+        names.add(name)
+        current = folderParentNodeId(nodes, current)
+    }
+    if (names.size == 0) {
+        return ""
+    }
+    let builder = StringBuilder()
+    var first = true
+    var i = names.size - 1
+    while (i >= 0) {
+        if (!first) {
+            builder.append(FOLDER_PATH_SEP)
+        }
+        builder.append(names[i])
+        first = false
+        i -= 1
+    }
+    return builder.toString()
+}
+
 func profilesFromRawV1(raw: String): ArrayList<ConnProfile> {
     let list = ArrayList<ConnProfile>()
     if (raw.trimAscii().size == 0) {
@@ -180,9 +222,9 @@ func profilesFromRawV1(raw: String): ArrayList<ConnProfile> {
             // schema v2 的 folder 归属在 nodes 里；映射回 ConnProfile.group。
             for (node in parsed.nodes) {
                 if (node.kind == "entry" && node.id == profile.id && node.parentId.size > 0) {
-                    let name = folderNameById(parsed.folders, node.parentId)
-                    if (name.size > 0) {
-                        conn.group = name
+                    let path = folderPathById(parsed.folders, parsed.nodes, node.parentId)
+                    if (path.size > 0) {
+                        conn.group = path
                     }
                 }
             }
@@ -197,18 +239,20 @@ func persistV1(profiles: ArrayList<ConnProfile>): Unit {
     for (conn in profiles) {
         items.add(connToProfile(conn))
     }
-    let folderNames = loadFolders()
+    let folderPaths = folderPathsNormalized(loadFolders())
     let folders = ArrayList<FolderRec>()
     let nodes = ArrayList<TreeNodeRef>()
-    for (name in folderNames) {
-        folders.add(FolderRec(folderNodeId(name), name))
-        nodes.add(TreeNodeRef("folder", folderNodeId(name), ""))
+    for (path in folderPaths) {
+        let parent = folderPathParent(path)
+        let parentId = if (parent.size > 0) { folderNodeId(parent) } else { "" }
+        folders.add(FolderRec(folderNodeId(path), folderPathLeaf(path)))
+        nodes.add(TreeNodeRef("folder", folderNodeId(path), parentId))
     }
     for (conn in profiles) {
         var parentId = ""
-        for (name in folderNames) {
-            if (conn.group == name) {
-                parentId = folderNodeId(name)
+        for (path in folderPaths) {
+            if (conn.group == path) {
+                parentId = folderNodeId(path)
             }
         }
         nodes.add(TreeNodeRef("entry", profileNodeId(conn), parentId))
@@ -338,7 +382,7 @@ func loadFolders(): ArrayList<String> {
             folders.add(part)
         }
     }
-    return folders
+    return folderPathsNormalized(folders)
 }
 
 func saveFolders(folders: ArrayList<String>): Unit {
