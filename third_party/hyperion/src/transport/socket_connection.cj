@@ -49,6 +49,14 @@ public open class SocketConnection <: Connection {
 
     private let writeLock = Mutex()
 
+    private let inlineReadLock = Mutex()
+
+    private var inlineTlsMode = false
+
+    private let inlineBackgroundStarted = AtomicBool(false)
+
+    private var inlineReader: ?InlineMessageReader = None
+
     private let readCompletionHandler = AtomicOptionReference<ReadCompletionHandler>()
 
     private let writeEventLoop = AtomicOptionReference<WriteEventLoopHandler>()
@@ -76,11 +84,61 @@ public open class SocketConnection <: Connection {
             this.idleTimeout = idleTimeout
         }
 
-        this.asyncWrite = options.asyncWrite
-        if (asyncWrite) {
-            let created = WriteEventLoopHandler(this, options)
-            writeEventLoop.compareAndSwap(None, created)
+        if (this.inlineTlsMode) {
+            this.asyncWrite = false
+        } else {
+            this.asyncWrite = options.asyncWrite
+            if (asyncWrite) {
+                let created = WriteEventLoopHandler(this, options)
+                writeEventLoop.compareAndSwap(None, created)
+            }
         }
+    }
+
+    public func enableInlineTlsMode(): Unit {
+        this.inlineTlsMode = true
+    }
+
+    public func attachInlineSession(session: IoSession, maxMessageSizeInBytes: Int64): Unit {
+        this.inlineReader = Some(InlineMessageReader(session, maxMessageSizeInBytes))
+    }
+
+    public func needsInlineRead(): Bool {
+        return this.inlineTlsMode
+    }
+
+    public func readInlineResponse(): Unit {
+        if (!this.inlineTlsMode) {
+            return
+        }
+        synchronized(inlineReadLock) {
+            match (this.inlineReader) {
+                case Some(reader) => reader.readOne(this)
+                case None => throw TransportException("Inline TLS reader is not initialized")
+            }
+        }
+    }
+
+    public func startInlineBackgroundRead(): Unit {
+        if (!this.inlineTlsMode) {
+            return
+        }
+        if (!this.inlineBackgroundStarted.compareAndSwap(false, true)) {
+            return
+        }
+        spawn {
+            while (!this.isClosed()) {
+                try {
+                    this.readInlineResponse()
+                } catch (ex: Exception) {
+                    break
+                }
+            }
+        }
+    }
+
+    public func isInlineBackgroundRead(): Bool {
+        return this.inlineBackgroundStarted.load()
     }
 
     public mut prop idleTimeout: ?Duration {

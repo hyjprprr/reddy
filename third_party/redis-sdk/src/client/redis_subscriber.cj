@@ -232,6 +232,21 @@ public open class RedisSubscriber <: Subscriber & Resource {
         this.subscriberListener = subscriberListener
     }
 
+    /**
+     * 订阅命令全部发送完成后，把内联 TLS 连接切换为后台阻塞读推送模式。
+     * 非内联连接此调用为空操作。
+     */
+    public func startInlinePushRead(): Unit {
+        synchronized(switchModeMutex) {
+            if (!inSubscribedMode) {
+                return
+            }
+            if (let Some(realSession) <- session) {
+                realSession.connection.startInlineBackgroundRead()
+            }
+        }
+    }
+
     public open func hasSubscribedChannels(): Bool {
         return subscribedChannelsSize > 0
     }

@@ -1110,3 +1110,16 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - **决定性证据（纯 stdx TLS 探针，绕开 hyperion/redis-sdk）**：用 `TcpSocket` + `TlsSocket.client(TrustAll)` 连续 6 轮建连/关闭，每轮启动一个后台线程循环 `tls.read(buf)`，主线程同时循环 `tls.write(PING)`。实测某轮后台读线程立即报 `reader err: TLS failed to read data`（关闭前即发生），其余轮次正常 → **stdx `TlsSocket` 在同一连接上后台阻塞读与另一线程写并发时会出现 `TLS failed to read data`**（与连接关闭/重连无关，属于并发读写竞态；偶发，因此首次连接有时成功、后续连接失败）。
 - **项目内触发链**：`third_party/hyperion/src/transport/client_socket_connection_factory.cj` 对 TLS 建连后，`stickyRead=true` 启动独立 `ReadLoop` 线程持续阻塞 `TlsSocket.read`；`redis_sdk` 默认 `asyncWrite=true`，命令写入由另一线程（写事件循环/调用线程）调用 `TlsSocket.write`，两者在同一个 `TlsSocket` 上并发读写；`host/session.cj` 的 `cmdMutex` 只串行化「命令」，无法消除读线程与写操作并发。`TlsSocket` 关闭/切换连接只是改变时序与暴露竞态，§82 的代际/锁修复因此无法根治。
 - **待修复方向**：在 hyperion 传输层对 TLS socket 做 socket 级读写串行化（例如包装 `StreamingSocket`/`SocketConnection`：读写共用互斥锁，读采用短超时轮询释放锁，或改为单线程事件循环 I/O；仅设 `asyncWrite=false` 仍存在读线程与命令线程并发，需验证）；也可在 `RedisConn` 层评估替换客户端实现。修复后需移除任何临时日志并重新验证多条 TLS 档案互切、等待多秒无 `TLS failed to read data`/重连循环。
+
+## 84. 根治 TLS `TLS failed to read data`：内联同步读写 + 安全关闭（2026-12-30）
+
+- **根因补充（探针实证）**：
+  1. **stdx `TlsSocket` 不能使用 socket 读超时**：纯 `TcpSocket` + `TlsSocket`（无并发、单线程顺序 `write`/`read`）设置 `tls.readTimeout = 20ms` 后，25 轮里 1 轮在响应到达临界点报 `TLS failed to read data`；设底层 `tcpSocket.readTimeout` 亦如此（20 轮 3 失败）；改为**阻塞读（不设任何读超时）40/40 轮全通过**。此前按「读写并发」做的每 socket 互斥 + 20ms 超时轮询方案仍会遇到该超时缺陷。
+  2. **阻塞读期间从另一线程直接 `TlsSocket.close()` 会污染后续 TLS 操作**：纯 TLS 订阅探针中旧连接后台阻塞读被 `TlsSocket.close()` 唤醒后，下一轮同进程其它 TLS 连接出现 `TLS failed to read data`；改为**先关底层 `TcpSocket` 唤醒阻塞读、等读线程退出后再 `TlsSocket.close()`**，8/8 轮订阅推送 + 发布 + 新连接 PING 全通过，旧读线程仅报 `Socket is already closed`。
+- **修复**：
+  - hyperion TLS 连接改为**内联同步请求-响应模式**：`ClientSocketConnectionFactory` 对 TLS 调 `enableInlineTlsMode`，不启动后台 `ReadLoop`、关闭 `asyncWrite`；`DefaultIoSession.writeAndFlushMessage` 在会话锁内依次写+刷新+阻塞读取一条完整响应（`InlineMessageReader`，无 socket 读超时，保留跨消息剩余字节并释放切片缓冲）。
+  - `SerializedTlsSocket` 包装保留互斥以串行单 socket 操作；`readTimeout/writeTimeout` 只存字段不落到 `TlsSocket`；`close()` 先关底层 `TcpSocket` 再在 `ioMutex` 内 `inner.close()`，避免与阻塞读并发关闭 TLS 对象。
+  - TLS 订阅推送：`RedisSubscriber.startInlinePushRead` 在所有订阅命令内联读写完成后启动后台阻塞读线程；`host/subscriber.cj` 对 TLS 订阅在增删频道/模式时整连接重建（先建新连接并逐个单频道订阅、启动推送读，再安全关闭旧连接），订阅失败置 `subError` 交由 watchdog 重建；TLS 跳过 10 秒周期性重建，关闭 TLS 订阅时跳过 `unsubscribe()` 直接安全关闭；用 `subGen` 代际过滤旧订阅回调。
+- **验证**：
+  - 探针：TLS 主会话 10 轮 × 每条 40 命令 + 两会话互切全通过、单次建连切换约 10ms；TLS 订阅 1 频道推送、20 次发布（20/20）、加第 2 频道重建、退订第 1 频道后只收到第 2 频道消息、等待 10.5s 越过 watchdog 周期后仍能收到推送，全部通过。
+  - MateBook Pro 2in1 模拟器实机：重启应用后点击 `10.0.2.2:6380_Copy` 与 `10.0.2.2:6380` 两条 TLS 档案并交替切换 6 次，每次均记录 `已连接 10.0.2.2:6380`，无 `TLS failed to read data`/重连失败/掉线日志，进程存活；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认构建均通过。
