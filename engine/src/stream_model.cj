@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.core.*
 import reddy_engine.core.trimWhitespace
 import std.convert.Parsable
 
@@ -213,6 +214,80 @@ func streamParseInt(text: String, fallback: Int64): Int64 {
     } catch (err: Exception) {
         return fallback
     }
+}
+
+/** 把 XINFO GROUPS 的一行回复（扁平数组或 map）转成键值对文本。 */
+func groupFieldsOf(row: RespValue): Array<Array<String>> {
+    let flat = match (row) {
+        case RespMap(_) => respMapEntriesOf(row)
+        case _ => respItemsOf(row)
+    }
+    let pairs = ArrayList<Array<String>>()
+    for (pair in respPairsOf(flat)) {
+        pairs.add([respTextOf(pair[0]), respTextOf(pair[1])])
+    }
+    return pairs.toArray()
+}
+
+/** 解析 XINFO GROUPS 回复；缺字段 / 空回复返回空数组，调用方按空列表展示。 */
+public func parseConsumerGroups(reply: RespValue): Array<ConsumerGroup> {
+    let out = ArrayList<ConsumerGroup>()
+    for (row in respItemsOf(reply)) {
+        out.add(groupFromPairs(groupFieldsOf(row)))
+    }
+    return out.toArray()
+}
+
+/** 解析 XPENDING 明细（id、consumer、idle、deliveries），兼容缩短行。 */
+public func parsePendingEntries(reply: RespValue): Array<PendingEntry> {
+    let out = ArrayList<PendingEntry>()
+    for (row in respItemsOf(reply)) {
+        let cells = respItemsOf(row)
+        if (cells.size >= 4) {
+            out.add(PendingEntry(respTextOf(cells[0]), respTextOf(cells[1]),
+                respIntOf(cells[2]), respIntOf(cells[3])))
+        } else if (cells.size > 0) {
+            out.add(PendingEntry(respTextOf(cells[0]), "", -1, 0))
+        }
+    }
+    return out.toArray()
+}
+
+/** 解析 XREADGROUP 回复：RESP2 `[[key, [entry...]]]` 与 RESP3 map 都收成条目列表。 */
+public func parseStreamReadEntries(reply: RespValue): Array<StreamEntry> {
+    let pairs = ArrayList<Array<RespValue>>()
+    match (reply) {
+        case RespMap(_) =>
+            for (pair in respPairsOf(respMapEntriesOf(reply))) {
+                pairs.add(pair)
+            }
+        case _ =>
+            for (item in respItemsOf(reply)) {
+                let children = respItemsOf(item)
+                if (children.size >= 2) {
+                    pairs.add([children[0], children[1]])
+                }
+            }
+    }
+    let out = ArrayList<StreamEntry>()
+    for (pair in pairs) {
+        for (entry in respItemsOf(pair[1])) {
+            let parts = respItemsOf(entry)
+            if (parts.size < 2) {
+                continue
+            }
+            let id = respTextOf(parts[0])
+            let flat = respItemsOf(parts[1])
+            let fields = ArrayList<Array<String>>()
+            var i: Int64 = 0
+            while (i + 1 < flat.size) {
+                fields.add([respTextOf(flat[i]), respTextOf(flat[i + 1])])
+                i += 2
+            }
+            out.add(StreamEntry(id, fields.toArray()))
+        }
+    }
+    return out.toArray()
 }
 
 /** 确认成功后从 pending 列表移除该 entry，并把计数减一。 */

@@ -17,9 +17,14 @@ class ConnProfile {
     var topology: String
     var tlsEnabled: Bool
     var masterName: String
+    /** TLS 自定义 CA PEM（空表示使用系统默认信任链）。 */
+    var caPem: String
+    /** 导入/清除凭据后密码缺失：补全前不发起握手。 */
+    var credentialPending: Bool
 
     init(name: String, host: String, port: UInt16, db: Int64, password: String, group!: String = "",
-        topology!: String = "standalone", tlsEnabled!: Bool = false, masterName!: String = "") {
+        topology!: String = "standalone", tlsEnabled!: Bool = false, masterName!: String = "",
+        caPem!: String = "", credentialPending!: Bool = false) {
         this.name = name
         this.host = host
         this.port = port
@@ -29,6 +34,8 @@ class ConnProfile {
         this.topology = topology
         this.tlsEnabled = tlsEnabled
         this.masterName = masterName
+        this.caPem = caPem
+        this.credentialPending = credentialPending
     }
 
     func label(): String {

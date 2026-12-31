@@ -18,7 +18,8 @@ func duplicateConnProfile(profile: ConnProfile, existingNames: ArrayList<String>
     let name = uniqueCopyName(base, existingNames)
     return ConnProfile(name, profile.host, profile.port, profile.db, profile.password,
         group: "", topology: profile.topology, tlsEnabled: profile.tlsEnabled,
-        masterName: profile.masterName)
+        masterName: profile.masterName, caPem: profile.caPem,
+        credentialPending: profile.credentialPending)
 }
 
 /** 复制文件夹：仅返回空壳名，不复制其中的连接。 */

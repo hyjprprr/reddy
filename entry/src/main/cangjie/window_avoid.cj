@@ -4,6 +4,7 @@ import kit.ArkUI.{AvoidAreaType, Window, WindowCallbackType, getDefaultDisplaySy
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.business_exception.BusinessException
 import ohos.callback_invoke.Callback1Argument
+import ohos.device_info.DeviceInfo
 import ohos.window.SystemBarProperties
 
 /*
@@ -125,6 +126,9 @@ class KeyboardHeightObserver <: Callback1Argument<UInt32> {
 
 /** 设置主窗口状态栏：背景色与标题区一致，内容色深色白字、浅色黑字。 */
 func applyStatusBarContent(dark: Bool, bgColor: Int64): Unit {
+    if (DeviceInfo.productModel == "emulator") {
+        return
+    }
     match (windowRef) {
         case Some(win) =>
             try {
@@ -156,7 +160,10 @@ func setupWindowAvoid(): Unit {
             try {
                 let win = getLastWindow(ctx)
                 windowRef = Some(win)
-                win.setWindowLayoutFullScreen(true)
+                // PC/2in1 启动阶段调用 setWindowLayoutFullScreen 会触发系统先最大化再还原，悬浮窗由 metadata 决定。
+                if (DeviceInfo.deviceType != "2in1") {
+                    win.setWindowLayoutFullScreen(true)
+                }
                 win.on(WindowCallbackType.KeyboardHeightChange, KeyboardHeightObserver(win))
                 refreshWindowInsets(win)
             } catch (err: Exception) {

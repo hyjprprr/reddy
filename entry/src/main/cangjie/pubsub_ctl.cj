@@ -33,7 +33,7 @@ class PubSubController {
     func ensure(host: String, port: UInt16, credential: String, mode: String, masterName: String,
         tlsEnabled: Bool, verifyName: String, caPem: String): String {
         try {
-            if (tlsEnabled && caPem.trimAscii().size > 0) {
+            if (tlsEnabled) {
                 if (mode == "sentinel" || mode == "cluster") {
                     createSubscriberModeTls(this.id, mode, host, port, masterName, verifyName, caPem, credential)
                 } else {

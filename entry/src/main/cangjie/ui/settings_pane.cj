@@ -2,9 +2,12 @@ package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
+import ohos.arkui.state_management.AppStorage
+import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
 import std.collection.ArrayList
 import ohos.device_info.DeviceInfo
 import ohos_app_cangjie_entry.ffi.copyPlainText
+import reddy_engine.{ACT_BACK, ACT_REFRESH, ACT_SEARCH, ACT_TERMINAL, breakpointLabel, breakpointOf, shortcutHint}
 
 let SETTINGS_ISSUE_URL: String = "https://github.com/hyjprprr/reddy/issues"
 let SETTINGS_ISSUE_HINT: String = "github.com/hyjprprr/reddy/issues"
@@ -64,6 +67,31 @@ func deviceSdkText(): String {
     } catch (err: Exception) {
         return "未注入"
     }
+}
+
+func deviceKindText(): String {
+    try {
+        let kind = DeviceInfo.deviceType
+        return if (kind.size > 0) { kind } else { "未知设备" }
+    } catch (err: Exception) {
+        return "未知设备"
+    }
+}
+
+func shortcutActionLabel(action: String): String {
+    if (action == ACT_TERMINAL) {
+        return "切换到终端"
+    }
+    if (action == ACT_SEARCH) {
+        return "进入当前连接的键列表"
+    }
+    if (action == ACT_REFRESH) {
+        return "刷新键列表"
+    }
+    if (action == ACT_BACK) {
+        return "返回 / 关闭浮层"
+    }
+    return action
 }
 
 /**
@@ -140,6 +168,8 @@ public class SettingsPane {
     @Prop
     var feedbackRows: ArrayList<IssueRow>
     @Prop
+    var feedbackSource: String
+    @Prop
     var appVersion: String
     @Prop
     var buildTime: String
@@ -182,9 +212,20 @@ public class SettingsPane {
     @Prop
     var onRefreshLog: () -> Unit
     @Prop
-    var onLoadFeedback: () -> Unit
+    var onLoadFeedback: (Bool) -> Unit
     @Prop
     var onOpenLink: (String) -> Unit
+    @Prop
+    var onExportConfig: () -> Unit
+    @Prop
+    var onImportConfig: (String) -> Unit
+    @Prop
+    var onClearCredentials: () -> Unit
+    @Prop
+    var configStatus: String
+    /** 当前窗口宽度（vp）：设置「当前窗口」卡片展示与断点判断。 */
+    @Prop
+    var widthVp: Float64
 
     @State
     @Watch[onSectionChanged]
@@ -199,7 +240,19 @@ public class SettingsPane {
     var sectPillH: Float64 = 34.0
 
     @State
-    var gripAssist: Bool = true
+    var gripEnabled: Bool = true
+
+    /** 握持手：right 默认（栏目在左）/ left（栏目让到右侧）。 */
+    @State
+    var gripHand: String = "right"
+
+    private var gripAnimator: ?AnimatorResult = None
+
+    @State
+    var importOpen: Bool = false
+
+    @State
+    var importText: String = ""
 
     @State
     var diagShowPassword: Bool = false
@@ -227,6 +280,73 @@ public class SettingsPane {
         this.rebuildLogRows()
         this.sectPillY = this.sectSlotY(this.sectIndex())
         this.sectPillH = this.sectSlotH()
+        this.gripEnabled = loadGripEnabled()
+        AppStorage.setOrCreate<Bool>("smartGripEnabled", this.gripEnabled)
+        if (this.gripEnabled) {
+            gripRequestPermissionAndSubscribe()
+        }
+        this.startGripPoll()
+    }
+
+    public func aboutToDisappear(): Unit {
+        this.stopGripPoll()
+        gripUnsubscribeHoldingHand()
+    }
+
+    /** vsync 轮询模块级握姿状态并搬到 @State：JS 回调线程不直接写组件状态。 */
+    private func startGripPoll(): Unit {
+        match (this.gripAnimator) {
+            case Some(_) => return
+            case None => ()
+        }
+        try {
+            let opts = AnimatorOptions(duration: 16, easing: "linear", delay: 0,
+                fill: AnimatorFill.Forwards, direction: AnimatorDirection.Normal, iterations: -1,
+                begin: 0.0, end: 1.0)
+            let anim = getUIContext().createAnimator(opts)
+            anim.onFrame = { _ =>
+                gripCheckPending(this.gripEnabled)
+                let hand = currentGripHand()
+                if (hand != this.gripHand) {
+                    let target = hand
+                    getUIContext().animateTo(AnimateParam(duration: 220, curve: Curve.Friction), { =>
+                        this.gripHand = target
+                    })
+                }
+            }
+            anim.play()
+            this.gripAnimator = Some(anim)
+        } catch (err: Exception) {
+            this.gripAnimator = None
+        }
+    }
+
+    private func stopGripPoll(): Unit {
+        match (this.gripAnimator) {
+            case Some(anim) =>
+                try {
+                    anim.cancel()
+                } catch (err: Exception) {
+                    ()
+                }
+                this.gripAnimator = None
+            case None => ()
+        }
+    }
+
+    /** 开关切换：开启时持久化并申请授权订阅；关闭时持久化、退订并回到右手默认布局。 */
+    private func toggleGrip(): Unit {
+        this.gripEnabled = !this.gripEnabled
+        saveGripEnabled(this.gripEnabled)
+        AppStorage.setOrCreate<Bool>("smartGripEnabled", this.gripEnabled)
+        if (this.gripEnabled) {
+            gripRequestPermissionAndSubscribe()
+        } else {
+            gripUnsubscribeHoldingHand()
+            getUIContext().animateTo(AnimateParam(duration: 220, curve: Curve.Friction), { =>
+                this.gripHand = "right"
+            })
+        }
     }
 
     func onLogRowsChanged(): Unit {
@@ -516,7 +636,7 @@ public class SettingsPane {
                 if (this.section != key) {
                     this.section = key
                     if (key == "feedback") {
-                        this.onLoadFeedback()
+                        this.onLoadFeedback(false)
                     }
                 }
             })
@@ -603,13 +723,49 @@ public class SettingsPane {
             .width(40)
             .height(22)
             .borderRadius(11)
-            .padding(left: if (this.gripAssist) { 19 } else { 3 }, right: if (this.gripAssist) { 3 } else { 19 })
-            .backgroundColor(if (this.gripAssist) { UI_TOKENS.accent } else { UI_TOKENS.bgSurfaceTertiary })
-            .onClick({ _ => this.gripAssist = !this.gripAssist })
+            .padding(left: if (this.gripEnabled) { 19 } else { 3 }, right: if (this.gripEnabled) { 3 } else { 19 })
+            .backgroundColor(if (this.gripEnabled) { UI_TOKENS.accent } else { UI_TOKENS.bgSurfaceTertiary })
+            .onClick({ _ => this.toggleGrip() })
         }
         .width(100.percent)
         .height(48)
         .margin(top: 12)
+        .alignItems(VerticalAlign.Center)
+    }
+
+    @Builder
+    func shortcutRow(action: String) {
+        Row() {
+            Text(shortcutActionLabel(action))
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textPrimary)
+                .layoutWeight(1)
+            Text(shortcutHint(action))
+                .fontSize(fsz(10.5))
+                .fontFamily("HarmonyOS Sans Mono")
+                .fontColor(UI_TOKENS.textSecondary)
+                .padding(left: 6, right: 6, top: 2, bottom: 2)
+                .borderRadius(4)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+        }
+        .width(100.percent)
+        .margin(top: 8)
+        .alignItems(VerticalAlign.Center)
+    }
+
+    @Builder
+    func windowInfoRow(label: String, value: String) {
+        Row() {
+            Text(label)
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textSecondary)
+                .layoutWeight(1)
+            Text(value)
+                .fontSize(fsz(12))
+                .fontColor(UI_TOKENS.textPrimary)
+        }
+        .width(100.percent)
+        .margin(top: 6)
         .alignItems(VerticalAlign.Center)
     }
 
@@ -740,6 +896,8 @@ public class SettingsPane {
                     Row() {
                         TextInput(placeholder: "0", text: this.refreshInterval)
                             .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
                             .height(34)
                             .layoutWeight(1)
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -766,6 +924,8 @@ public class SettingsPane {
                     Row() {
                         TextInput(placeholder: "1000", text: this.consoleBuffer)
                             .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
                             .height(34)
                             .layoutWeight(1)
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
@@ -785,6 +945,136 @@ public class SettingsPane {
                     .margin(top: 6)
                     .alignItems(VerticalAlign.Center)
 
+                }
+                .width(100.percent)
+                .padding(16)
+                .margin(top: 12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+
+                // Config & credentials: export/import never carry passwords; imported rows stay pending.
+                Column() {
+                    Text("配置与凭据")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                    Text("导出只包含地址、库号与文件夹结构，不含任何密码或 Token；导入的连接会标记为「待补全凭据」，补全前不发起握手。")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .lineHeight(15)
+                        .width(100.percent)
+                        .margin(top: 6)
+                    Row(space: 8) {
+                        Button("导出配置")
+                            .height(32)
+                            .fontSize(fsz(11))
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .borderRadius(8)
+                            .onClick({ _ => this.onExportConfig() })
+                        Button(if (this.importOpen) { "收起导入" } else { "粘贴导入" })
+                            .height(32)
+                            .fontSize(fsz(11))
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .borderRadius(8)
+                            .onClick({ _ =>
+                                this.importOpen = !this.importOpen
+                                if (!this.importOpen) {
+                                    this.importText = ""
+                                }
+                            })
+                    }
+                    .width(100.percent)
+                    .margin(top: 10)
+
+                    if (this.importOpen) {
+                        TextArea(placeholder: "在这里粘贴导出的 JSON（长按输入框选择粘贴）", text: this.importText)
+                            .width(100.percent)
+                            .height(96)
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .borderRadius(8)
+                            .margin(top: 8)
+                            .onChange({ value => this.importText = value })
+                        Row(space: 8) {
+                            Button("取消")
+                                .height(32)
+                                .fontSize(fsz(11))
+                                .layoutWeight(1)
+                                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                .fontColor(UI_TOKENS.textSecondary)
+                                .borderRadius(8)
+                                .onClick({ _ =>
+                                    this.importOpen = false
+                                    this.importText = ""
+                                })
+                            Button("确认导入")
+                                .height(32)
+                                .fontSize(fsz(11))
+                                .layoutWeight(1)
+                                .backgroundColor(UI_TOKENS.accent)
+                                .fontColor(0xFFFFFFFF)
+                                .borderRadius(8)
+                                .onClick({ _ =>
+                                    if (this.importText.trimAscii().size > 0) {
+                                        this.onImportConfig(this.importText)
+                                    }
+                                    this.importOpen = false
+                                    this.importText = ""
+                                })
+                        }
+                        .width(100.percent)
+                        .margin(top: 8)
+                    }
+
+                    Text("清除全部凭据（连接保留，密码从密钥库删除）")
+                        .fontSize(fsz(10.5))
+                        .fontColor(UI_TOKENS.danger)
+                        .margin(top: 12)
+                        .onClick({ _ => this.onClearCredentials() })
+                    if (this.configStatus.size > 0) {
+                        Text(this.configStatus)
+                            .fontSize(fsz(10.5))
+                            .fontColor(UI_TOKENS.textSecondary)
+                            .width(100.percent)
+                            .margin(top: 10)
+                    }
+                }
+                .width(100.percent)
+                .padding(16)
+                .margin(top: 12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                    Text("快捷键")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                    this.shortcutRow(ACT_TERMINAL)
+                    this.shortcutRow(ACT_SEARCH)
+                    this.shortcutRow(ACT_REFRESH)
+                    this.shortcutRow(ACT_BACK)
+                }
+                .width(100.percent)
+                .padding(16)
+                .margin(top: 12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                    Text("当前窗口")
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                    this.windowInfoRow("宽度", Int64(this.widthVp + 0.5).toString() + " vp")
+                    this.windowInfoRow("布局", breakpointLabel(breakpointOf(this.widthVp)))
+                    this.windowInfoRow("设备", deviceKindText())
                 }
                 .width(100.percent)
                 .padding(16)
@@ -1208,13 +1498,15 @@ public class SettingsPane {
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .layoutWeight(1)
-                        Text("缓存")
-                            .fontSize(fsz(10.5))
-                            .fontColor(UI_TOKENS.textTertiary)
+                        if (this.feedbackSource == "cache") {
+                            Text("缓存")
+                                .fontSize(fsz(10.5))
+                                .fontColor(UI_TOKENS.textTertiary)
+                        }
                         Text("刷新")
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
-                            .onClick({ _ => this.onLoadFeedback() })
+                            .onClick({ _ => this.onLoadFeedback(true) })
                     }
                     .width(100.percent)
                     if (this.feedbackLoading && this.feedbackRows.size == 0) {
@@ -1404,26 +1696,35 @@ public class SettingsPane {
         .align(Alignment.TopStart)
     }
 
+    @Builder
+    func contentColumn() {
+        Column() {
+            if (this.section == "diag") {
+                this.diagSection()
+            } else if (this.section == "logs") {
+                this.logsSection()
+            } else if (this.section == "feedback") {
+                this.feedbackSection()
+            } else if (this.section == "about") {
+                this.aboutSection()
+            } else {
+                this.generalSection()
+            }
+        }
+        .layoutWeight(1)
+        .height(100.percent)
+        .backgroundColor(UI_TOKENS.bgPage)
+    }
+
     func build() {
         Row() {
-            this.navColumn()
-
-            Column() {
-                if (this.section == "diag") {
-                    this.diagSection()
-                } else if (this.section == "logs") {
-                    this.logsSection()
-                } else if (this.section == "feedback") {
-                    this.feedbackSection()
-                } else if (this.section == "about") {
-                    this.aboutSection()
-                } else {
-                    this.generalSection()
-                }
+            if (this.gripHand == "left") {
+                this.contentColumn()
+                this.navColumn()
+            } else {
+                this.navColumn()
+                this.contentColumn()
             }
-            .layoutWeight(1)
-            .height(100.percent)
-            .backgroundColor(UI_TOKENS.bgPage)
         }
         .width(100.percent)
         .height(100.percent)

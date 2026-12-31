@@ -59,6 +59,72 @@ func testCollapsedHidesEntries(): Unit {
 }
 
 @Test
+func testNestedFoldersFlattenWithDepth(): Unit {
+    let labels = ArrayList<String>()
+    labels.add("child-entry")
+    let groups = ArrayList<String>()
+    groups.add("A / B")
+    let folders = ArrayList<String>()
+    folders.add("A")
+    folders.add("A / B")
+    let expanded = ArrayList<String>()
+    expanded.add("A")
+    expanded.add("A / B")
+    let rows = buildConnRows(labels, groups, folders, expanded)
+    @Expect(rows.size, 3)
+    @Expect(rows[0].kind, "folder")
+    @Expect(rows[0].label, "A")
+    @Expect(rows[0].depth, 0)
+    @Expect(rows[0].count, 1)
+    @Expect(rows[1].label, "B")
+    @Expect(rows[1].depth, 1)
+    @Expect(rows[2].label, "child-entry")
+    @Expect(rows[2].depth, 2)
+}
+
+@Test
+func testNestedFolderHiddenWhenParentCollapsed(): Unit {
+    let labels = ArrayList<String>()
+    labels.add("child-entry")
+    let groups = ArrayList<String>()
+    groups.add("A / B")
+    let folders = ArrayList<String>()
+    folders.add("A")
+    folders.add("A / B")
+    let expanded = ArrayList<String>()
+    expanded.add("A / B")
+    let rows = buildConnRows(labels, groups, folders, expanded)
+    // 父 A 未展开：只显示 A，子文件夹与连接都不出现。
+    @Expect(rows.size, 1)
+    @Expect(rows[0].label, "A")
+    @Expect(rows[0].expanded, false)
+}
+
+@Test
+func testPendingFlagFollowsEntry(): Unit {
+    let labels = ArrayList<String>()
+    labels.add("a")
+    labels.add("b")
+    let groups = ArrayList<String>()
+    groups.add("prod")
+    groups.add("")
+    let folders = ArrayList<String>()
+    folders.add("prod")
+    let opened = ArrayList<String>()
+    opened.add("prod")
+    let pendingFlags = ArrayList<Bool>()
+    pendingFlags.add(true)
+    pendingFlags.add(false)
+    let rows = buildConnRows(labels, groups, folders, opened, pendingFlags: pendingFlags)
+    // 未分组 b（不待补全）+ prod 已展开 a（待补全）
+    @Expect(rows.size, 3)
+    @Expect(rows[0].label, "b")
+    @Expect(rows[0].pending, false)
+    @Expect(rows[2].label, "a")
+    @Expect(rows[2].pending, true)
+}
+
+@Test
 func testDescAndFolderCount(): Unit {
     let labels = ArrayList<String>()
     labels.add("a")

@@ -81,6 +81,8 @@ public class KeyPane {
     @Prop
     var keyMode: String
     @Prop
+    var stressMode: Bool
+    @Prop
     var scanPattern: String
     @Prop
     var selectedKey: String
@@ -512,7 +514,7 @@ public class KeyPane {
                 .fontSize(fsz(10.5))
                 .fontColor(UI_TOKENS.textTertiary)
             Blank()
-            Text(if (this.keyMode == "tree") { "列表" } else { "树" })
+            Text(if (this.keyMode == "tree") { "树" } else { "列表" })
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
                 .padding(left: 6, right: 6, top: 3, bottom: 3)
@@ -637,14 +639,11 @@ public class KeyPane {
 
     /** 行左滑：跟手平移露出右侧删除按钮；松手过半程保持展开。 */
     private func swipeTouch(kind: String, key: String, event: TouchEvent): Unit {
-        // 超大列表（压力模式/十万级）下禁用左滑，避免逐帧 offset 造成卡顿。
-        if (this.keys.size + this.treeItems.size > 2000) {
-            return
-        }
         if (event.touches.size == 0) {
             return
         }
         let t = event.touches[0]
+        let disabled = this.stressMode || this.keys.size + this.treeItems.size > 2000
         if (t.touchType == TouchType.Down) {
             this.swipeKey0 = key
             this.swipeX0 = t.screenX
@@ -666,6 +665,9 @@ public class KeyPane {
             if (adx > 12.0 && adx > ady) {
                 this.swipeHoriz = true
                 this.onSwipeActive(true)
+                if (disabled) {
+                    return
+                }
                 if (this.swipeKey != key) {
                     this.swipeKey = key
                 }
@@ -677,6 +679,9 @@ public class KeyPane {
         if (t.touchType == TouchType.Up) {
             if (this.swipeHoriz) {
                 this.suppressClick = true
+                if (disabled) {
+                    return
+                }
                 let cluster = this.swipeCluster()
                 let keepOpen = this.swipeDx < -(cluster / 2.0)
                 let target = if (keepOpen) { -cluster } else { 0.0 }

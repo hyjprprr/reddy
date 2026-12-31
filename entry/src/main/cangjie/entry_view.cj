@@ -29,10 +29,12 @@ import ohos_app_cangjie_entry.ui.connStatusColor
 import ohos_app_cangjie_entry.ui.fsz
 import ohos_app_cangjie_entry.ui.BRAND_MARK_URI
 import reddy_engine.*
-import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine, civilFromDays, padNumber, floorDiv}
+import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine, civilFromDays, padNumber, floorDiv, hexDump, base64Encode}
+import reddy_engine.text.utf8Encode
+import ohos_app_cangjie_entry.ffi.copyPlainText
 import ohos_app_cangjie_entry.host.StreamKeyStat
 import reddy_logic.uicore.TaskToken
-import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows}
+import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows, moveToGroup, reorderFolder, reorderProfile}
 import std.collection.ArrayList
 import std.collection.HashMap
 import std.time.DateTime
@@ -113,37 +115,6 @@ func statusColor(state: String): Int64 {
         return UI_TOKENS.warn
     }
     return UI_TOKENS.textTertiary
-}
-
-/** 把 XINFO/XPENDING 的原始嵌套数组文本收成可读行。 */
-func prettyGroupReply(reply: String): ArrayList<String> {
-    let out = ArrayList<String>()
-    var text = reply.replace("Arrays{[Arrays{[", "").replace("Arrays{[", "")
-    text = text.replace("]}]}", "").replace("]}", "").replace("[", "").replace("]", "")
-    text = text.replace("(nil)", "-")
-    let tokens = text.split(", ")
-    if (tokens.size > 0 && tokens[0].trimAscii() == "name") {
-        var i: Int64 = 0
-        while (i + 1 < tokens.size) {
-            let name = tokens[i].trimAscii()
-            let value = tokens[i + 1].trimAscii()
-            if (name.size > 0) {
-                out.add(name + ": " + value)
-            }
-            i = i + 2
-        }
-        return out
-    }
-    if (tokens.size >= 3) {
-        out.add("pending " + tokens[0].trimAscii() + " · min " + tokens[1].trimAscii() +
-            " · max " + tokens[2].trimAscii())
-        return out
-    }
-    let trimmed = text.trimAscii()
-    if (trimmed.size > 0 && trimmed != "NullArrays") {
-        out.add(trimmed)
-    }
-    return out
 }
 
 @Entry
@@ -405,6 +376,15 @@ class EntryView {
     @State
     var pubPickerOpen: Bool = false
 
+    /** Esc 关闭 PubSubPane 内部滚轮选择器的信号（子组件 @Watch 监听）。 */
+    @State
+    var pubPickerCloseSignal: Int64 = 0
+
+    /** 全局快捷键修饰键兜底状态（部分设备 metaKey 位不全时按 Ctrl/Meta/Shift 键事件跟踪）。 */
+    private var heldCtrl: Bool = false
+    private var heldMeta: Bool = false
+    private var heldShift: Bool = false
+
     /** 键盘高度（vp）；聚焦期间按帧轮询，绕开「窗口回调写不进可观察状态」。 */
     @State
     var keyboardInset: Int64 = 0
@@ -473,6 +453,26 @@ class EntryView {
     @State
     var subStatus: String = ""
 
+    /** 消息页签未读数：消息流不可见时累加，切到消息视图后清零。 */
+    @State
+    var subUnread: Int64 = 0
+
+    @State
+    var subDetailOpen: Bool = false
+
+    @State
+    var subDetailTitle: String = ""
+
+    @State
+    var subDetailMeta: String = ""
+
+    @State
+    var subDetailBody: String = ""
+
+    /** 详情视图：text / hex / base64。 */
+    @State
+    var subDetailView: String = "text"
+
     @State
     var pubTab: String = "sub"
 
@@ -508,13 +508,16 @@ class EntryView {
     var streamConsumerInput: String = "default"
 
     @State
-    var streamPendingId: String = ""
-
-    @State
     var streamGroupStatus: String = ""
 
     @State
-    var streamGroupLines: ArrayList<String> = ArrayList<String>()
+    var streamGroups: ArrayList<ConsumerGroup> = ArrayList<ConsumerGroup>()
+
+    @State
+    var streamPending: ArrayList<PendingEntry> = ArrayList<PendingEntry>()
+
+    @State
+    var streamSelectedGroup: String = ""
 
     @State
     var pubChannel: String = ""
@@ -635,6 +638,10 @@ class EntryView {
     @State
     var settingsStatus: String = ""
 
+    /** 配置与凭据操作结果（导出/导入/清除），卡片内常驻可见。 */
+    @State
+    var configStatus: String = ""
+
     /** 设置页滚动位置：普通字段，仅用于主题重建后恢复，不触发重绘。 */
     private var settingsScrollPos: Float64 = 0.0
 
@@ -676,6 +683,15 @@ class EntryView {
     /** 正在编辑的连接下标；-1 表示新建。 */
     @State
     var connEditingIndex: Int64 = -1
+
+    /** 弹窗内「测试连接」的运行/结果状态。 */
+    @State
+    var connTestRunning: Bool = false
+    @State
+    var connTestOk: Bool = false
+    @State
+    var connTestState: String = ""
+    private var connTestSeq: Int64 = 0
 
     /** 文件夹弹窗是否打开。 */
     @State
@@ -740,6 +756,10 @@ class EntryView {
     @State
     var feedbackRows: ArrayList<IssueRow> = ArrayList<IssueRow>()
 
+    /** Issue 列表来源：network / cache / none（仅 cache 时显示「缓存」标记）。 */
+    @State
+    var feedbackSource: String = "none"
+
     @State
     var alertText: String = ""
 
@@ -754,6 +774,16 @@ class EntryView {
     private var subKeys: ArrayList<String> = ArrayList<String>()
     private var subKinds: ArrayList<String> = ArrayList<String>()
     private var subNames: ArrayList<String> = ArrayList<String>()
+    /** 当前连接对应的订阅持久化 key；空串表示未连接。 */
+    private var subscriptionKey: String = ""
+    /** 连接切换后订阅集合已重载，等 UI 线程排空时再刷新列表。 */
+    private var pendingSubReset: Bool = false
+    /** 与 subMessages 同下标的完整消息内容/元信息，供详情浮层使用。 */
+    private var subMessageTitles: ArrayList<String> = ArrayList<String>()
+    private var subMessageMetas: ArrayList<String> = ArrayList<String>()
+    private var subMessageBodies: ArrayList<String> = ArrayList<String>()
+    /** PubSubPane 当前频道视图（subs/messages/published），用于未读判定。 */
+    private var subChannelView: String = "subs"
     private var pendingSubStatus: String = ""
     private var streamRaw: ArrayList<StreamEntry> = ArrayList<StreamEntry>()
     private var streamLastId: String = ""
@@ -763,8 +793,17 @@ class EntryView {
     private var pendingStreamEntries: Array<StreamEntry> = Array<StreamEntry>()
     private var pendingStreamMore: Bool = false
     private var pendingStreamStatus: String = ""
-    private var pendingGroupReply: String = ""
-    private var pendingGroupLabel: String = ""
+    private var pendingDeletedKey: String = ""
+    private var pendingGroupAction: String = ""
+    private var pendingGroupTarget: String = ""
+    private var pendingGroupConsumer: String = ""
+    private var pendingGroupErr: String = ""
+    private var pendingGroupCount: Int64 = 0
+    private var pendingReadNew: Bool = false
+    private var pendingGroupsOut: ArrayList<ConsumerGroup> = ArrayList<ConsumerGroup>()
+    private var pendingPendingOut: ArrayList<PendingEntry> = ArrayList<PendingEntry>()
+    private var pendingReadOut: Array<StreamEntry> = Array<StreamEntry>()
+    private var followPendingAfterGroups: String = ""
     private var pendingPublishChannel: String = ""
     private var pendingPublishPayload: String = ""
     private var publishLog: ArrayList<PublishReceipt> = ArrayList<PublishReceipt>()
@@ -799,6 +838,7 @@ class EntryView {
     private var feedbackAll: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackItems: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackError: String = ""
+    private var pendingFeedbackSource: String = "none"
     private let keyModel: KeyListModel = KeyListModel()
     private var expandedPaths: Array<String> = Array<String>()
     /** 展开路径的 @State 镜像：@Prop 参数只支持成员表达式，写 expandedList() 只在首帧求值。 */
@@ -833,6 +873,9 @@ class EntryView {
     /** 危险命令二次确认：记住上一次待确认的原文，再执行一次才真正下发。 */
     private var pendingDangerCommand: String = ""
     private var reconnectInFlight: Bool = false
+    /** 用户建连代际：新点击建连会作废在途的自动重连，避免旧结果覆盖新连接。 */
+    private var connAttemptSeq: Int64 = 0
+    private var autoReconnectAttempt: Int64 = 0
 
     private func applyProfile(profile: ConnProfile): Unit {
         this.host = profile.host
@@ -842,6 +885,7 @@ class EntryView {
             this.connMode = profile.topology
         }
         this.tlsEnabled = profile.tlsEnabled
+        this.tlsCa = profile.caPem
         if (profile.masterName.size > 0) {
             this.masterName = profile.masterName
         }
@@ -853,6 +897,10 @@ class EntryView {
     }
 
     private func updateTlsCa(value: String): Unit {
+        if (value == this.tlsCa) {
+            return
+        }
+        this.resetConnTest()
         this.tlsCa = value
         if (value.trimAscii().size == 0) {
             this.caStatus = ""
@@ -882,7 +930,7 @@ class EntryView {
             return
         }
         let profile = ConnProfile(this.resolvedConnName(), this.host.trimAscii(), port, parseCount(this.dbText), this.password,
-            topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
+            topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName, caPem: this.tlsCa)
         if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
             let info = inspectCertificatePem(this.tlsCa)
             if (!info.ok) {
@@ -894,8 +942,15 @@ class EntryView {
         }
         this.stateText = "连接中…"
         this.detailText = ""
+        this.connAttemptSeq += 1
+        let attemptSeq = this.connAttemptSeq
+        this.conn.lostConnection = false
+        this.reconnectInFlight = false
         // 连接 + INFO + DBSIZE 放到后台线程，UI 线程只负责提交与展示。
         this.submitTask("conn:open", { =>
+            if (attemptSeq != this.connAttemptSeq) {
+                return "CANCELLED"
+            }
             let failure = this.conn.connect(profile, this.connMode, this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
             if (failure.size > 0) {
                 return "ERR|" + failure
@@ -924,7 +979,9 @@ class EntryView {
         }
         this.tasks.drain({ token, value =>
             if (token.scope == "conn:open") {
-                this.applyConnResult(value)
+                if (value != "CANCELLED") {
+                    this.applyConnResult(value)
+                }
             } else if (token.scope == "keys:scan:first") {
                 this.applyScanFirst()
             } else if (token.scope == "keys:scan:more") {
@@ -981,10 +1038,18 @@ class EntryView {
                 this.applyFeedback()
             } else if (token.scope == "conn:auto") {
                 this.reconnectInFlight = false
-                if (value.startsWith("OK|")) {
-                    this.applyConnResult(value)
+                if (value == "CANCELLED") {
+                    ()
+                } else if (this.autoReconnectAttempt != this.connAttemptSeq) {
+                    ()
+                } else if (value.startsWith("OK|")) {
+                    this.applyReconnectResult(value)
                 } else {
                     this.stateText = "重连失败"
+                }
+            } else if (token.scope.startsWith("conn:test")) {
+                if (token.scope == "conn:test:" + this.connTestSeq.toString()) {
+                    this.applyConnTestResult(value)
                 }
             }
         })
@@ -1016,6 +1081,8 @@ class EntryView {
             return
         }
         this.reconnectInFlight = true
+        let attemptSeq = this.connAttemptSeq
+        this.autoReconnectAttempt = attemptSeq
         let profile = ConnProfile("", this.host.trimAscii(), port, parseCount(this.dbText), this.password)
         let mode = this.connMode
         let master = this.masterName
@@ -1024,6 +1091,9 @@ class EntryView {
         let ca = this.tlsCa
         this.submitTask("conn:auto", { =>
             sleep(Duration.millisecond * 1500)
+            if (attemptSeq != this.connAttemptSeq) {
+                return "CANCELLED"
+            }
             let failure = this.conn.connect(profile, mode, master, tlsEn, verifyName, ca)
             if (failure.size > 0) {
                 return "ERR|" + failure
@@ -1032,8 +1102,28 @@ class EntryView {
         })
     }
 
+    private func writeFormToProfile(target: ConnProfile, withName: Bool): Unit {
+        if (withName) {
+            target.name = this.connName.trimAscii()
+        }
+        target.host = this.host.trimAscii()
+        target.port = parsePortText(this.port)
+        target.db = parseCount(this.dbText)
+        target.password = this.password
+        target.topology = this.connMode
+        target.tlsEnabled = this.tlsEnabled
+        target.masterName = this.masterName
+        target.caPem = this.tlsCa
+        if (this.password.size > 0) {
+            target.credentialPending = false
+        }
+    }
+
     private func applyConnResult(value: String) {
         if (value.startsWith("ERR|")) {
+            this.connEditingIndex = -1
+            this.connectingIndex = -1
+            this.connAlive = false
             this.stateText = "连接失败：${value[4..]}"
             this.detailText = value[4..]
             this.logEvent("E", "conn", this.stateText)
@@ -1041,6 +1131,9 @@ class EntryView {
         }
         let parts = value.split("|")
         if (parts.size < 4) {
+            this.connEditingIndex = -1
+            this.connectingIndex = -1
+            this.connAlive = false
             this.stateText = "连接失败：结果异常"
             return
         }
@@ -1048,16 +1141,75 @@ class EntryView {
         this.stateText = "已连接 ${parts[1]}"
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         this.composingForm = false
-        let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
-            this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
-        this.profiles = upsertProfile(this.profiles, profile)
+        // 切连时旧会话关闭可能残留 lostConnection，成功建连后清掉避免误触发自动重连。
+        this.conn.lostConnection = false
+        let editingIndex = this.connEditingIndex
+        this.connEditingIndex = -1
+        var updatedIndex: Int64 = -1
+        if (this.connectingIndex >= 0 && this.connectingIndex < this.profiles.size) {
+            // 从列表建连：就地更新该档案（保留名称、分组与位置），不按地址 upsert。
+            let idx = this.connectingIndex
+            let target = this.profiles[idx]
+            this.writeFormToProfile(target, false)
+            this.activeProfileIndex = idx
+            this.connectingIndex = -1
+            updatedIndex = idx
+        } else if (editingIndex >= 0 && editingIndex < this.profiles.size) {
+            // 编辑连接：就地更新原档案，保留分组归属与排序位置。
+            let target = this.profiles[editingIndex]
+            this.writeFormToProfile(target, true)
+            this.activeProfileIndex = editingIndex
+            this.connectingIndex = -1
+            updatedIndex = editingIndex
+        } else {
+            let profile = ConnProfile(this.connName, this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
+                this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName,
+                caPem: this.tlsCa)
+            this.profiles = upsertProfile(this.profiles, profile)
+            this.syncActiveProfileIndex()
+            updatedIndex = this.activeProfileIndex
+        }
+        if (updatedIndex >= 0 && updatedIndex < this.profiles.size) {
+            let target = this.profiles[updatedIndex]
+            if (target.tlsEnabled && target.caPem.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
+                target.caPem = this.conn.lastFetchedCaPem
+                this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
+            }
+        }
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
-        this.syncActiveProfileIndex()
         this.loadServerInfo()
         this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
         this.ensureTick()
         // 参考版 selectConnection 建连后立刻 scanKeys(true)，键页不会停在空态。
+        this.scanFirst()
+        this.logEvent("I", "conn", this.stateText)
+    }
+
+    /** 自动重连结果：只恢复会话状态并回写活动档案，不新建/upsert 档案（避免分组被空 group 覆盖）。 */
+    private func applyReconnectResult(value: String) {
+        let parts = value.split("|")
+        if (parts.size < 4) {
+            this.stateText = "重连失败"
+            return
+        }
+        this.connAlive = true
+        this.conn.lostConnection = false
+        this.stateText = "已连接 ${parts[1]}"
+        this.detailText = "${parts[2]} · keys=${parts[3]}"
+        if (this.activeProfileIndex >= 0 && this.activeProfileIndex < this.profiles.size) {
+            let target = this.profiles[this.activeProfileIndex]
+            this.writeFormToProfile(target, false)
+            if (target.tlsEnabled && target.caPem.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
+                target.caPem = this.conn.lastFetchedCaPem
+                this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
+            }
+            saveProfiles(this.profiles)
+            this.refreshProfileLabels()
+        }
+        this.loadServerInfo()
+        this.lastRefreshMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+        this.ensureTick()
         this.scanFirst()
         this.logEvent("I", "conn", this.stateText)
     }
@@ -1072,6 +1224,7 @@ class EntryView {
         this.pubsub.close()
         this.connAlive = false
         this.activeProfileIndex = -1
+        this.connectingIndex = -1
         this.stateText = "未连接"
         this.detailText = ""
         this.serverLines = ArrayList<String>()
@@ -1224,8 +1377,31 @@ class EntryView {
         return out
     }
 
+    private func stressLoadedRows(): Array<KeyRow> {
+        let out = ArrayList<KeyRow>()
+        var i: Int64 = 0
+        while (i < this.stressOffset && i < this.stressRows.size) {
+            out.add(this.stressRows[i])
+            i += 1
+        }
+        return out.toArray()
+    }
+
     private func currentKeyRows(): Array<KeyRow> {
         let needle = this.scanPattern.trimAscii()
+        if (this.stressActive) {
+            let loaded = this.stressLoadedRows()
+            if (hasWildcard(needle)) {
+                return loaded
+            }
+            let matched = ArrayList<KeyRow>()
+            for (row in loaded) {
+                if (row.key.contains(needle)) {
+                    matched.add(row)
+                }
+            }
+            return matched.toArray()
+        }
         let filtered = if (hasWildcard(needle)) { this.keyModel.filteredBy("") } else { this.keyModel.filteredBy(needle) }
         return filtered.all()
     }
@@ -1241,6 +1417,9 @@ class EntryView {
 
     private func toggleKeyMode(): Unit {
         this.keyMode = if (this.keyMode == "tree") { "list" } else { "tree" }
+        if (this.keyMode == "tree") {
+            this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+        }
     }
 
     private func reloadHistory(): Unit {
@@ -1474,6 +1653,7 @@ class EntryView {
 
     public func aboutToAppear(): Unit {
         AppStorage.setOrCreate<String>("navKey", this.nav)
+        this.setSubUnread(0)
         this.navPillY = this.navSlotY(this.navIndex())
         this.navPillH = this.navItemHeight()
         // 跟随系统主题：把系统深浅色绑定进 AppStorage，再由 @StorageProp 驱动重绘。
@@ -1484,9 +1664,50 @@ class EntryView {
 
     /**
      * 系统返回键与屏幕边缘返回手势：按当前层级逐级后退，而不是直接退出前台。
-     * 顺序为「值页浮层 → 值详情 → 连接页」，已在连接页时才放行系统默认退出。
+     * 顺序为「确认框/弹窗/浮窗 → 消息详情 → 值浮层 → 键值详情 → 连接页」，
+     * 已在连接页时才放行系统默认退出。
      */
     public func onBackPress(): Bool {
+        return this.backOneLayer()
+    }
+
+    private func hasOpenModal(): Bool {
+        return this.confirmOpen || this.composingForm || this.folderDialogOpen
+            || this.movePickerOpen || this.dbPickerOpen || this.pubPickerOpen
+            || this.subDetailOpen || this.valueOverlayOpen
+    }
+
+    private func backOneLayer(): Bool {
+        if (this.confirmOpen) {
+            this.resolveConfirm(false)
+            return true
+        }
+        if (this.composingForm) {
+            this.closeConnDialog()
+            return true
+        }
+        if (this.folderDialogOpen) {
+            this.folderDialogOpen = false
+            return true
+        }
+        if (this.movePickerOpen) {
+            this.movePickerOpen = false
+            return true
+        }
+        if (this.dbPickerOpen) {
+            this.dbPickerOpen = false
+            return true
+        }
+        if (this.pubPickerOpen) {
+            this.pubPickerCloseSignal = this.pubPickerCloseSignal + 1
+            this.pubPickerOpen = false
+            this.refreshShellInsets()
+            return true
+        }
+        if (this.subDetailOpen) {
+            this.subDetailOpen = false
+            return true
+        }
         if (this.valueOverlayOpen) {
             this.closeOverlaySignal = this.closeOverlaySignal + 1
             return true
@@ -1500,6 +1721,73 @@ class EntryView {
             return true
         }
         return false
+    }
+
+    private func metaCtrl(meta: Int32): Bool {
+        return (meta & 0x1000) != 0 || (meta & 0x2000) != 0 || (meta & 0x4000) != 0
+    }
+
+    private func metaMeta(meta: Int32): Bool {
+        return (meta & 0x10000) != 0 || (meta & 0x20000) != 0 || (meta & 0x40000) != 0
+    }
+
+    private func metaShift(meta: Int32): Bool {
+        return (meta & 0x1) != 0 || (meta & 0x40) != 0 || (meta & 0x80) != 0
+    }
+
+    private func trackModifierKeys(event: KeyEvent): Unit {
+        let down = event.keyType == KeyType.Down
+        let up = event.keyType == KeyType.Up
+        if (!down && !up) {
+            return
+        }
+        let code = event.keyCode
+        if (code == 2072 || code == 2073) {
+            this.heldCtrl = down
+        } else if (code == 2076 || code == 2077) {
+            this.heldMeta = down
+        } else if (code == 2047 || code == 2048) {
+            this.heldShift = down
+        }
+    }
+
+    /** 全局快捷键：Ctrl/Cmd+K 终端、Ctrl/Cmd+F 键列表、Ctrl/Cmd+R 刷新键列表、Esc 逐层返回。 */
+    private func onGlobalKey(event: KeyEvent): Unit {
+        this.trackModifierKeys(event)
+        if (event.keyType != KeyType.Down) {
+            return
+        }
+        let ctrl = this.metaCtrl(event.metaKey) || this.heldCtrl
+        let metaDown = this.metaMeta(event.metaKey) || this.heldMeta
+        let shift = this.metaShift(event.metaKey) || this.heldShift
+        let action = shortcutOf(Int64(event.keyCode), ctrl, metaDown, shift)
+        if (action == ACT_NONE) {
+            return
+        }
+        // 浮层打开时 Ctrl+K/F/R 会切走底层页面，只留 Esc 逐层退出。
+        if (this.hasOpenModal() && action != ACT_BACK) {
+            return
+        }
+        if (action == ACT_TERMINAL) {
+            this.selectNav(NAV_CONSOLE)
+        } else if (action == ACT_SEARCH) {
+            if (this.conn.connected) {
+                if (this.selectedKey.size > 0) {
+                    this.clearSelectedKey()
+                }
+                this.openKeys()
+            }
+        } else if (action == ACT_REFRESH) {
+            if (this.conn.connected && this.connTab == "keys"
+                && (this.nav == NAV_KEYS || this.nav == NAV_CONN)) {
+                this.clearSelectedKey()
+                this.scanPattern = ""
+                this.rebuildKeyViews()
+                this.scanFirst()
+            }
+        } else if (action == ACT_BACK) {
+            let _ = this.backOneLayer()
+        }
     }
 
     private func systemDark(): Bool {
@@ -1616,6 +1904,9 @@ class EntryView {
     /** 水平分层切页：值为详情打开时整页豁免。dir=1 左滑(前进)、-1 右滑(后退)。 */
     private func swipeHorizontal(dir: Int64): Unit {
         if (this.nav == NAV_KEYS && this.selectedKey.size > 0) {
+            return
+        }
+        if (this.stressActive && this.nav == NAV_KEYS) {
             return
         }
         if (dir > 0) {
@@ -1901,7 +2192,6 @@ class EntryView {
     private func runStressDemo(): Unit {
         this.keyModel.reset()
         this.keyModel.generateDemo(100000)
-        this.keyMode = "list"
         this.selectedKey = ""
         this.scanError = ""
         this.scanCursor = "0"
@@ -1915,6 +2205,7 @@ class EntryView {
         this.diagStatus = "已载入 10 万键演示数据，切到「键」页分页滚动查看"
         this.switchConnTab("keys")
         this.selectNav(NAV_KEYS)
+        this.keyMode = "list"
     }
 
     /** 追加一页演示键到列表（避免一次性渲染 10 万行卡死）。 */
@@ -1947,6 +2238,9 @@ class EntryView {
         this.hasMoreKeys = end < this.stressRows.size
         this.keys = merged
         this.keyTypes = mergedTypes
+        if (this.keyMode == "tree") {
+            this.treeItems = treeItemList(flattenIndex(buildKeyIndex(this.currentKeyRows()), this.expandedPaths))
+        }
     }
 
 
@@ -2034,13 +2328,14 @@ class EntryView {
         this.refreshLogView()
     }
 
-    private func loadFeedback(): Unit {
+    private func loadFeedback(force: Bool): Unit {
         this.feedbackLoading = true
         this.feedbackError = ""
         this.submitTask("feedback:load", { =>
-            let fetch = fetchIssues()
+            let fetch = fetchIssues(force)
             this.pendingFeedbackItems = fetch.items
             this.pendingFeedbackError = fetch.error
+            this.pendingFeedbackSource = fetch.source
             return "OK"
         })
     }
@@ -2050,10 +2345,12 @@ class EntryView {
         if (this.pendingFeedbackError.size > 0) {
             this.feedbackError = this.pendingFeedbackError
             this.feedbackRows = ArrayList<IssueRow>()
+            this.feedbackSource = "none"
             this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError)
             return
         }
         this.feedbackError = ""
+        this.feedbackSource = this.pendingFeedbackSource
         this.feedbackAll = this.pendingFeedbackItems
         this.rebuildFeedback()
     }
@@ -2179,8 +2476,17 @@ class EntryView {
         }
     }
 
-    /** 建立订阅连接并恢复既有订阅；在连接成功后的后台任务里调用。 */
+    /** 建立订阅连接并恢复该连接的订阅意图；在连接成功后的后台任务里调用。 */
     private func openSubscriptions(profile: ConnProfile): Unit {
+        let key = subscriptionStoreKey(profile)
+        if (key != this.subscriptionKey) {
+            this.subscriptionKey = key
+            this.subscriptions.clear()
+            for (item in loadSubscriptionsForKey(key)) {
+                this.subscriptions.add(item.kind, item.name)
+            }
+            this.pendingSubReset = true
+        }
         let problem = this.pubsub.ensure(profile.host, profile.port, profile.password, this.connMode,
             this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
         if (problem.size > 0) {
@@ -2196,6 +2502,14 @@ class EntryView {
     }
 
     private func drainSubscriptions(): Unit {
+        if (this.pendingSubReset) {
+            this.pendingSubReset = false
+            this.subLog.clear()
+            this.subPausedCount = 0
+            this.setSubUnread(0)
+            this.rebuildSubMessages()
+            this.refreshSubLabels()
+        }
         let events = this.pubsub.drain()
         if (events.size > 0) {
             if (this.subPaused) {
@@ -2208,6 +2522,11 @@ class EntryView {
                     this.subLog.remove(at: 0)
                 }
                 this.rebuildSubMessages()
+                let viewingMessages = this.nav == NAV_PUBSUB && this.pubTab == "sub"
+                    && this.subChannelView == "messages"
+                if (!viewingMessages) {
+                    this.setSubUnread(this.subUnread + events.size)
+                }
             }
         }
         if (this.pendingSubStatus.size > 0) {
@@ -2219,12 +2538,50 @@ class EntryView {
     private func rebuildSubMessages(): Unit {
         let filtered = filterMessages(this.subLog.toArray(), "", this.subFilter)
         let lines = ArrayList<String>()
+        let titles = ArrayList<String>()
+        let metas = ArrayList<String>()
+        let bodies = ArrayList<String>()
         for (msg in filtered) {
             let prefix = if (msg.isPatternHit()) { "[模式] " } else { "" }
             let payload = if (msg.payload.size > 200) { msg.payload[..200] + "…" } else { msg.payload }
             lines.add(msg.time + "  " + prefix + msg.channel + "  ·  " + payload)
+            titles.add(prefix + msg.channel)
+            metas.add(msg.time + "  ·  " + (if (msg.isPatternHit()) { "模式 " + msg.pattern } else { "精确频道" })
+                + "  ·  " + msg.payload.size.toString() + " 字符")
+            bodies.add(msg.payload)
         }
         this.subMessages = lines
+        this.subMessageTitles = titles
+        this.subMessageMetas = metas
+        this.subMessageBodies = bodies
+    }
+
+    private func openSubMessage(index: Int64): Unit {
+        if (index < 0 || index >= this.subMessageBodies.size) {
+            return
+        }
+        this.subDetailTitle = if (index < this.subMessageTitles.size) { this.subMessageTitles[index] } else { "消息详情" }
+        this.subDetailMeta = if (index < this.subMessageMetas.size) { this.subMessageMetas[index] } else { "" }
+        this.subDetailBody = this.subMessageBodies[index]
+        this.subDetailView = "text"
+        this.subDetailOpen = true
+        // 详情浮层需要完整高度：先把焦点移出输入框，收起键盘。
+        FocusControl.requestFocus("db-picker-blur-anchor")
+    }
+
+    private func subDetailText(): String {
+        if (this.subDetailView == "hex") {
+            return hexDump(utf8Encode(this.subDetailBody), 8192)
+        }
+        if (this.subDetailView == "base64") {
+            return base64Encode(utf8Encode(this.subDetailBody), true)
+        }
+        return this.subDetailBody
+    }
+
+    private func copySubDetail(): Unit {
+        let failure = copyPlainText(this.subDetailText())
+        this.notify(if (failure.size == 0) { "消息内容已复制" } else { "复制失败：" + failure })
     }
 
     private func refreshSubLabels(): Unit {
@@ -2253,6 +2610,7 @@ class EntryView {
         if (this.subscriptions.add(kind, name)) {
             let problem = this.pubsub.subscribe(kind, name)
             this.subStatus = if (problem.size > 0) { problem } else { "已订阅 " + name }
+            saveSubscriptionsForKey(this.subscriptionKey, this.subscriptions.all())
             this.refreshSubLabels()
             this.ensureTick()
         }
@@ -2267,6 +2625,7 @@ class EntryView {
         let name = this.subNames[index]
         this.subscriptions.remove(kind, name)
         this.pubsub.unsubscribe(kind, name)
+        saveSubscriptionsForKey(this.subscriptionKey, this.subscriptions.all())
         this.refreshSubLabels()
         this.subStatus = "已取消订阅 " + name
     }
@@ -2276,6 +2635,21 @@ class EntryView {
         if (!this.subPaused) {
             this.subPausedCount = 0
             this.rebuildSubMessages()
+        }
+    }
+
+    private func setSubUnread(value: Int64): Unit {
+        if (this.subUnread != value) {
+            this.subUnread = value
+        }
+        AppStorage.setOrCreate<Int64>("subUnread", value)
+    }
+
+    /** PubSubPane 频道视图变化：消息视图可见即视为已读。 */
+    private func handleSubChannelView(view: String): Unit {
+        this.subChannelView = view
+        if (view == "messages") {
+            this.setSubUnread(0)
         }
     }
 
@@ -2317,6 +2691,10 @@ class EntryView {
         this.streamKeyInput = this.streamSelected
         this.streamRaw = ArrayList<StreamEntry>()
         this.streamLastId = ""
+        this.streamGroups = ArrayList<ConsumerGroup>()
+        this.streamPending = ArrayList<PendingEntry>()
+        this.streamSelectedGroup = ""
+        this.streamGroupStatus = ""
         this.loadStreamPage(false)
     }
 
@@ -2354,6 +2732,9 @@ class EntryView {
         this.rebuildStreamLines()
         this.streamStatus = "已加载 " + this.streamRaw.size.toString() + " 条 · " +
             this.pendingStreamGroupCount.toString() + " 个消费组"
+        if (!this.pendingStreamMore && this.streamGroups.size == 0 && this.streamSelected.size > 0) {
+            this.refreshStreamGroups()
+        }
     }
 
     private func rebuildStreamLines(): Unit {
@@ -2440,41 +2821,248 @@ class EntryView {
         }
     }
 
-    /** 消费组统一入口：所有 XGROUP/XREADGROUP/XPENDING/XACK/XCLAIM 都走这里。 */
-    private func runGroupCommand(args: ArrayList<String>, okLabel: String): Unit {
-        let key = this.streamSelected
+    /** 请求 XINFO GROUPS；action 区分普通刷新与操作后的静默刷新。 */
+    private func requestStreamGroups(action: String): Unit {
         if (!this.conn.connected) {
             this.streamGroupStatus = "未连接"
             return
         }
+        let key = this.streamSelected
         if (key.size == 0) {
             this.streamGroupStatus = "先在时间线里选择一个 stream key"
             return
         }
         this.submitTask("stream:groups", { =>
-            this.pendingGroupLabel = okLabel
-            this.pendingGroupReply = this.conn.executeArrayCommand(args.toArray())
+            let cmd: Array<String> = ["XINFO", "GROUPS", key]
+            let reply = this.conn.runCommandResp(cmd)
+            this.pendingGroupAction = action
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupsOut = ArrayList<ConsumerGroup>()
+            } else {
+                this.pendingGroupErr = ""
+                let out = ArrayList<ConsumerGroup>()
+                for (item in parseConsumerGroups(reply)) {
+                    out.add(item)
+                }
+                this.pendingGroupsOut = out
+            }
             return "OK"
         })
     }
 
-    private func applyGroupReply(): Unit {
-        let label = this.pendingGroupLabel
-        let reply = this.pendingGroupReply
-        if (reply.startsWith("ERR")) {
-            this.streamGroupStatus = reply
-            return
-        }
-        this.streamGroupStatus = label
-        this.streamGroupLines = prettyGroupReply(reply)
+    private func refreshStreamGroups(): Unit {
+        this.requestStreamGroups("groups")
     }
 
-    private func refreshStreamGroups(): Unit {
-        let args = ArrayList<String>()
-        args.add("XINFO")
-        args.add("GROUPS")
-        args.add(this.streamSelected)
-        this.runGroupCommand(args, "已刷新消费组")
+    private func refreshStreamGroupsQuiet(): Unit {
+        this.requestStreamGroups("groups-after")
+    }
+
+    private func streamGroupExists(name: String): Bool {
+        for (g in this.streamGroups) {
+            if (g.name == name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func selectStreamGroup(name: String): Unit {
+        if (name.size == 0) {
+            return
+        }
+        this.streamSelectedGroup = name
+        this.loadStreamPendingGroup(name)
+    }
+
+    private func loadStreamPendingGroup(group: String): Unit {
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        let key = this.streamSelected
+        if (key.size == 0 || group.size == 0) {
+            this.streamGroupStatus = "请先选择 stream key 与消费组"
+            return
+        }
+        this.submitTask("stream:groups", { =>
+            let cmd: Array<String> = ["XPENDING", key, group, "-", "+", "10"]
+            let reply = this.conn.runCommandResp(cmd)
+            this.pendingGroupAction = "pending"
+            this.pendingGroupTarget = group
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingPendingOut = ArrayList<PendingEntry>()
+            } else {
+                this.pendingGroupErr = ""
+                let out = ArrayList<PendingEntry>()
+                for (item in parsePendingEntries(reply)) {
+                    out.add(item)
+                }
+                this.pendingPendingOut = out
+            }
+            return "OK"
+        })
+    }
+
+    private func groupActionErrorPrefix(action: String): String {
+        if (action == "create") {
+            return "创建失败："
+        }
+        if (action == "destroy") {
+            return "删除失败："
+        }
+        if (action == "ack") {
+            return "确认失败："
+        }
+        if (action == "claim") {
+            return "认领失败："
+        }
+        if (action == "read") {
+            return "读取失败："
+        }
+        if (action == "pending") {
+            return "读取 pending 失败："
+        }
+        return "刷新失败："
+    }
+
+    private func applyGroupReply(): Unit {
+        let action = this.pendingGroupAction
+        if (this.pendingGroupErr.size > 0) {
+            this.streamGroupStatus = this.groupActionErrorPrefix(action) + this.pendingGroupErr
+            return
+        }
+        if (action == "groups" || action == "groups-after") {
+            this.streamGroups = this.pendingGroupsOut
+            this.pendingStreamGroupCount = this.streamGroups.size
+            if (!this.streamGroupExists(this.streamSelectedGroup)) {
+                this.streamSelectedGroup = if (this.streamGroups.size > 0) { this.streamGroups[0].name } else { "" }
+                this.streamPending = ArrayList<PendingEntry>()
+            }
+            if (action == "groups") {
+                this.streamGroupStatus = "共 ${this.streamGroups.size} 个消费组"
+            }
+            if (this.streamSelected.size > 0) {
+                this.streamStatus = "已加载 ${this.streamRaw.size} 条 · ${this.streamGroups.size} 个消费组"
+            }
+            if (this.followPendingAfterGroups.size > 0) {
+                let target = this.followPendingAfterGroups
+                this.followPendingAfterGroups = ""
+                if (this.streamGroupExists(target)) {
+                    this.loadStreamPendingGroup(target)
+                }
+            }
+            return
+        }
+        if (action == "pending") {
+            this.streamPending = this.pendingPendingOut
+            this.streamSelectedGroup = this.pendingGroupTarget
+            return
+        }
+        if (action == "create") {
+            this.streamGroupInput = ""
+            this.streamSelectedGroup = this.pendingGroupTarget
+            this.streamPending = ArrayList<PendingEntry>()
+            this.streamGroupStatus = "已创建消费组 " + this.pendingGroupTarget
+            this.refreshStreamGroupsQuiet()
+            return
+        }
+        if (action == "destroy") {
+            let name = this.pendingGroupTarget
+            this.streamPending = ArrayList<PendingEntry>()
+            this.streamSelectedGroup = ""
+            this.streamGroupStatus = if (this.pendingGroupCount > 0) {
+                "已删除消费组 " + name
+            } else {
+                "消费组不存在：" + name
+            }
+            this.refreshStreamGroupsQuiet()
+            return
+        }
+        if (action == "ack") {
+            this.applyAckPending()
+            return
+        }
+        if (action == "claim") {
+            this.applyClaimPending()
+            return
+        }
+        if (action == "read") {
+            this.applyReadGroup()
+            return
+        }
+    }
+
+    private func applyAckPending(): Unit {
+        let id = this.pendingGroupTarget
+        let removed = this.pendingGroupCount
+        if (removed > 0) {
+            let groupName = this.streamSelectedGroup
+            let nextPending = ArrayList<PendingEntry>()
+            for (p in this.streamPending) {
+                if (p.id != id) {
+                    nextPending.add(p)
+                }
+            }
+            this.streamPending = nextPending
+            let nextGroups = ArrayList<ConsumerGroup>()
+            for (g in this.streamGroups) {
+                if (g.name == groupName) {
+                    let remaining = if (g.pending >= removed) { g.pending - removed } else { 0 }
+                    nextGroups.add(ConsumerGroup(g.name, g.consumers, remaining, g.lag))
+                } else {
+                    nextGroups.add(g)
+                }
+            }
+            this.streamGroups = nextGroups
+        }
+        this.streamGroupStatus = if (removed > 0) { "已确认 " + id } else { "消息不在 pending 列表：" + id }
+    }
+
+    private func applyClaimPending(): Unit {
+        let id = this.pendingGroupTarget
+        let consumer = this.pendingGroupConsumer
+        var found = false
+        let next = ArrayList<PendingEntry>()
+        for (p in this.streamPending) {
+            if (p.id == id) {
+                found = true
+                next.add(PendingEntry(p.id, consumer, 0, p.deliveries + 1))
+            } else {
+                next.add(p)
+            }
+        }
+        if (this.pendingGroupCount > 0) {
+            this.streamPending = next
+            this.streamGroupStatus = "已认领 " + id + " → " + consumer
+        } else if (found) {
+            this.streamGroupStatus = "条目空闲不足 10 秒，未认领"
+        } else {
+            this.streamGroupStatus = "认领完成，条目已不在 pending 列表"
+        }
+    }
+
+    private func applyReadGroup(): Unit {
+        let groupName = this.pendingGroupTarget
+        let read = this.pendingReadOut
+        if (read.size > 0) {
+            let merged = mergeNewEntries(this.streamRaw.toArray(), read)
+            this.streamRaw = ArrayList<StreamEntry>()
+            for (entry in merged) {
+                this.streamRaw.add(entry)
+            }
+            this.rebuildStreamLines()
+        }
+        let kind = if (this.pendingReadNew) { "新消息" } else { "自身 pending" }
+        this.streamGroupStatus = if (read.size > 0) {
+            "已读取 ${read.size} 条" + kind
+        } else {
+            "没有可读取的消息"
+        }
+        this.followPendingAfterGroups = groupName
+        this.refreshStreamGroupsQuiet()
     }
 
     private func createStreamGroup(): Unit {
@@ -2483,88 +3071,177 @@ class EntryView {
             this.streamGroupStatus = "请填写消费组名称"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XGROUP")
-        args.add("CREATE")
-        args.add(this.streamSelected)
-        args.add(group)
-        args.add("$")
-        args.add("MKSTREAM")
-        this.runGroupCommand(args, "已创建消费组 " + group)
+        if (this.streamSelected.size == 0) {
+            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xgroupCreateCommand(key, group))
+            this.pendingGroupAction = "create"
+            this.pendingGroupTarget = group
+            this.pendingGroupErr = if (respIsError(reply)) { respErrorText(reply) } else { "" }
+            this.pendingGroupCount = 0
+            return "OK"
+        })
     }
 
-    private func readStreamGroup(): Unit {
-        let group = this.streamGroupInput.trimAscii()
+    private func destroyStreamGroup(group: String): Unit {
+        if (group.size == 0) {
+            return
+        }
+        if (this.streamSelected.size == 0) {
+            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xgroupDestroyCommand(key, group))
+            this.pendingGroupAction = "destroy"
+            this.pendingGroupTarget = group
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupCount = 0
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingGroupCount = respIntOf(reply)
+            }
+            return "OK"
+        })
+    }
+
+    private func ackStreamPending(id: String): Unit {
+        let group = this.streamSelectedGroup
+        if (group.size == 0 || id.size == 0) {
+            this.streamGroupStatus = "请先选择消费组与消息"
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xackCommand(key, group, id))
+            this.pendingGroupAction = "ack"
+            this.pendingGroupTarget = id
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupCount = 0
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingGroupCount = respIntOf(reply)
+            }
+            return "OK"
+        })
+    }
+
+    private func claimStreamPending(id: String): Unit {
+        let group = this.streamSelectedGroup
+        let consumer = if (this.streamConsumerInput.trimAscii().size > 0) {
+            this.streamConsumerInput.trimAscii()
+        } else {
+            "default"
+        }
+        if (group.size == 0 || id.size == 0) {
+            this.streamGroupStatus = "请先选择消费组与消息"
+            return
+        }
+        let hint = validateConsumerName(consumer)
+        if (hint.size > 0) {
+            this.streamGroupStatus = hint
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        let ids: Array<String> = [id]
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xclaimCommand(key, group, consumer, STREAM_CLAIM_IDLE_MS, ids))
+            this.pendingGroupAction = "claim"
+            this.pendingGroupTarget = id
+            this.pendingGroupConsumer = consumer
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupCount = 0
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingGroupCount = Int64(respItemsOf(reply).size)
+            }
+            return "OK"
+        })
+    }
+
+    private func readStreamGroup(newMessages: Bool): Unit {
+        let group = this.streamSelectedGroup
         let consumer = if (this.streamConsumerInput.trimAscii().size > 0) {
             this.streamConsumerInput.trimAscii()
         } else {
             "default"
         }
         if (group.size == 0) {
-            this.streamGroupStatus = "请填写消费组名称"
+            this.streamGroupStatus = "请先选择消费组"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XREADGROUP")
-        args.add("GROUP")
-        args.add(group)
-        args.add(consumer)
-        args.add("COUNT")
-        args.add("10")
-        args.add("STREAMS")
-        args.add(this.streamSelected)
-        args.add(">")
-        this.runGroupCommand(args, "已读取新消息")
-    }
-
-    private func loadStreamPending(): Unit {
-        let group = this.streamGroupInput.trimAscii()
-        if (group.size == 0) {
-            this.streamGroupStatus = "请填写消费组名称"
+        let hint = validateConsumerName(consumer)
+        if (hint.size > 0) {
+            this.streamGroupStatus = hint
             return
         }
-        let args = ArrayList<String>()
-        args.add("XPENDING")
-        args.add(this.streamSelected)
-        args.add(group)
-        this.runGroupCommand(args, "已刷新 pending")
-    }
-
-    private func ackStreamPending(): Unit {
-        let group = this.streamGroupInput.trimAscii()
-        let id = this.streamPendingId.trimAscii()
-        if (group.size == 0 || id.size == 0) {
-            this.streamGroupStatus = "请填写消费组与消息 ID"
+        if (this.streamSelected.size == 0) {
+            this.streamGroupStatus = "先在时间线里选择一个 stream key"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XACK")
-        args.add(this.streamSelected)
-        args.add(group)
-        args.add(id)
-        this.runGroupCommand(args, "已确认 " + id)
-    }
-
-    private func claimStreamPending(): Unit {
-        let group = this.streamGroupInput.trimAscii()
-        let consumer = if (this.streamConsumerInput.trimAscii().size > 0) {
-            this.streamConsumerInput.trimAscii()
-        } else {
-            "default"
-        }
-        let id = this.streamPendingId.trimAscii()
-        if (group.size == 0 || id.size == 0) {
-            this.streamGroupStatus = "请填写消费组与消息 ID"
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XCLAIM")
-        args.add(this.streamSelected)
-        args.add(group)
-        args.add(consumer)
-        args.add("0")
-        args.add(id)
-        this.runGroupCommand(args, "已认领 " + id)
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xreadGroupCommand(key, group, consumer, 0, newMessages))
+            this.pendingGroupAction = "read"
+            this.pendingGroupTarget = group
+            this.pendingGroupConsumer = consumer
+            this.pendingReadNew = newMessages
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingReadOut = Array<StreamEntry>()
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingReadOut = parseStreamReadEntries(reply)
+            }
+            return "OK"
+        })
     }
 
     private func publishMessage(): Unit {
@@ -2976,6 +3653,7 @@ class EntryView {
     }
 
     private func doDeleteKey(key: String): Unit {
+        this.pendingDeletedKey = key
         this.submitTask("keys:delete", { =>
             let args = ArrayList<String>()
             args.add(key)
@@ -3064,6 +3742,8 @@ class EntryView {
             return
         }
         let removed = value.trimAscii()
+        this.viewer.forgetKey(this.pendingDeletedKey)
+        this.pendingDeletedKey = ""
         this.previewNote = if (removed == "1") { "已删除键，正在重扫…" } else { "键已不存在，正在重扫…" }
         this.notify(if (removed == "1") { "已删除键" } else { "键已不存在" })
         this.clearSelectedKey()
@@ -3120,6 +3800,27 @@ class EntryView {
         this.refreshProfileLabels()
     }
 
+    /** 按索引删除单个连接（复制品与原连接地址相同，必须按索引精确删一条）。 */
+    private func dropProfileAt(index: Int64): Unit {
+        if (index < 0 || index >= this.profiles.size) {
+            return
+        }
+        let target = this.profiles[index]
+        removeCredential(credentialRef(target))
+        let next = ArrayList<ConnProfile>()
+        var i: Int64 = 0
+        for (p in this.profiles) {
+            if (i != index) {
+                next.add(p)
+            }
+            i += 1
+        }
+        this.profiles = next
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+        this.notify("已删除：" + target.displayName())
+    }
+
     /** 把连接档案映射成展示标签，供 ConnPane 子组件按下标回调。 */
     private func refreshProfileLabels(): Unit {
         let labels = ArrayList<String>()
@@ -3136,15 +3837,17 @@ class EntryView {
         let descs = ArrayList<String>()
         let topologies = ArrayList<String>()
         let tlsFlags = ArrayList<Bool>()
+        let pendingFlags = ArrayList<Bool>()
         for (profile in this.profiles) {
             labels.add(profile.displayName())
             groups.add(profile.group)
             descs.add(profile.describe())
             topologies.add(profile.topology)
             tlsFlags.add(profile.tlsEnabled)
+            pendingFlags.add(profile.credentialPending)
         }
         this.connRowsList = buildConnRows(labels, groups, this.folders, this.collapsedGroups, descs: descs,
-            topologies: topologies, tlsFlags: tlsFlags)
+            topologies: topologies, tlsFlags: tlsFlags, pendingFlags: pendingFlags)
         // 行列表只含展开分组里的条目；头部计数要显示档案总数，否则折叠后会出现「连接 0」。
         this.connProfileTotal = this.profiles.size
     }
@@ -3194,9 +3897,49 @@ class EntryView {
         this.notify("已复制：" + duplicated.displayName())
     }
 
-    /** 复制文件夹：仅空壳 _Copy，置于顶层。 */
+    private func folderExists(path: String): Bool {
+        for (folder in this.folders) {
+            if (folder == path) {
+                return true
+            }
+        }
+        return false
+    }
+
+    /** 同父级下生成不重名的子文件夹路径（A_Copy / A_Copy2…）。 */
+    private func uniqueChildFolder(parent: String, base: String): String {
+        var candidate = folderPathJoin(parent, base + "_Copy")
+        if (!this.folderExists(candidate)) {
+            return candidate
+        }
+        var n: Int64 = 2
+        while (true) {
+            candidate = folderPathJoin(parent, base + "_Copy" + n.toString())
+            if (!this.folderExists(candidate)) {
+                return candidate
+            }
+            n += 1
+        }
+        return candidate
+    }
+
+    private func expandFolder(path: String): Unit {
+        if (path.size == 0) {
+            return
+        }
+        for (item in this.collapsedGroups) {
+            if (item == path) {
+                return
+            }
+        }
+        this.collapsedGroups.add(path)
+        saveCollapsed(this.collapsedGroups)
+    }
+
+    /** 复制文件夹：仅空壳 _Copy，挂在同级。 */
     private func copyFolder(name: String): Unit {
-        let newName = duplicateFolderName(name, this.folders)
+        let parent = folderPathParent(name)
+        let newName = this.uniqueChildFolder(parent, folderPathLeaf(name))
         let next = ArrayList<String>()
         next.add(newName)
         for (folder in this.folders) {
@@ -3204,8 +3947,9 @@ class EntryView {
         }
         this.folders = next
         saveFolders(this.folders)
+        this.expandFolder(parent)
         this.refreshConnRows()
-        this.notify("已复制文件夹：" + newName)
+        this.notify("已复制文件夹：" + folderPathLeaf(newName))
     }
 
     private func openMovePicker(index: Int64): Unit {
@@ -3227,6 +3971,239 @@ class EntryView {
         saveProfiles(this.profiles)
         this.refreshConnRows()
         this.notify("已移入：" + (if (target.size > 0) { target } else { "未分组" }))
+    }
+
+    private func profileGroups(): ArrayList<String> {
+        let groups = ArrayList<String>()
+        for (profile in this.profiles) {
+            groups.add(profile.group)
+        }
+        return groups
+    }
+
+    private func captureProfileId(index: Int64): String {
+        if (index >= 0 && index < this.profiles.size) {
+            return profileIdentity(this.profiles[index])
+        }
+        return ""
+    }
+
+    private func relocateIndexById(oldId: String): Int64 {
+        if (oldId.size == 0) {
+            return -1
+        }
+        var i: Int64 = 0
+        while (i < this.profiles.size) {
+            if (profileIdentity(this.profiles[i]) == oldId) {
+                return i
+            }
+            i += 1
+        }
+        return -1
+    }
+
+    private func applyProfileReorderOrder(order: ArrayList<Int64>, groups: ArrayList<String>): Unit {
+        let old = this.profiles
+        let next = ArrayList<ConnProfile>()
+        for (idx in order) {
+            if (idx >= 0 && idx < old.size) {
+                next.add(old[idx])
+            }
+        }
+        var i: Int64 = 0
+        while (i < next.size && i < groups.size) {
+            next[i].group = groups[i]
+            i += 1
+        }
+        this.profiles = next
+    }
+
+    /** 档案重排/归组后保存，并按身份把活动连接与在建连接下标追到新位置。 */
+    private func commitProfileOrder(oldActiveId: String, oldConnectingId: String): Unit {
+        saveProfiles(this.profiles)
+        if (oldActiveId.size > 0) {
+            let pos = this.relocateIndexById(oldActiveId)
+            if (pos >= 0) {
+                this.activeProfileIndex = pos
+            }
+        }
+        if (oldConnectingId.size > 0) {
+            let pos = this.relocateIndexById(oldConnectingId)
+            if (pos >= 0) {
+                this.connectingIndex = pos
+            }
+        }
+        this.refreshProfileLabels()
+    }
+
+    private func dropEntryOnEntry(fromIndex: Int64, targetIndex: Int64, targetGroup: String): Unit {
+        if (fromIndex < 0 || fromIndex >= this.profiles.size || targetIndex < 0 || targetIndex >= this.profiles.size
+            || fromIndex == targetIndex) {
+            return
+        }
+        let oldGroup = this.profiles[fromIndex].group
+        let oldActive = this.captureProfileId(this.activeProfileIndex)
+        let oldConnecting = this.captureProfileId(this.connectingIndex)
+        let result = reorderProfile(this.profileGroups(), fromIndex, targetIndex, targetGroup)
+        this.applyProfileReorderOrder(result.order, result.groups)
+        this.commitProfileOrder(oldActive, oldConnecting)
+        if (oldGroup != targetGroup) {
+            this.notify("已移入：" + (if (targetGroup.size > 0) { folderPathLeaf(targetGroup) } else { "未分组" }))
+        } else {
+            this.notify("已调整顺序")
+        }
+    }
+
+    private func dropEntryOnFolder(entryIndex: Int64, folder: String): Unit {
+        if (entryIndex < 0 || entryIndex >= this.profiles.size || folder.size == 0) {
+            return
+        }
+        var folderExists = false
+        for (item in this.folders) {
+            if (item == folder) {
+                folderExists = true
+            }
+        }
+        if (!folderExists) {
+            this.notify("移入失败：目标文件夹不存在")
+            return
+        }
+        if (this.profiles[entryIndex].group == folder) {
+            return
+        }
+        let oldActive = this.captureProfileId(this.activeProfileIndex)
+        let oldConnecting = this.captureProfileId(this.connectingIndex)
+        let nextGroups = moveToGroup(this.profileGroups(), entryIndex, folder)
+        var i: Int64 = 0
+        while (i < this.profiles.size && i < nextGroups.size) {
+            this.profiles[i].group = nextGroups[i]
+            i += 1
+        }
+        this.expandFolder(folder)
+        this.commitProfileOrder(oldActive, oldConnecting)
+        this.notify("已移入：" + folderPathLeaf(folder))
+    }
+
+    /** 拖到列表顶部/底部空白：连接移出文件夹到未分组并置顶/置底。 */
+    private func dropEntryToEdge(entryIndex: Int64, atTop: Bool): Unit {
+        if (entryIndex < 0 || entryIndex >= this.profiles.size) {
+            return
+        }
+        let targetIndex = if (atTop) { 0 } else { this.profiles.size - 1 }
+        let oldGroup = this.profiles[entryIndex].group
+        if (entryIndex == targetIndex && oldGroup.size == 0) {
+            return
+        }
+        let oldActive = this.captureProfileId(this.activeProfileIndex)
+        let oldConnecting = this.captureProfileId(this.connectingIndex)
+        let result = reorderProfile(this.profileGroups(), entryIndex, targetIndex, "")
+        this.applyProfileReorderOrder(result.order, result.groups)
+        this.commitProfileOrder(oldActive, oldConnecting)
+        if (oldGroup.size > 0) {
+            this.notify("已移出到未分组")
+        } else {
+            this.notify("已调整顺序")
+        }
+    }
+
+    private func folderIndexOf(name: String): Int64 {
+        var i: Int64 = 0
+        while (i < this.folders.size) {
+            if (this.folders[i] == name) {
+                return i
+            }
+            i += 1
+        }
+        return -1
+    }
+
+    /** 把整个文件夹子树换父；路径与连接 group 同步改前缀。 */
+    private func moveFolderSubtree(fromPath: String, targetParent: String): Bool {
+        if (fromPath.size == 0 || fromPath == targetParent
+            || (targetParent.size > 0 && folderPathIsUnder(targetParent, fromPath))) {
+            return false
+        }
+        let newRoot = folderPathJoin(targetParent, folderPathLeaf(fromPath))
+        if (newRoot == fromPath) {
+            return false
+        }
+        if (this.folderExists(newRoot)) {
+            this.notify("目标文件夹下已有同名分组")
+            return false
+        }
+        let next = ArrayList<String>()
+        for (folder in this.folders) {
+            if (folderPathIsUnder(folder, fromPath)) {
+                let suffix = if (folder == fromPath) { "" } else { folder[fromPath.size..] }
+                next.add(newRoot + suffix)
+            } else {
+                next.add(folder)
+            }
+        }
+        this.folders = next
+        for (profile in this.profiles) {
+            if (profile.group.size > 0 && folderPathIsUnder(profile.group, fromPath)) {
+                let suffix = if (profile.group == fromPath) { "" } else { profile.group[fromPath.size..] }
+                profile.group = newRoot + suffix
+            }
+        }
+        let expanded = ArrayList<String>()
+        for (item in this.collapsedGroups) {
+            if (folderPathIsUnder(item, fromPath)) {
+                let suffix = if (item == fromPath) { "" } else { item[fromPath.size..] }
+                expanded.add(newRoot + suffix)
+            } else {
+                expanded.add(item)
+            }
+        }
+        this.collapsedGroups = expanded
+        this.expandFolder(targetParent)
+        saveFolders(this.folders)
+        saveProfiles(this.profiles)
+        saveCollapsed(this.collapsedGroups)
+        this.refreshProfileLabels()
+        return true
+    }
+
+    private func dropFolderOnFolder(fromName: String, targetName: String): Unit {
+        let from = this.folderIndexOf(fromName)
+        let target = this.folderIndexOf(targetName)
+        if (from < 0 || target < 0 || from == target) {
+            return
+        }
+        // 同父级拖动 → 调整顺序；跨层级拖动 → 归入目标文件夹成为子分组。
+        if (folderPathParent(fromName) == folderPathParent(targetName)) {
+            this.folders = reorderFolder(this.folders, from, target)
+            saveFolders(this.folders)
+            this.refreshConnRows()
+            this.notify("已调整顺序")
+            return
+        }
+        if (this.moveFolderSubtree(fromName, targetName)) {
+            this.notify("已移入：" + folderPathLeaf(targetName))
+        }
+    }
+
+    private func dropFolderToEdge(folder: String, atTop: Bool): Unit {
+        let from = this.folderIndexOf(folder)
+        if (from < 0) {
+            return
+        }
+        var moved = folder
+        if (folderPathParent(folder).size > 0) {
+            if (!this.moveFolderSubtree(folder, "")) {
+                return
+            }
+            moved = folderPathLeaf(folder)
+        }
+        let at = this.folderIndexOf(moved)
+        let target = if (atTop) { 0 } else { this.folders.size - 1 }
+        if (at >= 0 && at != target) {
+            this.folders = reorderFolder(this.folders, at, target)
+            saveFolders(this.folders)
+            this.refreshConnRows()
+        }
+        this.notify("已移出到顶层")
     }
 
     /** PC hover 概要文本（URL/拓扑/版本/OS/DB）。 */
@@ -3268,27 +4245,31 @@ class EntryView {
 
     private func beginRename(name: String): Unit {
         this.folderEditingName = name
-        this.folderDialogParent = ""
-        this.folderDialogName = name
+        this.folderDialogParent = folderPathParent(name)
+        this.folderDialogName = folderPathLeaf(name)
         this.folderDialogOpen = true
     }
 
     private func commitRename(): Unit {
-        let oldName = this.renamingFolder
-        let trimmed = this.renameText.trimAscii()
+        let oldPath = this.renamingFolder
+        let trimmed = this.renameText.trimAscii().replace(FOLDER_PATH_SEP, "／")
         this.renamingFolder = ""
-        if (oldName.size == 0 || trimmed.size == 0 || trimmed == oldName) {
+        if (oldPath.size == 0 || trimmed.size == 0 || trimmed == folderPathLeaf(oldPath)) {
             return
         }
-        for (folder in this.folders) {
-            if (folder == trimmed) {
-                return
-            }
+        let newPath = folderPathJoin(folderPathParent(oldPath), trimmed)
+        if (newPath == oldPath) {
+            return
+        }
+        if (this.folderExists(newPath)) {
+            this.notify("同名文件夹已存在")
+            return
         }
         let next = ArrayList<String>()
         for (folder in this.folders) {
-            if (folder == oldName) {
-                next.add(trimmed)
+            if (folderPathIsUnder(folder, oldPath)) {
+                let suffix = if (folder == oldPath) { "" } else { folder[oldPath.size..] }
+                next.add(newPath + suffix)
             } else {
                 next.add(folder)
             }
@@ -3296,15 +4277,17 @@ class EntryView {
         this.folders = next
         saveFolders(this.folders)
         for (profile in this.profiles) {
-            if (profile.group == oldName) {
-                profile.group = trimmed
+            if (profile.group.size > 0 && folderPathIsUnder(profile.group, oldPath)) {
+                let suffix = if (profile.group == oldPath) { "" } else { profile.group[oldPath.size..] }
+                profile.group = newPath + suffix
             }
         }
         saveProfiles(this.profiles)
         let collapsed = ArrayList<String>()
         for (item in this.collapsedGroups) {
-            if (item == oldName) {
-                collapsed.add(trimmed)
+            if (folderPathIsUnder(item, oldPath)) {
+                let suffix = if (item == oldPath) { "" } else { item[oldPath.size..] }
+                collapsed.add(newPath + suffix)
             } else {
                 collapsed.add(item)
             }
@@ -3316,30 +4299,31 @@ class EntryView {
     }
 
     private func deleteFolder(name: String): Unit {
+        let rescueTo = folderPathParent(name)
         let next = ArrayList<String>()
         for (folder in this.folders) {
-            if (folder != name) {
+            if (!folderPathIsUnder(folder, name)) {
                 next.add(folder)
             }
         }
         this.folders = next
         saveFolders(this.folders)
         for (profile in this.profiles) {
-            if (profile.group == name) {
-                profile.group = ""
+            if (profile.group.size > 0 && folderPathIsUnder(profile.group, name)) {
+                profile.group = rescueTo
             }
         }
         saveProfiles(this.profiles)
         let cols = ArrayList<String>()
         for (item in this.collapsedGroups) {
-            if (item != name) {
+            if (!folderPathIsUnder(item, name)) {
                 cols.add(item)
             }
         }
         this.collapsedGroups = cols
         saveCollapsed(this.collapsedGroups)
         this.refreshConnRows()
-        this.notify("已删除文件夹：" + name)
+        this.notify("已删除文件夹：" + folderPathLeaf(name))
     }
 
     private func toggleFolder(name: String): Unit {
@@ -3429,23 +4413,44 @@ class EntryView {
         if (index < 0 || index >= this.profiles.size) {
             return
         }
+        if (this.profiles[index].credentialPending) {
+            this.promptPendingCredential(index)
+            return
+        }
+        this.activeProfileIndex = index
+        this.connectingIndex = index
+        this.connEditingIndex = -1
         this.loadAndConnect(this.profiles[index])
+    }
+
+    /** 待补全凭据：不发握手，直接引导到编辑弹窗重新填密码。 */
+    private func promptPendingCredential(index: Int64): Unit {
+        this.stateText = "待补全凭据"
+        this.detailText = "请在编辑中重新填写密码后保存"
+        this.notify("待补全凭据：请重新填写密码")
+        this.openConnEdit(index)
     }
 
     /** 当前承载会话的档案下标（-1 = 无）；连接页只给这一行显示运行态。 */
     @State
     var activeProfileIndex: Int64 = -1
 
+    /** 从列表点连接时记录的被连接档案下标；建连成功后就地更新该档案，避免按地址误合并复制品。 */
+    private var connectingIndex: Int64 = -1
+
     /** 按当前表单地址回填 activeProfileIndex，供连接页高亮承载会话的那一行。 */
     private func syncActiveProfileIndex(): Unit {
         let host = this.host.trimAscii()
         let port = parsePortText(this.port)
         let db = parseCount(this.dbText)
+        let name = this.connName
         var found: Int64 = -1
         var i: Int64 = 0
         while (i < this.profiles.size) {
             let p = this.profiles[i]
-            if (p.host == host && p.port == port && p.db == db) {
+            let addrMatch = p.host == host && p.port == port && p.db == db
+            // 名称可用时按名称消歧（复制品与源同址，只能靠名称区分）。
+            if (addrMatch && (name.size == 0 || p.name == name)) {
                 found = i
             }
             i += 1
@@ -3466,28 +4471,125 @@ class EntryView {
         this.selectNav(NAV_KEYS)
     }
 
-    private func exportProfiles(): Unit {
+    /** 导出配置：只含地址/库号/文件夹结构，不含密码；写入应用沙箱并提示路径。 */
+    private func exportConfig(): Unit {
         saveProfiles(this.profiles)
         let result = exportProfilesToFile()
         if (result.startsWith("ERR")) {
-            this.stateText = result
+            this.configStatus = "导出失败：" + result[4..]
+            this.notify("导出失败：" + result[4..])
+            return
+        }
+        this.configStatus = "已导出配置（不含密码）：" + result
+        this.logEvent("I", "data", "已导出连接配置（不含凭据）：" + result)
+        this.notify("已导出配置（不含密码）：" + result)
+    }
+
+    /** 粘贴导入：合并新连接并跳过同名同址重复项；导入项标记「待补全凭据」。 */
+    private func importConfig(raw: String): Unit {
+        let text = raw.trimAscii()
+        if (text.size == 0) {
+            this.configStatus = "导入失败：内容为空"
+            this.notify("导入失败：内容为空")
+            return
+        }
+        let parsed = parseProfiles(text)
+        if (parsed.profiles.size == 0) {
+            let reason = if (parsed.problem.size > 0) { parsed.problem } else { "没有可导入的连接" }
+            this.configStatus = "导入失败：" + reason
+            this.notify("导入失败：" + reason)
+            return
+        }
+        let imported = profilesFromRawV1(text)
+        var added: Int64 = 0
+        var skipped: Int64 = 0
+        for (profile in imported) {
+            var duplicate = false
+            for (existing in this.profiles) {
+                if (profileIdentity(existing) == profileIdentity(profile)) {
+                    duplicate = true
+                    break
+                }
+            }
+            if (duplicate) {
+                skipped += 1
+                continue
+            }
+            profile.credentialPending = true
+            this.profiles.add(profile)
+            if (profile.group.size > 0) {
+                for (ancestor in folderPathAncestors(profile.group)) {
+                    var hasFolder = false
+                    for (name in this.folders) {
+                        if (name == ancestor) {
+                            hasFolder = true
+                            break
+                        }
+                    }
+                    if (!hasFolder) {
+                        this.folders.add(ancestor)
+                    }
+                }
+            }
+            added += 1
+        }
+        // 空文件夹也要导入；按 nodes 父链还原嵌套路径。
+        for (folder in parsed.folders) {
+            let path = folderPathById(parsed.folders, parsed.nodes, folder.id)
+            if (path.size == 0) {
+                continue
+            }
+            for (ancestor in folderPathAncestors(path)) {
+                var exists = false
+                for (name in this.folders) {
+                    if (name == ancestor) {
+                        exists = true
+                        break
+                    }
+                }
+                if (!exists) {
+                    this.folders.add(ancestor)
+                }
+            }
+        }
+        saveProfiles(this.profiles)
+        saveFolders(this.folders)
+        this.refreshProfileLabels()
+        this.logEvent("I", "data", "导入连接配置：新增 " + added.toString() + " 条，跳过 " + skipped.toString() + " 条")
+        if (added == 0) {
+            this.configStatus = "没有新增连接（跳过 " + skipped.toString() + " 条重复项）"
+            this.notify(this.configStatus)
+        } else if (skipped > 0) {
+            this.configStatus = "已导入 " + added.toString() + " 条，跳过 " + skipped.toString() + " 条重复项"
+            this.notify(this.configStatus)
         } else {
-            this.stateText = "已导出：" + result
+            this.configStatus = "已导入 " + added.toString() + " 条连接"
+            this.notify(this.configStatus)
         }
     }
 
-    private func importProfiles(): Unit {
-        let result = importProfilesFromFile()
-        if (result.startsWith("ERR")) {
-            this.stateText = result
-            return
+    private func clearAllCredentials(): Unit {
+        this.confirmThen("清除全部凭据？连接保留，但密码会从系统密钥库删除，补全前不会发起连接。此操作不可撤销。",
+            { => this.doClearCredentials() })
+    }
+
+    private func doClearCredentials(): Unit {
+        var cleared: Int64 = 0
+        for (profile in this.profiles) {
+            let ref = credentialRef(profile)
+            let hadCredential = profile.password.size > 0 || loadCredential(ref).size > 0
+            if (hadCredential) {
+                removeCredential(ref)
+                profile.password = ""
+                profile.credentialPending = true
+                cleared += 1
+            }
         }
-        this.folders = loadFolders()
-        this.collapsedGroups = loadCollapsed()
-        this.profiles = loadProfiles()
+        saveProfiles(this.profiles)
         this.refreshProfileLabels()
-        this.connNotice = if (lastProfileProblem.size > 0) { "连接配置损坏，已使用默认配置 · " + lastProfileProblem } else { "" }
-        this.stateText = "已导入"
+        this.configStatus = "已清除 " + cleared.toString() + " 条凭据"
+        this.logEvent("I", "data", "已清除 " + cleared.toString() + " 条凭据")
+        this.notify(this.configStatus)
     }
 
     /** 当前导航对应的引擎屏幕标识，用于断点布局决策。 */
@@ -3566,6 +4668,10 @@ class EntryView {
 
     private func selectNav(key: String): Unit {
         this.nav = key
+        if (key == NAV_KEYS) {
+            // 进入键页默认树模式（压力演示会把 keyMode 改成 list，需在此复位）。
+            this.keyMode = "tree"
+        }
         let plan = planFor(this.widthVp, this.shellScreen())
         this.wideFlag = plan.columns > 1
         this.threeCol = plan.columns >= 3
@@ -3633,6 +4739,7 @@ class EntryView {
             treeItems: this.treeItems,
             expanded: this.expandedKeys,
             keyMode: this.keyMode,
+            stressMode: this.stressActive,
             scanPattern: this.scanPattern,
             selectedKey: this.selectedKey,
             previewType: this.previewType,
@@ -3945,6 +5052,11 @@ class EntryView {
 
     /** 弹窗字段分发：所有输入框统一写回状态。 */
     private func onDialogField(field: String, value: String): Unit {
+        if (field == "folder") {
+            this.folderDialogName = value
+            return
+        }
+        this.resetConnTest()
         if (field == "host") {
             this.host = value
         } else if (field == "port") {
@@ -3957,8 +5069,6 @@ class EntryView {
             this.connName = value
         } else if (field == "master") {
             this.masterName = value
-        } else if (field == "folder") {
-            this.folderDialogName = value
         }
     }
 
@@ -3971,10 +5081,145 @@ class EntryView {
         return this.host.trimAscii() + ":" + this.port
     }
 
+    private func resetConnTest(): Unit {
+        this.connTestSeq += 1
+        this.connTestRunning = false
+        this.connTestOk = false
+        this.connTestState = ""
+    }
+
+    private func closeConnDialog(): Unit {
+        this.composingForm = false
+        this.connEditingIndex = -1
+        this.resetConnTest()
+    }
+
+    /** 测试当前表单配置（不保存、不影响当前活动会话）。 */
+    private func startConnTest(): Unit {
+        if (this.connTestRunning) {
+            return
+        }
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.connTestOk = false
+            this.connTestState = "连接失败：端口无效"
+            return
+        }
+        if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
+            let info = inspectCertificatePem(this.tlsCa)
+            if (!info.ok) {
+                this.connTestOk = false
+                this.connTestState = "连接失败：CA 证书格式无效 · " + info.error
+                return
+            }
+        }
+        let profile = ConnProfile(this.resolvedConnName(), this.host.trimAscii(), port, parseCount(this.dbText),
+            this.password, topology: this.connMode, tlsEnabled: this.tlsEnabled, masterName: this.masterName)
+        let mode = this.connMode
+        let master = this.masterName
+        let tlsEn = this.tlsEnabled
+        let verifyName = this.tlsVerifyName
+        let ca = this.tlsCa
+        this.connTestSeq += 1
+        let seq = this.connTestSeq
+        this.connTestRunning = true
+        this.connTestOk = false
+        this.connTestState = "正在测试连接…"
+        this.submitTask("conn:test:" + seq.toString(), { =>
+            let failure = this.conn.testConnection(profile, mode, master, tlsEn, verifyName, ca)
+            if (failure.size == 0) {
+                return "OK|"
+            }
+            return "ERR|" + failure
+        })
+    }
+
+    private func applyFetchedCaPem(pem: String): Unit {
+        this.tlsCa = pem
+        let info = inspectCertificatePem(pem)
+        if (info.ok) {
+            this.caStatus = "证书已识别（自动获取，${info.certCount} 张，${info.derBytes} B）· SHA-256 ${info.sha256[0..16]}…"
+        } else {
+            this.caStatus = "已自动获取服务器证书"
+        }
+    }
+
+    private func applyConnTestResult(value: String): Unit {
+        this.connTestRunning = false
+        if (value.startsWith("OK|")) {
+            this.connTestOk = true
+            if (this.tlsEnabled && this.tlsCa.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
+                this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
+                this.connTestState = "连接成功（已自动获取服务器证书）"
+            } else {
+                this.connTestState = "连接成功"
+            }
+        } else if (value.startsWith("ERR|")) {
+            this.connTestOk = false
+            if (this.tlsEnabled && this.tlsCa.trimAscii().size == 0) {
+                if (this.conn.lastFetchedCaPem.size > 0) {
+                    this.connTestState = "连接失败（已自动获取证书，校验证书失败）：" + value[4..]
+                } else {
+                    this.connTestState = "连接失败（自动获取服务器证书失败）：" + value[4..]
+                }
+            } else {
+                this.connTestState = "连接失败：" + value[4..]
+            }
+        } else {
+            this.connTestOk = false
+            this.connTestState = "连接失败：结果异常"
+        }
+    }
+
+    /** 弹窗提交前先落盘表单：编辑保留原分组/位置，新建按名称+地址 upsert 并保留被替换档案的分组。 */
+    private func saveDialogProfile(editing: Int64, port: UInt16): Int64 {
+        if (editing >= 0 && editing < this.profiles.size) {
+            let target = this.profiles[editing]
+            this.writeFormToProfile(target, true)
+            // 用户已亲自确认并保存该档案：解除待补全，即使明确留空密码（无认证实例）。
+            target.credentialPending = false
+            saveCredential(credentialRef(target), this.password)
+            saveProfiles(this.profiles)
+            this.refreshProfileLabels()
+            return editing
+        }
+        let nameText = this.connName.trimAscii()
+        let hostText = this.host.trimAscii()
+        let dbVal = parseCount(this.dbText)
+        let topo = if (this.connMode.size > 0) { this.connMode } else { "standalone" }
+        var savedIndex = this.profiles.size
+        var matchedGroup = ""
+        var found = false
+        var idx: Int64 = 0
+        while (idx < this.profiles.size) {
+            let p = this.profiles[idx]
+            let sameKey = if (nameText.size > 0) {
+                p.name == nameText && p.host == hostText && p.port == port && p.db == dbVal
+            } else {
+                p.host == hostText && p.port == port && p.db == dbVal
+            }
+            if (!found && sameKey) {
+                savedIndex = idx
+                matchedGroup = p.group
+                found = true
+            }
+            idx += 1
+        }
+        let profile = ConnProfile(nameText, hostText, port, dbVal, this.password, group: matchedGroup,
+            topology: topo, tlsEnabled: this.tlsEnabled, masterName: this.masterName, caPem: this.tlsCa)
+        this.profiles = upsertProfile(this.profiles, profile)
+        saveCredential(credentialRef(profile), this.password)
+        saveProfiles(this.profiles)
+        this.refreshProfileLabels()
+        return savedIndex
+    }
+
     /** 打开「新建连接」弹窗。 */
     private func openConnCreate(): Unit {
         this.connEditingIndex = -1
+        this.connectingIndex = -1
         this.connName = ""
+        this.resetConnTest()
         this.composingForm = true
     }
 
@@ -3983,15 +5228,31 @@ class EntryView {
         if (index < 0 || index >= this.profiles.size) {
             return
         }
+        this.connectingIndex = -1
         this.connEditingIndex = index
         this.applyProfile(this.profiles[index])
         this.connName = this.profiles[index].name
+        this.resetConnTest()
         this.composingForm = true
     }
 
-    /** 保存并连接（新建与编辑共用；doConnect 内部按地址 upsert）。 */
+    /** 保存并连接：编辑/新建都先保存表单，再尝试连接；连接失败也不丢修改。 */
     private func submitConnDialog(): Unit {
+        let port = parsePortText(this.port)
+        if (port == 0) {
+            this.connTestRunning = false
+            this.connTestOk = false
+            this.connTestState = "连接失败：端口无效"
+            return
+        }
+        let editing = this.connEditingIndex
         this.composingForm = false
+        this.resetConnTest()
+        let savedIndex = this.saveDialogProfile(editing, port)
+        this.connEditingIndex = -1
+        this.connectingIndex = savedIndex
+        this.activeProfileIndex = savedIndex
+        this.notify("已保存")
         this.doConnect()
     }
 
@@ -4013,29 +5274,32 @@ class EntryView {
     }
 
     private func submitFolderDialog(): Unit {
-        let name = this.folderDialogName.trimAscii()
+        let name = this.folderDialogName.trimAscii().replace(FOLDER_PATH_SEP, "／")
         if (name.size == 0) {
             return
         }
         let editing = this.folderEditingName
         this.folderDialogOpen = false
         if (editing.size > 0) {
-            if (name == editing) {
-                return
-            }
             this.renamingFolder = editing
             this.renameText = name
             this.commitRename()
             return
         }
-        for (f in this.folders) {
-            if (f == name) {
-                return
-            }
+        var parent = this.folderDialogParent
+        if (parent.size > 0 && !this.folderExists(parent)) {
+            parent = ""
         }
-        this.folders.add(name)
+        let path = folderPathJoin(parent, name)
+        if (this.folderExists(path)) {
+            this.notify("同名文件夹已存在")
+            return
+        }
+        this.folders.add(path)
         saveFolders(this.folders)
+        this.expandFolder(parent)
         this.refreshConnRows()
+        this.notify("已创建：" + name)
     }
 
     @Builder
@@ -4055,7 +5319,10 @@ class EntryView {
             } else {
                 UI_TOKENS.bgPage
             })
-            .onClick({ _ => this.connMode = mode })
+            .onClick({ _ =>
+                this.connMode = mode
+                this.resetConnTest()
+            })
             .margin(right: 8)
     }
 
@@ -4084,7 +5351,7 @@ class EntryView {
                     Text("TLS 加密连接")
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textPrimary)
-                    Text("启用后走 rediss://，按系统信任链校验；自签名证书会被拒绝。")
+                    Text("启用后走 rediss://；CA 留空会自动下载并信任服务器证书。")
                         .fontSize(fsz(9))
                         .fontColor(UI_TOKENS.textSecondary)
                         .margin(top: 2)
@@ -4093,7 +5360,10 @@ class EntryView {
                 .layoutWeight(1)
                 Toggle(ToggleType.Switch, isOn: this.tlsEnabled)
                     .selectedColor(UI_TOKENS.accent)
-                    .onChange({ on => this.tlsEnabled = on })
+                    .onChange({ on =>
+                        this.tlsEnabled = on
+                        this.resetConnTest()
+                    })
             }
             .width(100.percent)
             .padding(left: 10, right: 10, top: 6, bottom: 6)
@@ -4104,7 +5374,7 @@ class EntryView {
             if (this.tlsEnabled) {
                 Column(space: 6) {
                     Row() {
-                        Text("自定义 CA（PEM，可留空使用系统 CA）")
+                        Text("自定义 CA（PEM，留空则自动获取服务器证书）")
                             .fontSize(fsz(10))
                             .fontColor(UI_TOKENS.textSecondary)
                             .layoutWeight(1)
@@ -4119,7 +5389,7 @@ class EntryView {
                     .width(100.percent)
                     .alignItems(VerticalAlign.Center)
 
-                    TextArea(placeholder: "-----BEGIN CERTIFICATE-----\n（单行粘贴会自动折行；留空按系统信任链校验）",
+                    TextArea(placeholder: "-----BEGIN CERTIFICATE-----\n（单行粘贴会自动折行；留空将自动获取服务器证书）",
                         text: this.tlsCa)
                         .height(84)
                         .width(100.percent)
@@ -4179,6 +5449,28 @@ class EntryView {
 
             this.dialogField("名称（默认 主机:端口）", this.connName, "name")
 
+            Button(if (this.connTestRunning) { "测试中…" } else { "测试连接" })
+                .height(38)
+                .width(100.percent)
+                .fontSize(fsz(13))
+                .backgroundColor(UI_TOKENS.accentWash)
+                .fontColor(UI_TOKENS.accent)
+                .borderRadius(19)
+                .onClick({ _ => this.startConnTest() })
+
+            if (this.connTestState.size > 0) {
+                Text(this.connTestState)
+                    .fontSize(fsz(11))
+                    .fontColor(if (this.connTestRunning) {
+                        UI_TOKENS.textSecondary
+                    } else if (this.connTestOk) {
+                        UI_TOKENS.success
+                    } else {
+                        UI_TOKENS.danger
+                    })
+                    .width(100.percent)
+            }
+
             Row(space: 8) {
                 Button("取消")
                     .height(44)
@@ -4187,7 +5479,7 @@ class EntryView {
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .fontColor(UI_TOKENS.textPrimary)
                     .borderRadius(22)
-                    .onClick({ _ => this.composingForm = false })
+                    .onClick({ _ => this.closeConnDialog() })
                 Button(if (this.connEditingIndex >= 0) {
                     "保存"
                 } else {
@@ -4205,6 +5497,7 @@ class EntryView {
             .margin(top: 4)
         }
         .width(92.percent)
+        .constraintSize(maxWidth: 400)
         .padding(top: 18, right: 16, bottom: 18, left: 16)
         .backgroundColor(UI_TOKENS.bgSurface)
         .borderRadius(22)
@@ -4245,6 +5538,7 @@ class EntryView {
             .margin(top: 4)
         }
         .width(86.percent)
+        .constraintSize(maxWidth: 320)
         .padding(top: 18, right: 16, bottom: 18, left: 16)
         .backgroundColor(UI_TOKENS.bgSurface)
         .borderRadius(22)
@@ -4258,7 +5552,7 @@ class EntryView {
                     .width(100.percent)
                     .height(100.percent)
                     .backgroundColor(0x66000000)
-                    .onClick({ _ => this.composingForm = false })
+                    .onClick({ _ => this.closeConnDialog() })
                 this.connDialogCard()
             }
             .width(100.percent)
@@ -4569,6 +5863,10 @@ class EntryView {
         if (this.connTab == target) {
             return
         }
+        if (target == "keys") {
+            // 每次进入键子页默认树模式（压力演示会把 keyMode 改成 list）。
+            this.keyMode = "tree"
+        }
         let slot = if (target == "server") { 0.0 } else { this.connTabSlotWidth() + this.connTabSlotGap() }
         let curLeft = this.tabPillX
         let curRight = this.tabPillX + this.tabPillW
@@ -4710,6 +6008,99 @@ class EntryView {
         }
     }
 
+    /** 消息详情浮层：标题/元信息 + 文本/Hex/Base64 三视图 + 复制。 */
+    @Builder
+    func subDetailOverlay() {
+        if (this.subDetailOpen) {
+            Stack(alignContent: Alignment.Center) {
+                Column()
+                    .width(100.percent)
+                    .height(100.percent)
+                    .backgroundColor(0x66000000)
+                    .onClick({ _ => this.subDetailOpen = false })
+                Column(space: 10) {
+                    Row(space: 8) {
+                        Text(this.subDetailTitle)
+                            .fontSize(fsz(13))
+                            .fontWeight(FontWeight.Medium)
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .layoutWeight(1)
+                            .maxLines(1)
+                            .textOverflow(TextOverflow.Ellipsis)
+                        Text("✕")
+                            .fontSize(fsz(14))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .padding(4)
+                            .onClick({ _ => this.subDetailOpen = false })
+                    }
+                    .width(100.percent)
+                    Text(this.subDetailMeta)
+                        .fontSize(fsz(10))
+                        .fontColor(UI_TOKENS.textTertiary)
+                        .width(100.percent)
+                        .maxLines(2)
+                    Row(space: 6) {
+                        this.detailViewChip("文本", "text")
+                        this.detailViewChip("Hex", "hex")
+                        this.detailViewChip("Base64", "base64")
+                    }
+                    .width(100.percent)
+                    Scroll() {
+                        Text(this.subDetailText())
+                            .fontSize(fsz(11))
+                            .fontFamily("HarmonyOS Sans Mono")
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .width(100.percent)
+                            .textAlign(TextAlign.Start)
+                    }
+                    .width(100.percent)
+                    .height(240)
+                    .padding(10)
+                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                    .borderRadius(8)
+                    .align(Alignment.TopStart)
+                    Row(space: 10) {
+                        Button("复制")
+                            .height(32)
+                            .fontSize(fsz(12))
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                            .fontColor(UI_TOKENS.accent)
+                            .borderRadius(8)
+                            .onClick({ _ => this.copySubDetail() })
+                        Button("关闭")
+                            .height(32)
+                            .fontSize(fsz(12))
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.accent)
+                            .fontColor(0xFFFFFFFF)
+                            .borderRadius(8)
+                            .onClick({ _ => this.subDetailOpen = false })
+                    }
+                    .width(100.percent)
+                }
+                .width(520)
+                .constraintSize(maxWidth: 92.percent)
+                .padding(18)
+                .borderRadius(16)
+                .backgroundColor(UI_TOKENS.bgSurface)
+            }
+            .width(100.percent)
+            .height(100.percent)
+        }
+    }
+
+    @Builder
+    func detailViewChip(label: String, view: String) {
+        Text(label)
+            .fontSize(fsz(11))
+            .fontColor(if (this.subDetailView == view) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .padding(left: 10, right: 10, top: 4, bottom: 4)
+            .backgroundColor(if (this.subDetailView == view) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurfaceTertiary })
+            .borderRadius(7)
+            .onClick({ _ => this.subDetailView = view })
+    }
+
     @Builder
     func moveRow(label: String, target: String) {
         Text(label)
@@ -4784,25 +6175,51 @@ class EntryView {
             onToggleFolder: { name => this.toggleFolder(name) },
             onCreateFolder: { => this.createFolder() },
             onCreateSubFolder: { name => this.createFolder(parent: name) },
-            onDeleteFolder: { name: String => this.confirmThen("删除文件夹「" + name + "」？其中连接将移到未分组。", { => this.deleteFolder(name) }) },
+            onDeleteFolder: { name: String =>
+                let parent = folderPathParent(name)
+                let rescue = if (parent.size > 0) { "父文件夹「" + folderPathLeaf(parent) + "」" } else { "未分组" }
+                this.confirmThen("删除文件夹「" + folderPathLeaf(name) + "」？其中的连接与子分组将移到" + rescue + "。",
+                    { => this.deleteFolder(name) })
+            },
             onCopyFolder: { name: String => this.copyFolder(name) },
-            onConnectEntry: { index =>
-                if (this.connAlive && this.activeProfileIndex == index) {
-                    this.openOverview()
-                } else {
-                    this.activeProfileIndex = index
-                    this.loadAndConnect(this.profiles[index])
-                    // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
-                    this.openOverview()
+            onConnectEntry: { index: Int64 =>
+                if (index >= 0 && index < this.profiles.size) {
+                    if (this.profiles[index].credentialPending) {
+                        this.promptPendingCredential(index)
+                    } else if (this.connAlive && this.activeProfileIndex == index) {
+                        this.openOverview()
+                    } else {
+                        this.activeProfileIndex = index
+                        this.connectingIndex = index
+                        this.loadAndConnect(this.profiles[index])
+                        // 参考版 selectConnection 落在「概览」子页，键页由顶部 tab 进入。
+                        this.openOverview()
+                    }
                 }
             },
-            onRetryEntry: { index => this.retryEntry(index) },
-            onDeleteEntry: { index: Int64 => this.confirmThen("删除连接「" + this.profiles[index].displayName() + "」？", { => this.dropProfile(this.profiles[index]) }) },
+            onRetryEntry: { index: Int64 => this.retryEntry(index) },
+            onDeleteEntry: { index: Int64 =>
+                if (index >= 0 && index < this.profiles.size) {
+                    let targetName = this.profiles[index].displayName()
+                    this.confirmThen("删除连接「" + targetName + "」？", { => this.dropProfileAt(index) })
+                }
+            },
             onCopyEntry: { index: Int64 => this.copyEntry(index) },
             onMoveEntry: { index: Int64 => this.openMovePicker(index) },
+            onDropEntryOnEntry: { from: Int64, target: Int64, targetGroup: String =>
+                this.dropEntryOnEntry(from, target, targetGroup)
+            },
+            onDropEntryOnFolder: { index: Int64, folder: String => this.dropEntryOnFolder(index, folder) },
+            onDropEntryToEdge: { index: Int64, atTop: Bool => this.dropEntryToEdge(index, atTop) },
+            onDropFolderOnFolder: { from: String, target: String => this.dropFolderOnFolder(from, target) },
+            onDropFolderToEdge: { folder: String, atTop: Bool => this.dropFolderToEdge(folder, atTop) },
             onRowSwipeActive: { active: Bool => this.connSwipeActive = active },
             entryInfo: { index: Int64 => this.entryHoverText(index) },
-            onEditEntry: { index => this.openConnEdit(index) },
+            onEditEntry: { index: Int64 =>
+                if (index >= 0 && index < this.profiles.size) {
+                    this.openConnEdit(index)
+                }
+            },
             onBeginRename: { name => this.beginRename(name) },
             onCompose: { => this.openConnCreate() })
     }
@@ -4820,6 +6237,8 @@ class EntryView {
             }
             .width(this.connsWidth)
             .height(100.percent)
+            // hover 概要与右键菜单是自绘浮层，三栏时要越过右侧面板显示。
+            .zIndex(20)
             // 参考版是 ConnPane 自带的右边框；本绑定 border 只支持四边同宽，
             // 用 1vp 竖线等价替代，避免四边都出线。
             Column()
@@ -4925,9 +6344,12 @@ class EntryView {
                             this.pubPickerOpen = open
                             this.refreshShellInsets()
                         },
+                        closePickerSignal: this.pubPickerCloseSignal,
                         tab: this.pubTab,
                         labels: this.subLabels,
                         messages: this.subMessages,
+                        onOpenMessage: { index => this.openSubMessage(index) },
+                        onChannelViewChange: { view => this.handleSubChannelView(view) },
                         channelInput: this.subInput,
                         filterInput: this.subFilter,
                         patternMode: this.subPatternMode,
@@ -4944,9 +6366,10 @@ class EntryView {
                         streamView: this.streamView,
                         groupInput: this.streamGroupInput,
                         consumerInput: this.streamConsumerInput,
-                        pendingId: this.streamPendingId,
                         groupStatus: this.streamGroupStatus,
-                        groupLines: this.streamGroupLines,
+                        groups: this.streamGroups,
+                        pending: this.streamPending,
+                        selectedGroup: this.streamSelectedGroup,
                         pubChannel: this.pubChannel,
                         pubPayload: this.pubPayload,
                         pubReceipts: this.pubReceipts,
@@ -4966,16 +6389,21 @@ class EntryView {
                         onStreamFields: { value => this.streamFields = value },
                         onXadd: { => this.xaddStream() },
                         onLoadMoreStream: { => this.loadStreamPage(true) },
-                        onStreamView: { view => this.streamView = view },
+                        onStreamView: { view =>
+                            this.streamView = view
+                            if (view == "groups" && this.streamSelected.size > 0 && this.streamGroups.size == 0) {
+                                this.refreshStreamGroups()
+                            }
+                        },
                         onGroupInput: { value => this.streamGroupInput = value },
                         onConsumerInput: { value => this.streamConsumerInput = value },
-                        onPendingId: { value => this.streamPendingId = value },
+                        onSelectGroup: { name => this.selectStreamGroup(name) },
                         onCreateGroup: { => this.createStreamGroup() },
                         onRefreshGroups: { => this.refreshStreamGroups() },
-                        onReadGroup: { => this.readStreamGroup() },
-                        onLoadPending: { => this.loadStreamPending() },
-                        onAckPending: { => this.ackStreamPending() },
-                        onClaimPending: { => this.claimStreamPending() },
+                        onDestroyGroup: { name => this.destroyStreamGroup(name) },
+                        onReadGroup: { newMessages => this.readStreamGroup(newMessages) },
+                        onAckPending: { id => this.ackStreamPending(id) },
+                        onClaimPending: { id => this.claimStreamPending(id) },
                         onPubChannel: { value => this.pubChannel = value },
                         onPubPayload: { value => this.pubPayload = value },
                         onPublish: { => this.publishMessage() })
@@ -5019,6 +6447,7 @@ class EntryView {
                         feedbackLoading: this.feedbackLoading,
                         feedbackError: this.feedbackError,
                         feedbackRows: this.feedbackRows,
+                        feedbackSource: this.feedbackSource,
                         appVersion: this.buildInfo.version,
                         buildTime: this.buildInfo.buildTime,
                         buildId: this.buildInfo.buildId,
@@ -5042,8 +6471,13 @@ class EntryView {
                         onDiagStress: { => this.runStressDemo() },
                         onClearLog: { => this.clearLog() },
                         onRefreshLog: { => this.refreshLogView() },
-                        onLoadFeedback: { => this.loadFeedback() },
-                        onOpenLink: { url => this.openExternalLink(url) })
+                        onLoadFeedback: { force => this.loadFeedback(force) },
+                        onOpenLink: { url => this.openExternalLink(url) },
+                        onExportConfig: { => this.exportConfig() },
+                        onImportConfig: { raw => this.importConfig(raw) },
+                        onClearCredentials: { => this.clearAllCredentials() },
+                        configStatus: this.configStatus,
+                        widthVp: this.widthVp)
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -5099,6 +6533,7 @@ class EntryView {
                     this.dbPickerOverlay()
                     this.confirmOverlay()
                     this.movePickerOverlay()
+                    this.subDetailOverlay()
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -5125,6 +6560,11 @@ class EntryView {
             }
             this.applyWidth(area.width.value)
         })
+        // 全局快捷键需要根节点持有焦点，否则未点过任何控件时 Ctrl+K 等无效。
+        .id("app-root")
+        .focusable(true)
+        .defaultFocus(true)
+        .onKeyEvent({ event => this.onGlobalKey(event) })
         .onAppear({ =>
             // 冷启动基线打点：与 "Cangjie runtime started" 的时间差即首帧耗时（8.4）。
             Hilog.info(1, "ReddyCJ", "first frame")
@@ -5132,6 +6572,7 @@ class EntryView {
             this.collapsedGroups = loadCollapsed()
             this.profiles = loadProfiles()
             this.refreshProfileLabels()
+            this.viewer.loadPreferences()
             this.loadSettings()
             this.refreshShellInsets()
             this.reloadHistory()

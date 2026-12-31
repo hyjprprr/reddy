@@ -33,6 +33,18 @@ public interface Connection <: Resource & Expirable & Equatable<Connection> & Ha
 
     func isAsyncWrite(): Bool
 
+    func enableInlineTlsMode(): Unit
+
+    func attachInlineSession(session: IoSession, maxMessageSizeInBytes: Int64): Unit
+
+    func needsInlineRead(): Bool
+
+    func readInlineResponse(): Unit
+
+    func startInlineBackgroundRead(): Unit
+
+    func isInlineBackgroundRead(): Bool
+
     func write(buffer: Array<Byte>): Unit
 
     func write(buffer: Array<Byte>, startPos: Int64, length: Int64): Unit

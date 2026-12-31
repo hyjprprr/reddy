@@ -2,6 +2,8 @@ package ohos_app_cangjie_entry.host
 
 import std.collection.ArrayList
 import std.collection.HashMap
+import std.sync.AtomicBool
+import std.sync.AtomicInt64
 import std.sync.Mutex
 import std.time.DateTime
 import redis_sdk.client.*
@@ -34,6 +36,8 @@ class CangjieSubSlot {
     let channels = ArrayList<String>()
     let patterns = ArrayList<String>()
     let stateMutex = Mutex()
+    let subGen = AtomicInt64(0)
+    let subError = AtomicBool(false)
     private let events = ArrayList<SubEvent>()
     private let mutex = Mutex()
 
@@ -73,16 +77,27 @@ class CangjieSubSlot {
 class CangjieSubListener <: SubscriberListener {
     private let slot: CangjieSubSlot
 
-    public init(slot: CangjieSubSlot) {
+    private let gen: Int64
+
+    public init(slot: CangjieSubSlot, gen: Int64) {
         this.slot = slot
+        this.gen = gen
+    }
+
+    private func active(): Bool {
+        return slot.subGen.load() == gen
     }
 
     public func onMessage(channel: String, message: String): Unit {
-        slot.push("message", channel, message)
+        if (active()) {
+            slot.push("message", channel, message)
+        }
     }
 
     public func onPMessage(_: String, channel: String, message: String): Unit {
-        slot.push("pmessage", channel, message)
+        if (active()) {
+            slot.push("pmessage", channel, message)
+        }
     }
 
     public func onSubscribe(_: String, _: Int64): Unit {
@@ -106,7 +121,9 @@ class CangjieSubListener <: SubscriberListener {
     }
 
     public func onExceptionCaught(_: Exception): Unit {
-        ()
+        if (active() && slot.useTls) {
+            slot.subError.store(true)
+        }
     }
 }
 
@@ -134,13 +151,13 @@ func buildSlotSubscriber(slot: CangjieSubSlot): RedisSubscriber {
         }
         config.tlsEnabled = true
         config.tlsClientConfig = Some(buildTlsConfig(slot.verifyName, slot.caPem))
-        RecoverableRedisSubscriberBuilder.builder(config).build()
+        RedisSubscriberBuilder.builder(config).build()
     } else if (slot.credential.size > 0) {
         RecoverableRedisSubscriberBuilder.buildRecoverableRedisSubscriber(slot.host, slot.port, slot.credential)
     } else {
         RecoverableRedisSubscriberBuilder.buildRecoverableRedisSubscriber(slot.host, slot.port)
     }
-    subscriber.setSubscriberListener(CangjieSubListener(slot))
+    subscriber.setSubscriberListener(CangjieSubListener(slot, slot.subGen.load()))
     return subscriber
 }
 
@@ -157,7 +174,7 @@ func buildModeSubscriber(slot: CangjieSubSlot): RedisSubscriber {
             config.tlsClientConfig = Some(buildTlsConfig(slot.verifyName, slot.caPem))
         }
         let subscriber = SentinelManager.openManager(config).buildMasterSubscriber()
-        subscriber.setSubscriberListener(CangjieSubListener(slot))
+        subscriber.setSubscriberListener(CangjieSubListener(slot, slot.subGen.load()))
         return subscriber
     }
     let config = ClusterRedisClientConfig()
@@ -170,7 +187,7 @@ func buildModeSubscriber(slot: CangjieSubSlot): RedisSubscriber {
         config.tlsClientConfig = Some(buildTlsConfig(slot.verifyName, slot.caPem))
     }
     let subscriber = ClusterRedisSubscriberBuilder.builder(config).build()
-    subscriber.setSubscriberListener(CangjieSubListener(slot))
+    subscriber.setSubscriberListener(CangjieSubListener(slot, slot.subGen.load()))
     return subscriber
 }
 
@@ -188,10 +205,14 @@ func resubscribeAll(subscriber: RedisSubscriber, slot: CangjieSubSlot): Unit {
     for (pattern in slot.patterns) {
         subscriber.psubscribe([pattern])
     }
+    subscriber.startInlinePushRead()
 }
 
 func subscriberClosed(slot: CangjieSubSlot): Bool {
     synchronized(slot.stateMutex) {
+        if (slot.subError.load()) {
+            return true
+        }
         match (slot.subscriber) {
             case Some(subscriber) => return subscriber.isClosed()
             case None => return true
@@ -200,10 +221,71 @@ func subscriberClosed(slot: CangjieSubSlot): Bool {
     return true
 }
 
+func closeSubscriberRef(slot: CangjieSubSlot): Unit {
+    var subscriber: ?RedisSubscriber = None
+    synchronized(slot.stateMutex) {
+        slot.subGen.fetchAdd(1)
+        subscriber = slot.subscriber
+        slot.subscriber = None
+    }
+    if (let Some(target) <- subscriber) {
+        if (!slot.useTls) {
+            try {
+                target.unsubscribe()
+            } catch (err: Exception) {
+                ()
+            }
+        }
+        try {
+            target.close()
+        } catch (err: Exception) {
+            ()
+        }
+    }
+}
+
+func rebuildTlsSubscriberLocked(slot: CangjieSubSlot): String {
+    let previous = slot.subscriber
+    slot.subscriber = None
+    slot.subGen.fetchAdd(1)
+    slot.subError.store(false)
+    if (slot.channels.size == 0 && slot.patterns.size == 0) {
+        if (let Some(old) <- previous) {
+            try {
+                old.close()
+            } catch (err: Exception) {
+                ()
+            }
+        }
+        return ""
+    }
+    let subscriber = buildSubscriberForSlot(slot)
+    slot.subscriber = Some(subscriber)
+    var problem = ""
+    try {
+        resubscribeAll(subscriber, slot)
+    } catch (err: Exception) {
+        problem = err.message
+        slot.subError.store(true)
+    }
+    if (let Some(old) <- previous) {
+        try {
+            old.close()
+        } catch (err: Exception) {
+            ()
+        }
+    }
+    return problem
+}
+
 func recoverSlotIfNeeded(_: String, slot: CangjieSubSlot): Unit {
     synchronized(slot.stateMutex) {
         let expected = slot.channels.size + slot.patterns.size
         if (expected == 0) {
+            return
+        }
+        if (slot.useTls) {
+            let _ = rebuildTlsSubscriberLocked(slot)
             return
         }
         let previous = slot.subscriber
@@ -250,7 +332,7 @@ func ensureSubscriberWatchdog(): Unit {
                 }
                 match (slot) {
                     case Some(found) => try {
-                        if (periodic || subscriberClosed(found)) {
+                        if ((periodic && !found.useTls) || subscriberClosed(found)) {
                             recoverSlotIfNeeded(id, found)
                         }
                     } catch (err: Exception) {
@@ -288,24 +370,7 @@ public func closeSubscriber(id: String): Unit {
         found
     }
     match (slot) {
-        case Some(found) =>
-            var subscriber: ?RedisSubscriber = None
-            synchronized(found.stateMutex) {
-                subscriber = found.subscriber
-                found.subscriber = None
-            }
-            if (let Some(target) <- subscriber) {
-                try {
-                    target.unsubscribe()
-                } catch (err: Exception) {
-                    ()
-                }
-                try {
-                    target.close()
-                } catch (err: Exception) {
-                    ()
-                }
-            }
+        case Some(found) => closeSubscriberRef(found)
         case None => ()
     }
 }
@@ -381,6 +446,22 @@ public func createSubscriberModeTls(id: String, mode: String, host: String, port
 public func subscribeOnSubscriber(id: String, kind: String, name: String): Unit {
     let slot = slotOf(id)
     synchronized(slot.stateMutex) {
+        if (slot.useTls) {
+            if (kind == "pattern") {
+                if (!listContains(slot.patterns, name)) {
+                    slot.patterns.add(name)
+                }
+            } else {
+                if (!listContains(slot.channels, name)) {
+                    slot.channels.add(name)
+                }
+            }
+            let problem = rebuildTlsSubscriberLocked(slot)
+            if (problem.size > 0) {
+                throw RedisException("subscriber ${id} subscribe failed: ${problem}")
+            }
+            return
+        }
         let subscriber = match (slot.subscriber) {
             case Some(found) => found
             case None => throw RedisException("subscriber ${id} not connected")
@@ -419,6 +500,10 @@ public func unsubscribeOnSubscriber(id: String, kind: String, name: String): Uni
             } else {
                 index = index + 1
             }
+        }
+        if (slot.useTls) {
+            let _ = rebuildTlsSubscriberLocked(slot)
+            return
         }
         if (let Some(subscriber) <- slot.subscriber) {
             if (kind == "pattern") {

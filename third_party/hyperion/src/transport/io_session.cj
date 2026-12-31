@@ -120,6 +120,8 @@ public open class DefaultSession <: Session {
 
     private let filterChainVal: IoFilterChain
 
+    private let inlineIoMutex = Mutex()
+
     private let attributes = AtomicOptionReference<ConcurrentHashMap<String, Any>>()
 
     private let closed = AtomicBool(false)
@@ -264,6 +266,18 @@ public open class DefaultSession <: Session {
      */
     public open func writeAndFlushMessage(message: Any): Unit {
         checkStatus()
+        if (connectionVal.needsInlineRead()) {
+            synchronized(inlineIoMutex) {
+                checkStatus()
+                if (connectionVal.isInlineBackgroundRead()) {
+                    throw TransportException("Inline TLS connection is in background read mode")
+                }
+                writeMessage(message)
+                flush()
+                connectionVal.readInlineResponse()
+            }
+            return
+        }
         writeMessage(message)
         flush()
     }
@@ -281,6 +295,18 @@ public open class DefaultSession <: Session {
      */
     public open func writeAndFlushMessage(message: Any, writePromise: WriteBeforePromise): Unit {
         checkStatus()
+        if (connectionVal.needsInlineRead()) {
+            synchronized(inlineIoMutex) {
+                checkStatus()
+                if (connectionVal.isInlineBackgroundRead()) {
+                    throw TransportException("Inline TLS connection is in background read mode")
+                }
+                writeMessage(message, writePromise)
+                flush()
+                connectionVal.readInlineResponse()
+            }
+            return
+        }
         writeMessage(message, writePromise)
         flush()
     }

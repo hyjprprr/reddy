@@ -82,10 +82,15 @@ public class ClientSocketConnectionFactory <: PooledObjectFactory<Connection> {
             } else {
                 conn = ClientSocketConnection(socket)
             }
+            if (socketOptions.tlsEnabled) {
+                conn.enableInlineTlsMode()
+            }
             conn.config(socketOptions)
 
             let session = DefaultIoSession(conn, ioFilterChain)
-            if (socketOptions.stickyRead) {
+            if (conn.needsInlineRead()) {
+                conn.attachInlineSession(session, socketOptions.maxMessageSizeInBytes)
+            } else if (socketOptions.stickyRead) {
                 let handler = StickyReadInboudHandler(threadPool, ioFilterChain.getBufferAllocator(), session)
                 handler.setMaxMessageSizeInBytes(socketOptions.maxMessageSizeInBytes)
                 handler.setExecOnReadThread(socketOptions.execOnReadThread)
@@ -125,7 +130,7 @@ public class ClientSocketConnectionFactory <: PooledObjectFactory<Connection> {
             try {
                 let tls = TlsSocket.client(tcpSocket, session: None, clientConfig: config)
                 tls.handshake()
-                return tls
+                return SerializedTlsSocket(tls, tcpSocket)
             } catch (ex: TlsException) {
                 tcpSocket.close()
                 throw PoolException("Failure to create tls connection to ${address}, error: ${ex.message}", ex)

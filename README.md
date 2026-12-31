@@ -104,12 +104,14 @@ powershell -File tools/sign-use.ps1 -Device MatePad-11.5S
 
 ```bash
 powershell -File tools/build-abi.ps1               # 默认 arm64-v8a
-powershell -File tools/build-abi.ps1 -Abi x86_64   # 仅模拟器开发
+powershell -File tools/build-abi.ps1 -Abi x86_64   # 仅模拟器开发（设备已有系统 cjsdk）
+powershell -File tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime   # 缺系统 cjsdk 的模拟器（如 MateBook Pro 2in1）
 ```
 
-- 产物归档到 `dist/reddy-<version>-<abi>.hap`，两份产物互不覆盖。
+- 产物归档到 `dist/reddy-<version>-<abi>.hap`，两份产物互不覆盖；带 `-EmulatorRuntime` 时归档为 `dist/reddy-<version>-x86_64-emulator.hap`。
 - 构建时脚本会临时收窄 `cangjieOptions.abiFilters` 并暂存另一架构的 `entry/libs`，结束后自动恢复；仓库默认配置只保留 `arm64-v8a`。
-- `x86_64` 仅用于模拟器开发，不具备真机运行能力；发布与分发只取 `arm64-v8a`。
+- `-EmulatorRuntime` 仅支持 `x86_64`：从本机 phone 模拟器镜像（默认自动查找 `phone_all_x86/system.img`，也可用 `-PhoneSystemImage` 或环境变量 `REDDY_PHONE_SYSTEM_IMAGE` 指定）抽取 cjsdk 兼容库与 `libutf16string.z.so` 缓存到 `.cache/emulator-cjsdk/x86_64`，构建时暂放到 `entry/libs/x86_64/runtime`，结束后删除；设备系统已有 cjsdk 时仍优先使用系统运行时，不会冲突。
+- `x86_64` 仅用于模拟器开发，不具备真机运行能力；`-EmulatorRuntime` 产物只用于缺系统 cjsdk 的模拟器，发布与分发只取 `arm64-v8a`。
 - CI 的 `cangjie-hap` 任务按 `arm64-v8a` / `x86_64` 矩阵分别产出并上传归档。
 
 ## 原生仓颉 UI（entry）
@@ -121,10 +123,11 @@ powershell -File tools/build-abi.ps1 -Abi x86_64   # 仅模拟器开发
 ```bash
 powershell -File tools/build-abi.ps1 -Abi arm64-v8a   # 发布/真机
 powershell -File tools/build-abi.ps1 -Abi x86_64      # 仅模拟器开发
+powershell -File tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime   # 缺系统 cjsdk 的模拟器
 devecocli run --skip-build                             # 已安装后直接启动
 ```
 
-- 发布与分发只取 `arm64-v8a`；`x86_64` 仅用于模拟器。
+- 发布与分发只取 `arm64-v8a`；`x86_64` 仅用于模拟器；`-EmulatorRuntime` 仅用于镜像缺少 `/system/lib64/platformsdk/cjsdk` 的模拟器（如 MateBook Pro 2in1）。
 - TLS 运行库随包提供：`entry/libs/<abi>` 由构建流程同步 `libssl_openssl.z.so`/`libcrypto*.so`（该目录不入库）。自签证书连接时，「TLS 服务器名」请填证书 SAN 中的域名（如 `localhost`），填 IP 会触发 `bad certificate`。
 - 自定义 CA：「选择文件」直接拉起系统文件选择器（纯仓颉经 `ohos.ark_interop` 调用 `file.picker` 的 `DocumentViewPicker`，再按返回 URI 用 `FileIo` 读取），选中后显示张数、DER 大小与 SHA-256 指纹；也可在「高级」里粘贴 PEM。格式无效会阻止连接。
 

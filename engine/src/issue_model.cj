@@ -9,6 +9,7 @@ import reddy_engine.format.J_OBJECT
 import reddy_engine.format.civilFromDays
 import reddy_engine.format.padNumber
 import reddy_engine.format.floorDiv
+import reddy_engine.format.runeText
 
 /**
  * GitHub Issue 列表的纯数据层：URL 构造、响应解析、排序、缓存新鲜判定。
@@ -213,6 +214,61 @@ public func formatIssueTime(iso: String, localOffsetMinutes: Int64): String {
     let minute = (rem % 3600) / 60
     return padNumber(month, 2) + "-" + padNumber(day, 2) + " " +
         padNumber(hour, 2) + ":" + padNumber(minute, 2)
+}
+
+func issueEscapeJson(text: String): String {
+    let sb = StringBuilder()
+    for (r in text.toRuneArray()) {
+        let code = Int64(UInt32(r))
+        if (r == r'"') {
+            sb.append("\\\"")
+        } else if (r == r'\\') {
+            sb.append("\\\\")
+        } else if (r == r'\n') {
+            sb.append("\\n")
+        } else if (r == r'\r') {
+            sb.append("\\r")
+        } else if (r == r'\t') {
+            sb.append("\\t")
+        } else if (code < 0x20) {
+            sb.append("\\u" + padNumber(code, 4))
+        } else {
+            sb.append(runeText(r))
+        }
+    }
+    return sb.toString()
+}
+
+/** 把 Issue 列表序列化成 GitHub REST 同形 JSON，缓存读回时复用 parseIssues。 */
+public func serializeIssues(items: Array<IssueItem>): String {
+    let sb = StringBuilder()
+    sb.append("[")
+    var index: Int64 = 0
+    while (index < items.size) {
+        if (index > 0) {
+            sb.append(",")
+        }
+        let item = items[index]
+        sb.append("{\"number\":" + item.number.toString())
+        sb.append(",\"title\":\"" + issueEscapeJson(item.title) + "\"")
+        sb.append(",\"state\":\"" + issueEscapeJson(item.state) + "\"")
+        sb.append(",\"updated_at\":\"" + issueEscapeJson(item.updatedAt) + "\"")
+        sb.append(",\"labels\":[")
+        var li: Int64 = 0
+        while (li < item.labels.size) {
+            if (li > 0) {
+                sb.append(",")
+            }
+            sb.append("{\"name\":\"" + issueEscapeJson(item.labels[li]) + "\"}")
+            li += 1
+        }
+        sb.append("]")
+        sb.append(",\"comments\":" + item.comments.toString())
+        sb.append(",\"html_url\":\"" + issueEscapeJson(item.url) + "\"}")
+        index += 1
+    }
+    sb.append("]")
+    return sb.toString()
 }
 
 /** HTTP 状态码 → 人类可读的失败原因。 */

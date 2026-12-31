@@ -39,6 +39,37 @@
         "label": "$string:EntryAbility_label",
         "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
+        "supportWindowMode": [
+          "fullscreen",
+          "split",
+          "floating"
+        ],
+        "metadata": [
+          {
+            "name": "ohos.ability.window.supportWindowModeInFreeMultiWindow",
+            "value": "floating,fullscreen"
+          },
+          {
+            "name": "ohos.ability.window.isMaximize",
+            "value": "false"
+          },
+          {
+            "name": "ohos.ability.window.width",
+            "value": "1200"
+          },
+          {
+            "name": "ohos.ability.window.height",
+            "value": "800"
+          },
+          {
+            "name": "ohos.ability.window.left",
+            "value": "center"
+          },
+          {
+            "name": "ohos.ability.window.top",
+            "value": "center"
+          }
+        ],
         "exported": true,
         "skills": [
           {

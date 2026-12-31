@@ -997,3 +997,220 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - 仅剩 medium：dock 无毛玻璃（绑定未暴露 backgroundBlurStyle，已知限制）。
 - **12 页逐页叠图收尾**：连接/概览/键/值/终端/订阅/设置(常规/诊断/日志/反馈/关于) 全部过一遍；high/medium 实质清零，剩余均为：dock 毛玻璃（限制）、窄屏省略号、状态/内容动态差异、compare 工具误判。
 - 验证：devecocli build 通过；各页实机截图存档核对。
+
+## 71. 连接/键交互集成走查 + 10 万键压测（6.2 / 6.3，2026-12-28）
+
+- 6.2 实机逐项走查通过（用户确认）：连接页左滑/长按/右键/hover/复制/移入文件夹/删除确认/toast 与键页左滑删除、树前缀批量删除均可用。
+- 6.3 在 Mate 80 Pro Max 模拟器（127.0.0.1:5557，HarmonyOS 7.0.0）走查 10 万键压测：
+  - 修复模拟器启动崩溃：`applyStatusBarContent` 的 `setWindowSystemBarProperties` 在 x86_64 模拟器 strlen 段错误（真机正常），模拟器跳过状态栏 FFI 设置。
+  - 修复 `db375c1` 强制树模式覆盖压力演示：`runStressDemo` 在 `switchConnTab/selectNav` 之后设置 `keyMode = "list"`，10 万键分页列表恢复显示（首屏 300 行）。
+  - 手势禁用：KeyPane 新增 `stressMode`，压力模式下左滑被吞（不展开删除、不误触选中），压力键页禁用页面横滑；纵向滚动保持正常。
+  - 修复压测树模式空白：`currentKeyRows` 在 `stressActive` 时只取已加载页（`stressLoadedRows`），避免重建时一次铺 10 万行；`toggleKeyMode` 切树时与 `loadStressPage` 追加页后按已加载行重算 `treeItems`。
+  - 走查结果：首屏 300 行纵向滑动流畅；「继续加载」300→600 无卡顿；左右滑不翻页/不误选；切树模式显示 6 个顶层分组（各 50，随加载更多刷新为 100），展开/收起正常，切回列表仍为 600 行；无崩溃。
+  - 文案修正：键页模式切换按钮改为显示当前模式（列表模式显示「列表」、树模式显示「树」）。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build` Smoke PASS。
+
+## 72. PC 2in1 模拟器运行时兼容、默认悬浮窗与弹窗宽度（2026-12-28）
+
+- **MateBook Pro 2in1 模拟器缺系统 cjsdk**：镜像无 `/system/lib64/platformsdk/cjsdk`，纯仓颉入口启动失败（`load library failed: libcangjie-runtime.so` / `libohos.data.preferences.so`），且独缺 `libutf16string.z.so`（缺它在 `dlopen_impl` 段错误）。
+  - 新增 `tools/stage-emulator-cjsdk.mjs` 从 phone 镜像 `system.img` 提取 cjsdk + `libutf16string.z.so` 缓存到 `.cache/emulator-cjsdk/x86_64`；`tools/build-abi.ps1` 新增 `-Abi x86_64 -EmulatorRuntime`（可 `-PhoneSystemImage`）构建时暂放 `entry/libs/x86_64/runtime`、结束自动清理并归档 `dist/reddy-<version>-x86_64-emulator.hap`。
+  - 验证：2in1 启动至 `first frame`；带 runtime 的包在已有系统 cjsdk 的 Mate 80 模拟器也正常启动（系统运行时优先，兜底不冲突）；默认 arm64 产物无 `runtime/` 条目。
+- **PC/2in1 默认悬浮窗**：`module.json5` 配置窗口 metadata（1200×800vp 居中、`isMaximize=false`、`supportWindowModeInFreeMultiWindow=floating,fullscreen`、显式 `supportWindowMode`）；`window_avoid.cj` 在 2in1 启动阶段跳过 `setWindowLayoutFullScreen`（避免触发 WMS 先最大化再还原）。冷启动日志直接 `windowMode:102`（floating），无 `maximizeFromScene`/`recover`，截图确认首帧即悬浮窗。
+- **新建连接/文件夹弹窗宽度**：原 `.width(92.percent)` 相对整个窗口，PC 1200vp 悬浮窗下约 1104vp 过宽；对齐参考版 `W_DIALOG_MEDIUM=400vp` / `W_DIALOG_SMALL=320vp`，加 `.constraintSize(maxWidth: 400)` / `maxWidth: 320`（窄屏仍按 92%/86% 收缩）。
+- **待续（WIP，未入库）**：PC 右键菜单与 hover tooltip 复测异常。已定位 onMouse/onHover 事件本身能触发（实测 hover=true、右键 Press/Release），但 `.bindPopup(show=hoverIndex)` 会引起 hover 反复 true/false 循环导致浮层不显示；右键当前仅打开行内动作条而非鼠标处菜单。计划改为 ConnPane 内自定义 overlay 菜单/浮层；部分实验改动已回退，未提交。
+- 验证：`devecocli build` / `tools/build-abi.ps1` 通过（x86_64-emulator 与 arm64-v8a）。
+
+## 73. PC 右键菜单与 hover 概要自绘浮层（2026-12-29）
+
+- **去除 bindPopup 回环**：连接行移除 `.bindPopup(show=hoverIndex)`，避免悬停显示/隐藏循环；hover 状态改由 ConnPane 内自绘 `hoverCard` overlay 承担（`entryInfo` 逐行渲染，宽 246vp，`position` + `zIndex`）。
+- **自绘右键菜单**：`rowMouse` 右键（`Right + Press`）改调 `openCtxMenu`，按行实测 global 几何（`onAreaChange` 记录 `rowGeom`，根 Stack 记录 pane 全局原点/尺寸）计算锚点并在面板内 clamp；连接菜单项：连接/编辑连接/复制连接/移入文件夹/删除连接；文件夹菜单项：展开/折叠/新建子分组/重命名/复制文件夹/删除文件夹。菜单/概要卡均以 `Stack(Alignment.TopStart)` 浮层挂到 ConnPane 根，透明 scrim 点击关闭。
+- **越过右栏**：`connWorkspaceWide` 左侧 ConnPane 外层 Column 加 `.zIndex(20)`，三栏布局下 246vp 概要卡可在右侧面板上方完整显示。
+- **MateBook Pro 2in1 模拟器实测**：悬停连接行显示 URL/拓扑/版本/系统/DB 概要卡，位置贴近对应行且不抖动；右键连接行弹出菜单，点「复制连接」后 toast「已复制：10.0.2.2:16379_Copy2」、计数 4 且列表刷新；新建文件夹后右键文件夹弹出菜单，点「展开/折叠」切换成功；菜单打开时悬停卡隐藏，点 scrim 可关闭菜单。
+- 验证：`devecocli build` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS。
+
+## 74. 修复“点第三个链接后列表冒出第 4 个”+ 右键菜单项 hover 高光（2026-12-29）
+
+- **复现与根因**：设备上存在历史遗留的同名同址重复档案（`10.0.2.2:16379` 两份），`ConnPane` 行 `keyGenerator` 未含 `entryIndex`，两份同名行 key 相同被 `ForEach` 折叠只显示 3 行；点击第 3 行建连成功后该行 `rowState` 变化导致 key 变化，隐藏的第 4 份重复行随之冒出来——现象正是“点第三个链接后列表变成 4 个链接”。
+- **修复**：
+  - `profile_store.cj` 新增 `profileIdentity/dedupeProfiles`，按「同名 + 同 host:port + 同 db」去重（不同名复制品靠 `_Copy` 唯一名保留），在 `loadProfiles`（v1/legacy 两路）与 `saveProfiles` 应用，清理旧遗留重复档案；
+  - `conn_pane.cj` 行 keyGenerator 增加 `item.entryIndex`，保证同名同状态的不同档案也不会互相覆盖。
+- **右键菜单项 hover 高光**：`ConnPane` 新增 `@State ctxHoverItem`，`ctxMenuItem` 加 `.onHover` + `accentWashSoft` 圆角底；菜单卡片左右 padding 6vp 使高光内嵌；打开/关闭菜单重置。实测悬停「编辑连接」「复制连接」时高光随指针移动切换，离开/关闭即清除。
+- **MateBook Pro 2in1 模拟器实测**：重启加载后列表由 4 份（显示 3 行）收敛为 3 行、头计数 3；点击第 3 个连接建连成功后列表仍为 3 行且 `profiles.v1` 保存数为 3；右键菜单高光行为正确。`devecocli build`（默认）与 `tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS。
+
+## 75. 连接列表长按拖动排序/拖入文件夹（conn-drag-reorder，2026-12-29）
+
+- **Spike 手势方案**：在 `ConnPane` 行 `onTouch` 实现长按 400ms + Move 纵向阈值进入拖动态；`Scroll.enableScrollInteraction(!dragActive)` 在拖动期禁用列表滚动；拖动行用根 `Stack` 自绘的手绘跟随浮层（`dragGhost`，不重建 ForEach 行）跟手 + 抬起边框/阴影；落点目标行画 accent 外圈高亮（`dragTargetHighlight`），列表顶部/底部空白区画插入线（`dragEdgeIndicator`）；Up/Cancel 清空状态并恢复滚动。仅有 1 行的跟手/落点 sticker 不依赖原生 `draggable`。
+- **手势仲裁实测**：400ms 内快速竖拉走滚动/不进入拖动；长按不动松手仍弹出动作条菜单（编辑/复制/移入等）；横向左滑展开「编辑/复制/删除」且页面不切页；拖动过程不翻页、不弹长按菜单、不展开左滑、悬停概要卡隐藏，松手后 hover/滚动/点击恢复。连续交替拖动 20 次无崩溃、顺序正确互换。
+- **纯逻辑与单测**：`entry/logic/src/uicore/conn_ops.cj` 新增 `reorderOrder`、`reorderProfile`（含 targetGroup，返回 order+groups）、`reorderFolder`、`moveToGroup`；`conn_ops_test.cj` 新增同层重排、文件夹内重排、跨 group 归组、移出未分组、顶/底边界、越界下标与空列表等用例；`tools/cj-test.ps1` 中 `reddy_logic` 37/37 通过（`reddy_engine` 5 个既有失败与本改动无关）。
+- **接线**：`ConnPane` 新增 5 个落点回调（entry→entry / entry→folder / entry→top|bottom / folder→folder / folder→top|bottom），`entry_view.cj` 统一走 `conn_ops` 纯函数，提交时 `saveProfiles`/`saveFolders` + `refreshProfileLabels`/`refreshConnRows` + `notify`（「已调整顺序」/「已移入：…」/「已移出到未分组」）；重排后按 `profileIdentity` 重定位 `activeProfileIndex`/`connectingIndex`。
+- **实测发现并修复的持久化缺陷**：
+  - `profiles.v1` schema v2 的 group 归属在 `nodes` 中，原 `persistV1` 传空 folders/nodes 且 `connToProfile` 的 id 重复/含 0x1F 控制字符导致重启丢分组或 JSON 损坏 → 改用安全唯一节点 id `p:<name>|<host>:<port>:<db>`，`persistV1` 写入 folders+nodes（entry parentId=目标文件夹节点），`profilesFromRawV1` 按 nodes 还原 `ConnProfile.group`；
+  - `conn.folders` / `conn.collapsed` 原用 `\u{1F}` 作分隔符，Preferences 为 XML 不能含控制字符，两个文件夹以上会整份偏好损坏 → 分隔符改用 `\n`（读取兼容旧 `\u{1F}`），保存时转义字段值。
+- **MateBook Pro 2in1 模拟器逐项走查**（新建 3 个 `127.0.0.1:16379` 档案 + 2 个文件夹，`hdc rport tcp:16379 tcp:16379` 连本机 mock 验证活动高亮）：
+  - 连接行重排：拖动第 1 行到最后一行后顺序变化、toast「已调整顺序」，节点/顺序持久化并在重启后保持；
+  - 文件夹重排：拖 archive 到 logistics。jar 上方，`conn.folders` 顺序互换且 profiles.v1 folders/nodes 同步，文件夹内连接归属保持且重启后仍在；
+  - 拖入文件夹：拖连接行到文件夹行，nodes parentId 变为 `f:logistics。jar`，文件夹计数/展开缩进刷新，重启展开仍在文件夹内；
+  - 移出到顶层：展开文件夹后将内部连接拖到列表顶部空白（插入线指示），nodes parentId 置空、连接置顶未分组，toast「已移出到未分组」并持久化；跨拖到未分组连接行同样清空 group；
+  - 活动高亮：连上 mock 后拖动已连接行，`已连接` 徽标与顶部状态随档案移动到新位置，`activeProfileIndex` 重定位且 profiles.v1 顺序正确。
+- **被拖行激活高亮（用户反馈补强）**：`ConnPane` 在 `onTouch Down` 启动 400ms `Animator` 定时，满 400ms 立即进入 `dragArmed` 预备态，通过不透明 `accentSoft` 浅蓝底 + 2vp `accent` 加粗描边 + `scale(1.02)` + 18 高度投影的 `dragGhost` 高亮被按行（无需等指针移动）；随后移动则由 `beginDrag` 接管跟手拖动，未移动松手仍清掉高亮并弹出长按动作菜单，横滑/滚动/取消会取消定时并清高亮。MateBook Pro 2in1 模拟器实测长按不动 650–800ms 截图高亮清晰，继续拖动/松手菜单/文件夹重排均正常。
+- 验证：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过；`devecocli run --skip-build --device 127.0.0.1:5555` Smoke PASS；默认 `devecocli build` 全量通过。
+
+## 76. 修复深色主题下设置-常规输入框文字发黑（2026-12-29）
+
+- `settings_pane.cj` 的 `generalSection` 中「刷新间隔」与「终端输出缓冲行数」两个 `TextInput` 缺少文字色，深色主题沿用默认黑色；补 `.fontColor(UI_TOKENS.textPrimary)` 与 `.placeholderColor(UI_TOKENS.textTertiary)`，与诊断区输入框一致。
+- MateBook Pro 2in1 模拟器切到深色主题截图确认两个输入框值 `0` / `1000` 及占位文字清晰可读；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过。
+
+## 77. 修复编辑连接后分组丢失回根目录（2026-12-29）
+
+- 根因：`entry_view.applyConnResult` 只处理 `connectingIndex` 就地更新；编辑弹窗（`connEditingIndex`）走新建分支构造 `ConnProfile(group 默认 "")` 再 `upsertProfile`，把原分组覆盖为空。
+- 修复：成功回主线程时取 `editingIndex`，在 `connectingIndex` 分支之后新增编辑分支，直接更新原档案的名称/主机/端口/库/拓扑/TLS 等字段，保留 `group` 与排序位置，并把 `activeProfileIndex` 指向被编辑行；错误/结果异常时清理 `connEditingIndex`。
+- MateBook Pro 2in1 模拟器实测：长按文件夹内连接 `127.0.0.1:16379_Copy` → 编辑 → 保存，重启前 UI 仍缩进在 `logistics。jar` 文件夹内并显示已连接高亮，`profiles.v1 nodes` 的 parentId 仍为 `f:logistics。jar`；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过。
+
+## 78. 修复切换文件夹内连接后逃逸到根目录（2026-12-29）
+
+- 根因：切换已连接会话时后台建连关闭旧会话残留 `conn.lostConnection = true`，`drainTasks` 误触发 `autoReconnect()`；其 1.5s 后 `conn:auto` 成功结果复用 `applyConnResult`，此时 `connectingIndex` 已被消耗为 -1，落入新建分支按 `connName` 构造空 group 的 `ConnProfile` 并 `upsertProfile`，把文件夹内原档案替换成根目录档案、文件夹少一条。
+- 修复：`applyConnResult` 成功时清 `conn.lostConnection` 杜绝误重连；抽 `writeFormToProfile` 统一就地回写；`conn:auto` 成功走新 `applyReconnectResult`，只恢复会话状态并回写当前 `activeProfileIndex` 档案，不新建/upsert，保留名称/group/位置。
+- MateBook Pro 2in1 模拟器实测：`logistics。jar` 内放入 `copy` 与 `127.0.0.1:16379_Copy_Copy` 两条连接，先点 `copy` 建连、再切换 `127.0.0.1:16379_Copy_Copy` 并等待 3s（覆盖原 1.5s 误重连窗口），文件夹计数仍为 2、两条都留在文件夹内且已连接高亮在第二行，`profiles.v1 nodes` 两者 parentId 均为 `f:logistics。jar`。
+
+## 79. 新建/编辑连接增加测试连接；保存失败不丢修改（2026-12-29）
+
+- **测试连接**：`RedisConn.testConnection` 使用独立会话 id `cjapp-test`（不干扰当前活动会话），按当前表单拓扑/TLS/密码/库执行 `openSession`/`openSessionMode` 并 PING 后关闭；弹窗新增「测试连接」按钮与结果行（测试中/连接成功/连接失败：原因），字段/拓扑/TLS/CA 改动会清空旧结果，并用 `connTestSeq` 忽略过期测试回调。
+- **失败仍保存**：`submitConnDialog` 改为先落盘表单再连接：编辑就地更新原档案（保留 group/位置与排序、密码同步写凭据），新建按名称+地址 upsert（替换同键档案时保留其 group）；随后 `doConnect` 连接，成功仍就地刷新活动下标，失败保留已保存档案、刷新列表并在该行展示「连接失败」+重试；`applyConnResult` 错误分支清理 connecting/editing 下标并把 connAlive 置否；`retryEntry` 补 `connectingIndex = index` 避免重试成功走新建 upsert 丢分组。
+- MateBook Pro 2in1 模拟器实测：编辑分组内 `copy`，点「测试连接」显示「连接成功」且不影响会话；主机改为 `127.0.0.11` 后测试显示「连接失败：Connection refused」；点保存后连接失败但新主机已写入 `profiles.v1`、`copy` 仍在 `logistics。jar` 内（nodes parentId 保持）并显示连接失败/重试；新建空名称连接指向 `127.0.0.111` 保存并连接失败后新档案仍出现在根目录并保存。
+
+## 80. 排查修复 TLS 连接反复重连（2026-12-29）
+
+- **日志现象**：`reddy-log.jsonl` 对 `10.0.2.2:6380` 反复出现 `已连接` / `连接失败：... TLS failed to read data` / `SocketConnection[id: .. TcpSocket(closed)]` / `重连失败`，UI 行停在「重连中」，概览未加载；同时本机 TLS Redis 日志出现 `SSL routines::wrong version number`，且 `hdc` 本机 `redis-cli --tls --cacert ca.crt ping` 正常 → 排除服务端问题。
+- **根因 1（重启后 TLS 退化为明文）**：`ConnProfile`/`profile_store` 未保存 TLS 自定义 CA（`caPem`），重启后编辑回填 `tlsCa` 为空；`RedisConn.connect`/`testConnection` 及 `PubSubController.ensure` 仅在 `tlsEnabled && caPem 非空` 时才装配 TLS，于是对 TLS 端口发明文；服务端返回 wrong version number/直接断开；`buildTlsConfig` 在无自定义 CA 时也未切到 `CertificateVerifyMode.Default`。
+- **根因 2（同一会话并发命令）**：建连成功后 `loadServerInfo()` 与 `scanFirst()` 等后台任务在同一 `RedisConn` 会话上并发执行 INFO/SCAN/TYPE；stdx TLS 流非线程安全，并发读写触发 `TLS failed to read data` 并置 `lostConnection`，继而 1.5s 自动重连死循环。
+- **修复**：`ConnProfile` 增 `caPem` 并在 `profile_store`/`conn_ops`/`applyProfile`/`writeFormToProfile`/新建保存链路读写；`connect`/`testConnection`/pubsub 只要 `tlsEnabled` 即装配 TLS，`buildTlsConfig` 按 `plan.useCustomCa` 选 `CustomCA` 或 `Default`；`host/session.cj` 的 `SessionSlot` 加 `cmdMutex`，open/close 与所有会话命令（execute/scan/keyTypes/readValue/batch/stream/keyMeta/strlen/readRange 等）统一串行化，避免 TLS 流并发读写。
+- MateBook Pro 2in1 模拟器实测：给 `10.0.2.2:6380` 填 CA 后保存连接成功，概览加载 `Redis 8.12.2 · master`、26 keys；重启应用后再次点击 TLS 档案直接连接成功且等待多秒无任何重连/失败日志，`profiles.v1` 中 `caPem` 已持久化。
+
+## 81. TLS 未填 CA 时自动获取服务器证书（TOFU，2026-12-29）
+
+- `host/tls.cj` 新增 `fetchServerCertPem(host, port, timeoutMs)`：用 `std.net.TcpSocket` 连接 + `stdx.net.tls.TlsSocket.client` 以 `CertificateVerifyMode.TrustAll` 做一次临时握手，从握手结果 `peerCertificate` 取证书链并用 `X509Certificate.encodeToPem()`/`Pem.encode()` 编成 PEM 后关闭连接。
+- `RedisConn.connect/testConnection` 在 `tlsEnabled && caPem 为空` 时自动抓取服务端证书链，用抓取结果作为 `CustomCA` 真正建立/测试 TLS 连接，并记录 `lastFetchedCaPem`；`applyConnResult`/`applyReconnectResult` 自动写回档案 `caPem` 并持久化，`applyConnTestResult` 成功时把证书回填弹窗 CA 文本域并提示「连接成功（已自动获取服务器证书）」；弹窗说明同步改为留空自动获取证书；`updateTlsCa` 对程序回填同值不再清掉测试结果。
+- MateBook Pro 2in1 模拟器实测：`10.0.2.2:6380_Copy`（`caPem` 为空）点「测试连接」自动抓取 3 张证书链（PEM 3743 字符、状态显示「证书已识别」），提示「连接成功（已自动获取服务器证书）」；保存后 `profiles.v1` 写入 `caPem`，重启应用直接点击该 TLS 档案连接稳定、概览加载 26 keys 且无重连日志。
+
+## 82. 修复切换 TLS 连接时建连失败/成功后掉线反复重连（2026-12-29）
+
+- **复现与日志**：先连 `10.0.2.2:6380` 再切 `10.0.2.2:6380_Copy` 时，`hilog` 出现 `conn.run fail cmd=INFO err=session cjapp-main not connected`、旧连接残留的 `INFO`/`DBSIZE` 任务与新连接交错触发 `TLS failed to read data`；随后 `conn.run fail cmd=INFO err=Failure to create session ... TLS failed to read data`，1.5s 自动重连也 `ERR|TLS failed to read data`，最终 `stateText=重连失败` 长期无法恢复；切回时日志重复 `已连接` 形成重连循环。
+- **根因**：① `RedisConn.connect` 原先先 `this.close()` 再开新会话，关闭与打开分属两把 `cmdMutex` 锁，中间窗口让旧后台任务（server:info/scanFirst 等）跑在新连接建立过程中，报 `not connected`/TLS 读失败并把 `lostConnection` 置真；② 旧任务异常即使处于切连/重连中也会触发自动重连；③ `autoReconnect` 的 1.5s 任务未与新的用户建连请求做代际隔离，可能覆盖新连接或与新会话并发打开。
+- **修复**：`RedisConn.connect` 去掉外层 `close()`（host `openSession*` 已在 `cmdMutex` 内原子关闭+打开）并在开始置 `connected=false`；所有异常 catch 仅在 `connected==true` 时置 `lostConnection`；`entry_view` 新增 `connAttemptSeq`/`autoReconnectAttempt`，`doConnect` 递增代际并清 `lostConnection`/在途重连标志，`conn:open` 与 `conn:auto` 后台任务在启动/退避后检查代际过期返回 `CANCELLED`，drain 忽略过期 auto 结果。
+- MateBook Pro 2in1 模拟器实测：重启后先点第三行 TLS `10.0.2.2:6380` 再切第一行 `10.0.2.2:6380_Copy`，两条各只 `已连接` 一次、无 `conn.run fail`/TLS 失败日志，最终 UI 显示已连接并加载概览 26 keys，等待多秒无掉线重连。
+- **后续反馈（未解决）**：用户反馈「没好啊，点击还是一直显示重连中」。复测确认 §82 的改动没有根治：首次 TLS 建连通常成功，但随后切到第二条 TLS 档案或切回时，`connect` 的 `ping` 可短暂成功，紧接着 `SCAN`/`INFO`/`DBSIZE` 报 `TLS failed to read data`，连接失效并触发 1.5s 自动重连，UI 长期停在「重连中」或「重连失败」。
+
+## 83. TLS 连接 `TLS failed to read data` 剩余根因定位（未修复，2026-12-29）
+
+- **状态**：未修复，仅完成根因定位验证；临时诊断日志与探针代码已移除。
+- **复现与阶段日志**：带阶段日志诊断版（`host/session.cj` 的 `releaseClient begin/done`、`open cfg ready`、`open ping begin/ok`、`open failed`；`redis_conn.cj` 的 `connect token start/ok/fail`、`scan fail`、`run fail`）实测：
+  - 重启后先点 `10.0.2.2:6380`：`open ping ok` → 后续命令全部正常；
+  - 再点 `10.0.2.2:6380_Copy`（同 host:port）：`releaseClient` 后 `open ping ok`，但随后 `scan fail err=TLS failed to read data`、`run fail cmd=DBSIZE err=Failure to create session, error: Failure to create connection ... TLS failed to read data`，1.5s 后自动重连 `connect token fail ... TLS failed to read data`；
+  - 先明文 `10.0.2.2:6379` 再连 TLS 可正常；先 TLS → 明文 → TLS 时，第二次 TLS 的 `open ping ok` 后仍出现 `scan fail`/`DBSIZE fail`。本机 `redis-cli --tls --cacert ca.crt ping` 连续多次正常，服务端日志无对应报错，排除服务端问题。
+- **决定性证据（纯 stdx TLS 探针，绕开 hyperion/redis-sdk）**：用 `TcpSocket` + `TlsSocket.client(TrustAll)` 连续 6 轮建连/关闭，每轮启动一个后台线程循环 `tls.read(buf)`，主线程同时循环 `tls.write(PING)`。实测某轮后台读线程立即报 `reader err: TLS failed to read data`（关闭前即发生），其余轮次正常 → **stdx `TlsSocket` 在同一连接上后台阻塞读与另一线程写并发时会出现 `TLS failed to read data`**（与连接关闭/重连无关，属于并发读写竞态；偶发，因此首次连接有时成功、后续连接失败）。
+- **项目内触发链**：`third_party/hyperion/src/transport/client_socket_connection_factory.cj` 对 TLS 建连后，`stickyRead=true` 启动独立 `ReadLoop` 线程持续阻塞 `TlsSocket.read`；`redis_sdk` 默认 `asyncWrite=true`，命令写入由另一线程（写事件循环/调用线程）调用 `TlsSocket.write`，两者在同一个 `TlsSocket` 上并发读写；`host/session.cj` 的 `cmdMutex` 只串行化「命令」，无法消除读线程与写操作并发。`TlsSocket` 关闭/切换连接只是改变时序与暴露竞态，§82 的代际/锁修复因此无法根治。
+- **待修复方向**：在 hyperion 传输层对 TLS socket 做 socket 级读写串行化（例如包装 `StreamingSocket`/`SocketConnection`：读写共用互斥锁，读采用短超时轮询释放锁，或改为单线程事件循环 I/O；仅设 `asyncWrite=false` 仍存在读线程与命令线程并发，需验证）；也可在 `RedisConn` 层评估替换客户端实现。修复后需移除任何临时日志并重新验证多条 TLS 档案互切、等待多秒无 `TLS failed to read data`/重连循环。
+
+## 84. 根治 TLS `TLS failed to read data`：内联同步读写 + 安全关闭（2026-12-30）
+
+- **根因补充（探针实证）**：
+  1. **stdx `TlsSocket` 不能使用 socket 读超时**：纯 `TcpSocket` + `TlsSocket`（无并发、单线程顺序 `write`/`read`）设置 `tls.readTimeout = 20ms` 后，25 轮里 1 轮在响应到达临界点报 `TLS failed to read data`；设底层 `tcpSocket.readTimeout` 亦如此（20 轮 3 失败）；改为**阻塞读（不设任何读超时）40/40 轮全通过**。此前按「读写并发」做的每 socket 互斥 + 20ms 超时轮询方案仍会遇到该超时缺陷。
+  2. **阻塞读期间从另一线程直接 `TlsSocket.close()` 会污染后续 TLS 操作**：纯 TLS 订阅探针中旧连接后台阻塞读被 `TlsSocket.close()` 唤醒后，下一轮同进程其它 TLS 连接出现 `TLS failed to read data`；改为**先关底层 `TcpSocket` 唤醒阻塞读、等读线程退出后再 `TlsSocket.close()`**，8/8 轮订阅推送 + 发布 + 新连接 PING 全通过，旧读线程仅报 `Socket is already closed`。
+- **修复**：
+  - hyperion TLS 连接改为**内联同步请求-响应模式**：`ClientSocketConnectionFactory` 对 TLS 调 `enableInlineTlsMode`，不启动后台 `ReadLoop`、关闭 `asyncWrite`；`DefaultIoSession.writeAndFlushMessage` 在会话锁内依次写+刷新+阻塞读取一条完整响应（`InlineMessageReader`，无 socket 读超时，保留跨消息剩余字节并释放切片缓冲）。
+  - `SerializedTlsSocket` 包装保留互斥以串行单 socket 操作；`readTimeout/writeTimeout` 只存字段不落到 `TlsSocket`；`close()` 先关底层 `TcpSocket` 再在 `ioMutex` 内 `inner.close()`，避免与阻塞读并发关闭 TLS 对象。
+  - TLS 订阅推送：`RedisSubscriber.startInlinePushRead` 在所有订阅命令内联读写完成后启动后台阻塞读线程；`host/subscriber.cj` 对 TLS 订阅在增删频道/模式时整连接重建（先建新连接并逐个单频道订阅、启动推送读，再安全关闭旧连接），订阅失败置 `subError` 交由 watchdog 重建；TLS 跳过 10 秒周期性重建，关闭 TLS 订阅时跳过 `unsubscribe()` 直接安全关闭；用 `subGen` 代际过滤旧订阅回调。
+- **验证**：
+  - 探针：TLS 主会话 10 轮 × 每条 40 命令 + 两会话互切全通过、单次建连切换约 10ms；TLS 订阅 1 频道推送、20 次发布（20/20）、加第 2 频道重建、退订第 1 频道后只收到第 2 频道消息、等待 10.5s 越过 watchdog 周期后仍能收到推送，全部通过。
+  - MateBook Pro 2in1 模拟器实机：重启应用后点击 `10.0.2.2:6380_Copy` 与 `10.0.2.2:6380` 两条 TLS 档案并交替切换 6 次，每次均记录 `已连接 10.0.2.2:6380`，无 `TLS failed to read data`/重连失败/掉线日志，进程存活；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认构建均通过。
+
+## 85. Mate 80 Pro Max 手机模拟器 TLS 连接与订阅页面走查（2026-12-30）
+
+- 在 Mate 80 Pro Max 手机模拟器（`127.0.0.1:5555`）新建 TLS 档案直连宿主 `10.0.2.2:6380`：SSL 开关开启、CA 留空自动抓取并识别服务器证书，密码正确时「测试连接」显示「连接成功（已自动获取服务器证书）」，保存并连接后列表与顶栏显示「已连接」，概览加载 `Redis 8.12.2 · master`、26 keys。注意：手机模拟器走 `hdc rport` 转发时 TLS 订阅连接首条推送后可复现后续推送停滞；改用模拟器直连 `10.0.2.2:6380` 正常，故手机模拟器 TLS 订阅验证使用直连地址。
+- 订阅页（TLS 档案）：订阅 `dch` 后从宿主 `redis-cli --tls publish` 连续发布 3 条，消息页签「消息流」全部收到（`d-1`/`d-2`/`d-3`）；在订阅列表点 `dch` 的 `✕` 退订触发 TLS 订阅连接重建，再发布 `dch` 返回 0 且不出现，发布已订阅的 `tlsch` 返回 1 并收到 `t-after`，验证 TLS 订阅重建与增删过滤生效。
+- 过程中未改业务代码，仅更新验证记录。
+
+## 86. 配置与凭据 / 嵌套分组 / 订阅持久化与消息详情（2026-12-30）
+
+### 已完成
+- 设置「配置与凭据」：导出配置、粘贴导入、清除全部凭据；导入项标记「待补全凭据」，连接前拦截并引导编辑补密码。
+- 连接嵌套子分组：文件夹路径层级（`A / B`）、按 depth 缩进、重命名/删除/复制/拖动跨层同步整棵子树；`profiles.v1` 按父子节点持久化。
+- 订阅意图按连接持久化：新增 `subscription_store.cj`，重启/重连同一实例后自动恢复；切换连接加载各自订阅集合。
+- 消息详情浮层：点击消息行打开，支持文本/Hex/Base64、复制与关闭。
+
+### 待办
+- [x] **消息未读角标可见化（高）**：父组件 `subUnread` 已累加，但 Cangjie `@Prop`/`@StorageProp` 在 `PubSubPane` 中不触发重建，页签仍显示「消息」。已按 vsync 轮询 AppStorage 方案完成（见 §87）。
+- [x] Stream 消费组结构化卡片与删除消费组（XGROUP DESTROY）；已改为结构化卡片与 pending 行内操作（见 §88）。
+- [x] 值视图偏好按类型/按键记忆：已接入 `redis_easy_view_prefs / view_prefs.v1`，切换格式按精确键记住并落盘（见 §89）。
+- [x] 智感握姿接线：已接入开关持久化、DETECT_GESTURE 授权、motion 握持手订阅与栏目镜像布局（见 §90）。
+- [x] 全局键盘快捷键（Ctrl+K/F/R/Esc）与设置「快捷键」「当前窗口」卡片（见 §91）。
+- [x] 反馈页 Issue 缓存：已接入 `issue_feed.v1` 30 分钟缓存，仅缓存命中时显示「缓存」，刷新按钮强制走网络（见 §92）。
+
+## 87. 消息未读角标可见化（2026-12-31）
+
+- **根因**：`PubSubPane` 以 `@StorageProp["subUnread"] let unreadCount` 读取父组件写入 AppStorage 的未读数，Cangjie 绑定层不触发组件重建，页签一直显示「消息」；即便改为 `@State` + vsync 轮询后，`channelTab(unreadTabLabel(this.unreadCount), "messages")` 这种把动态文本作为 `@Builder` 参数传入的写法仍不刷新。
+- **修复**：
+  - `pubsub_pane.cj`：`unreadCount` 改 `@State`；`aboutToAppear` 启动 `Animator` vsync 轮询（每帧读 `AppStorage.get<Int64>("subUnread")`，值变化才写 `@State`），`aboutToDisappear` 取消轮询；未读页签拆成无参 `@Builder unreadTab()`，在构建体内直接求值 `unreadTabLabel(this.unreadCount)`（订阅/已发布页签保持原样）。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，TLS 档案直连 `10.0.2.2:6380`）：恢复订阅 `dch` 后停留在「订阅」视图，宿主 `redis-cli --tls publish` 连续发布 2 条 → 页签变为「消息 (2)」；点「消息」查看后页签复位为「消息」；切回「订阅」再发布 1 条 → 「消息 (1)」。消息流内容同步可见。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过。
+
+## 88. Stream 消费组结构化卡片与 XGROUP DESTROY（2026-12-31）
+
+- **引擎解析**（`engine/src/stream_model.cj`）：新增 `parseConsumerGroups`（XINFO GROUPS，兼容 RESP2 扁平数组与 RESP3 map）、`parsePendingEntries`（XPENDING 明细）、`parseStreamReadEntries`（XREADGROUP，兼容 RESP2 `[[key,[entry...]]]` 与 RESP3 map），全部复用 `groupFromPairs` / `resp*` 工具；`engine/src/test/model_pubsub_stream_test.cj` 新增 `testStreamGroupReplyParsing` 覆盖两种协议形态及空回复。
+- **EntryView**（`entry_view.cj`）：消费组操作改用 `conn.runCommandResp` 结构化回包与上述解析；新增 `streamGroups` / `streamPending` / `streamSelectedGroup` 状态，支持 XINFO GROUPS 刷新、XPENDING 明细、XGROUP CREATE（0 MKSTREAM）、XGROUP DESTROY、XREADGROUP（新消息 `>` / 自身 pending `0`，读回条目合并进时间线）、XACK、XCLAIM（最小空闲 10s）；写操作拦截只读模式；组列表刷新同步 `已加载 N 条 · K 个消费组` 摘要。
+- **PubSubPane**（`pubsub_pane.cj`）：消费组面板按参考版「方案 C」重构——默认展示结构化组卡（组名、`lag`、`消费者 N · pending M`、删除按钮），点卡片加载该组 pending 行（消息 ID、消费者、空闲时长、投递次数 + 行内「认领」「XACK」）；「管理/收起」折叠面板收纳新建消费组、消费者名、「读新」「读pending」；组卡/待确认行 Flutter 式 raw 文本行已移除。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，TLS 档案直连 `10.0.2.2:6380`，`stream:orders` / 消费组 `order_consumers`）：
+  - 选 key 后组卡显示 `order_consumers / lag 4 / 消费者 0 · pending 0`；「消费组」页签显示唯一卡片与「共 1 个消费组」；
+  - 管理面板点「读新」→「已读取 4 条新消息」，组卡变 `消费者 1 · pending 4` 并展开 4 条 pending 行（ID/`default · 65ms · 1 次`/认领/XACK）；
+  - 点首行「XACK」→「已确认 1797213068381-0」，该行消失、pending 降为 3；点新首行「认领」→「已认领 … → default」，行变 `0ms · 2 次`；点「读pending」→「已读取 3 条自身 pending」；
+  - 管理面板输入 `audit` 点「建组」→ 组卡新增 `audit`、计数 2、状态「已创建消费组 audit」；点 `audit` 卡片「删除」→「已删除消费组 audit」、卡片与计数恢复为 1；宿主 `redis-cli XGROUP CREATE … audit2` 后点「刷新」→ 卡片出现且顶部摘要更新为 `已加载 4 条 · 2 个消费组`；再从卡片删除 `audit2` 恢复 1 个消费组。
+- 验证：`tools/cj-test.ps1` 新增解析用例通过（reddy_engine 222 通过 / 5 项既有失败与本次无关；reddy_logic 40/40）；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 89. 值视图偏好按键记忆与持久化（2026-12-31）
+
+- **持久化**：新增 `view_pref_store.cj`，读写独立 preferences 文档 `redis_easy_view_prefs / view_prefs.v1`（对齐 ArkTS ViewPreferenceStore）；损坏回落空偏好，不影响打开键详情。
+- **ValueViewer**（`value_viewer.cj`）：持有单一 `ViewPreferences` 实例并记录 `currentKey`，`loadPreferences()` 启动时加载；`setLimits` 重建 `FormatController` 复用同一偏好实例不再丢失；`switchTo(formatId)` 手动切换格式后调用 `rememberKey(currentKey, format)` 并落盘；另提供 `remember(scope)` 与 `forgetKey(key)`。
+- **EntryView**（`entry_view.cj`）：`onAppear` 在 `loadSettings()` 之前调用 `viewer.loadPreferences()`；单键删除成功后 `viewer.forgetKey(被删键)` 清掉残留偏好并落盘。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，TLS 档案直连 `10.0.2.2:6380`，键 `json:config:app` string）：
+  - 默认文本视图 → 切 HEX 显示 `7B 22 61 70 70 …`；返回键列表再重新选同一键 → 仍为 HEX（会话内恢复）；
+  - `aa force-stop` 后重启应用、重新连接并打开同一键 → 仍直接显示 HEX（偏好已持久化加载）。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 90. 智感握姿接线：持久化、授权订阅与栏目镜像（2026-12-31）
+
+- **SDK 现状与方案**：Cangjie SDK 未提供 MultimodalAwarenessKit 绑定，新增 `ui/grip_control.cj` 沿用 `file_picker.cj` 的 ark_interop 方案，通过 JSRuntime 加载系统 `@ohos.multimodalAwareness.motion` 与 `@ohos.abilityAccessCtrl`；`module.json5` 已声明 `ohos.permission.DETECT_GESTURE`（含 reason/usedScene）。
+- **持久化**：`redis_easy_ui / grip.enabled`（Bool，默认 true，对齐 ArkTS GripStore）；开关值同时写入 `AppStorage["smartGripEnabled"]`。
+- **授权/订阅生命周期**：设置页 `aboutToAppear` 读偏好并按需申请 DETECT_GESTURE，授权结果只置模块标志，由设置页 vsync 在普通 UI 帧调用 `motion.on`（规避 Promise 回调作用域内创建 JS 回调导致 31500002）；优先订阅 `holdingHandChanged`，失败回退 `operatingHandChanged`；`aboutToDisappear` 与关闭开关时 `motion.off` 退订并恢复右手默认；JS 回调写模块级握姿状态，设置页 vsync 轮询搬到 `@State gripHand`。
+- **布局联动**：`SettingsPane.build()` 抽出 `contentColumn()`，右手/关闭时 `navColumn + contentColumn`（栏目在左）；左手时 `contentColumn + navColumn`（栏目让到右侧），切换用 220ms Friction 过渡。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，手机模拟器无 holds 传感器事件）：
+  - 首次进入设置页：`DETECT_GESTURE 已授权`（系统直接授权无弹窗）；`holdingHandChanged` 订阅报 31500002，自动回退 `operatingHandChanged` 订阅成功；
+  - 点击开关关闭：开关变灰、旋钮回左；`aa force-stop` 重启后进入设置页仍为关闭且日志无新的授权/订阅请求（开关持久化生效）；
+  - 再次点击开启：重新走授权并订阅成功（新进程日志出现授权+`operatingHandChanged` 订阅成功）；
+  - 镜像布局结构验证：临时让 `currentGripHand()` 返回 `left` 构建截图，确认栏目列完整移到右侧、内容列占满左侧且卡片/按钮位置正确，随后已还原为真实状态（最终代码仍默认右手）。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 91. 全局键盘快捷键与设置「快捷键」「当前窗口」卡片（2026-12-31）
+
+- **EntryView 全局键盘**：根节点（`Column#app-root`）补 `.focusable(true).defaultFocus(true).onKeyEvent(...)`；`onGlobalKey` 用引擎 `shortcutOf(keyCode, ctrl, meta, shift)` 判定动作（Ctrl/Cmd+K 终端、Ctrl/Cmd+F 当前连接的键列表、Ctrl/Cmd+R 刷新键列表、Esc 逐层返回）。
+  - 修饰键：`KeyEvent.metaKey` 按位掩码解码（Ctrl 0x1000/0x2000/0x4000、Meta 0x10000/0x20000/0x40000、Shift 0x1/0x40/0x80），并用 Ctrl/Meta/Shift 键 Down/Up 事件（KeyCode 2072/2073、2076/2077、2047/2048）做兜底。
+  - 浮层保护：`hasOpenModal()` 覆盖确认框/连接弹窗/文件夹弹窗/移动选择器/库选择器/订阅滚轮/消息详情/值页浮层；打开时仅允许 Esc。
+  - Esc 逐层退出统一到 `backOneLayer()`（系统 `onBackPress` 与 Esc 共用）：确认框→连接弹窗→文件夹弹窗→移动选择器→库选择器→订阅滚轮（经 `pubPickerCloseSignal` 通知 `PubSubPane` 关闭）→消息详情→值页浮层→键详情→连接页；Ctrl+R 清空筛选/关闭值页并 `scanFirst()` 重扫。
+- **设置卡片**（`settings_pane.cj`）：常规页底部新增「快捷键」卡片（切换到终端/进入当前连接的键列表/刷新键列表/返回/关闭浮层，右侧等宽键帽 `Ctrl+K`/`Ctrl+F`/`Ctrl+R`/`Esc`）与「当前窗口」卡片（宽度 `N vp`、布局 `breakpointLabel(breakpointOf(widthVp))`、设备 `DeviceInfo.deviceType`）；接收 EntryView `@Prop widthVp`。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，`uinput -K` 注入 OH KeyCode）：
+  - 设置页滚到底显示快捷键 4 行与当前窗口卡片：`宽度 391 vp`、`布局 单栏`、`设备 phone`；
+  - Esc（2070）：设置页 → 连接页、终端页 → 连接页；
+  - Ctrl+K（2072+K 2027）：连接页 → 终端页；
+  - Ctrl+F（2072+F 2022）：连接后从概览 → 键列表（26 键、树模式）；
+  - Ctrl+R（2072+R 2034）：在键页筛选 `json:config:app` 并打开值页后触发 → 筛选清空、值页关闭、键列表恢复 26 键全量视图。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 92. 反馈页 Issue 缓存接入（2026-12-31）
+
+- **引擎序列化**（`engine/src/issue_model.cj`）：新增 `serializeIssues(items)`，按 GitHub REST 原始字段形状输出（含 JSON 转义、labels/html_url），缓存读回复用 `parseIssues`；`engine/src/test/issue_model_test.cj` 新增 `testIssueSerializeRoundTrip` 覆盖普通/引号换行转义往返。
+- **宿主缓存**（`feedback_ctl.cj`）：`FeedbackFetch` 增 `source`（network/cache/none）；新增 `readIssueCache()` / `writeIssueCache()`，读写 preferences `issue_feed.v1` 的 `list` 与 `cachedAt`（毫秒时间戳），`cacheFresh` 30 分钟 TTL；`fetchIssues(force)` 非强制时命中新鲜缓存直接返回（不发 HTTP），网络成功写缓存并标 network，失败保持错误语义；读取/写入异常静默降级不影响主流程。
+- **接线与 UI**：`EntryView` 增 `feedbackSource`（@State），`loadFeedback(force)` 按 `fetchIssues(force)` 分派并回写来源；进入反馈栏目调用 `onLoadFeedback(false)`，点「刷新」调用 `onLoadFeedback(true)`；`SettingsPane.feedbackSection` 仅在 `feedbackSource == "cache"` 时显示「缓存」标签。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`）：
+  - 首次进入「反馈」：实时请求成功显示「测试问题收集1」，标题行无「缓存」标签；
+  - 切回「常规」再进「反馈」：约 1 秒内显示列表并出现「缓存」标签（命中缓存）；
+  - 点「刷新」：强制走网络，完成后「缓存」标签消失、列表保持。
+- 验证：`tools/cj-test.ps1` 新增序列化往返用例通过（reddy_engine 223 通过 / 5 项既有失败与本次无关；reddy_logic 40/40）；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。

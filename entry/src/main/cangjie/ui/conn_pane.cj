@@ -2,9 +2,31 @@ package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
+import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
 import std.collection.ArrayList
+import std.collection.HashMap
 import std.time.DateTime
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow}
+
+func optLenValue(v: ?Length): Float64 {
+    match (v) {
+        case Some(x) => x.value
+        case None => 0.0
+    }
+}
+
+func clampFloat(v: Float64, lo: Float64, hi: Float64): Float64 {
+    if (hi < lo) {
+        return lo
+    }
+    if (v < lo) {
+        return lo
+    }
+    if (v > hi) {
+        return hi
+    }
+    return v
+}
 
 /*
  * 逐段翻译自 docs/reference/arkts-source/ets/view/ConnPane.ets。
@@ -18,8 +40,9 @@ import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow}
  * 与参考版无法一比一的项（仓颉 ArkUI 绑定限制，均已实测）：
  *   - ListItem.swipeAction / bindContextMenu / draggable / bindPopup 的自定义 builder
  *     会在 ListItem deep render 时拿到失效 CustomView 并抛 NoneValueException，
- *     因此左滑删除、右键菜单、拖拽排序、悬停卡片缺席；文件夹改由「⋯」内联操作条
- *     触发 reference 的 folderMenu，连接保留行内「编辑」与「删除」两个文字入口。
+ *     因此改用 Scroll > Column 自绘行：左滑、hover 概要卡、右键菜单、长按拖动排序
+ *     均由 onTouch/onMouse + 根 Stack 浮层实现；文件夹改由「⋯」内联操作条
+ *     触发 reference 的 folderMenu。
  *   - 参考版 rail 用 linearGradient，这里用 2.5vp 实色竖线。
  *   - GlassTokens 的 washSoft/rim 等毛玻璃色在本套 token 中退化为 accentWash/border。
  */
@@ -134,6 +157,16 @@ public class ConnPane {
     @Prop
     var onCopyFolder: (String) -> Unit
     @Prop
+    var onDropEntryOnEntry: (Int64, Int64, String) -> Unit
+    @Prop
+    var onDropEntryOnFolder: (Int64, String) -> Unit
+    @Prop
+    var onDropEntryToEdge: (Int64, Bool) -> Unit
+    @Prop
+    var onDropFolderOnFolder: (String, String) -> Unit
+    @Prop
+    var onDropFolderToEdge: (String, Bool) -> Unit
+    @Prop
     var onRowSwipeActive: (Bool) -> Unit
     @Prop
     var entryInfo: (Int64) -> String
@@ -155,12 +188,82 @@ public class ConnPane {
     /** PC hover 的入口行下标（-1 表示无）。 */
     @State
     var hoverIndex: Int64 = -1
+    @State
+    var hoverTip: String = ""
+    @State
+    var hoverX: Float64 = 0.0
+    @State
+    var hoverY: Float64 = 0.0
+
+    /** 自绘右键菜单：目标、显隐与锚点（相对 ConnPane 左上角，vp）。 */
+    @State
+    var ctxShow: Bool = false
+    @State
+    var ctxKind: String = ""
+    @State
+    var ctxKey: String = ""
+    @State
+    var ctxIndex: Int64 = -1
+    @State
+    var ctxGroup: String = ""
+    @State
+    var ctxX: Float64 = 0.0
+    @State
+    var ctxY: Float64 = 0.0
+    /** 右键菜单当前 hover 的项（空串表示无），用于项高光。 */
+    @State
+    var ctxHoverItem: String = ""
+
+    /** 每行实测 global 几何 [gx, gy, w, h]，用于定位自绘浮层。 */
+    private var rowGeom: HashMap<String, Array<Float64>> = HashMap<String, Array<Float64>>()
+    private var paneGX: Float64 = 0.0
+    private var paneGY: Float64 = 0.0
+    private var paneW: Float64 = 216.0
+    private var paneH: Float64 = 800.0
 
     /** 跟手左滑：展开行 key 与当前位移。 */
     @State
     var swipeKey: String = ""
     @State
     var swipeDx: Float64 = 0.0
+
+    /** 手绘拖拽：拖动源、跟随浮层与落点高亮。 */
+    @State
+    var dragActive: Bool = false
+    /** 长按满 400ms 即进入“可拖拽”高亮预备态（还没开始移动）。 */
+    @State
+    var dragArmed: Bool = false
+    @State
+    var dragKind: String = ""
+    @State
+    var dragKey: String = ""
+    @State
+    var dragIndex: Int64 = -1
+    @State
+    var dragGroup: String = ""
+    @State
+    var dragLabel: String = ""
+    @State
+    var dragDesc: String = ""
+    @State
+    var dragX: Float64 = 0.0
+    @State
+    var dragY: Float64 = 0.0
+    @State
+    var dragW: Float64 = 200.0
+    @State
+    var dragH: Float64 = 44.0
+    @State
+    var dragTargetKey: String = ""
+    @State
+    var dragTargetKind: String = ""
+    @State
+    var dragTargetIndex: Int64 = -1
+    @State
+    var dragTargetGroup: String = ""
+    @State
+    var dragEdge: String = ""
+    private var dragGrabDy: Float64 = 0.0
 
     private var touchKey: String = ""
     private var touchKind: String = ""
@@ -170,7 +273,12 @@ public class ConnPane {
     private var touchY0: Float64 = 0.0
     private var touchMs0: Int64 = 0
     private var touchHorizontal: Bool = false
+    private var touchVerticalScroll: Bool = false
+    private var touchDown: Bool = false
+    private var touchLabel: String = ""
+    private var touchDesc: String = ""
     private var suppressClick: Bool = false
+    private var holdAnimator: ?AnimatorResult = None
 
     private func entryKey(index: Int64): String {
         return "e:" + index.toString()
@@ -210,25 +318,115 @@ public class ConnPane {
         this.actionKey = ""
     }
 
-    /** 行触摸：左滑判定 + 长按(>400ms 几乎不动) 打开动作面板。 */
-    private func rowTouch(kind: String, key: String, index: Int64, group: String, event: TouchEvent): Unit {
+    /** 行触摸：左滑判定 + 长按(>400ms 几乎不动)打开动作面板 + 长按后纵向拖动手绘拖拽。 */
+    private func stopHoldTimer(): Unit {
+        match (this.holdAnimator) {
+            case Some(anim) =>
+                try {
+                    anim.cancel()
+                } catch (err: Exception) {
+                    ()
+                }
+                this.holdAnimator = None
+            case None => ()
+        }
+    }
+
+    /** 按下即启动 400ms 定时：满 400ms 立刻高亮被按行（无需等到开始移动）。 */
+    private func startHoldTimer(): Unit {
+        this.stopHoldTimer()
+        try {
+            let opts = AnimatorOptions(duration: 400, easing: "linear", delay: 0,
+                fill: AnimatorFill.Forwards, direction: AnimatorDirection.Normal, iterations: 1,
+                begin: 0.0, end: 1.0)
+            let anim = getUIContext().createAnimator(opts)
+            anim.onFinish = { => this.onHoldTimer() }
+            anim.play()
+            this.holdAnimator = Some(anim)
+        } catch (err: Exception) {
+            this.holdAnimator = None
+        }
+    }
+
+    /** 400ms 长按激活：先进入高亮预备态（浮层高亮原行），继续移动再接管为拖动。 */
+    private func onHoldTimer(): Unit {
+        this.holdAnimator = None
+        if (!this.touchDown || this.dragActive || this.dragArmed || this.touchHorizontal
+            || this.touchVerticalScroll || this.touchKey.size == 0) {
+            return
+        }
+        let g = this.rowGeomOf(this.touchKey)
+        let maxX = if (this.paneW - g[2] > 0.0) { this.paneW - g[2] } else { 0.0 }
+        this.dragX = clampFloat(g[0] - this.paneGX, 0.0, maxX)
+        this.dragY = g[1] - this.paneGY
+        this.dragW = g[2]
+        this.dragH = g[3]
+        this.dragGrabDy = this.touchY0 - g[1]
+        this.dragKind = this.touchKind
+        this.dragKey = this.touchKey
+        this.dragIndex = this.touchIndex
+        this.dragGroup = this.touchGroup
+        this.dragLabel = this.touchLabel
+        this.dragDesc = this.touchDesc
+        this.dragTargetKey = ""
+        this.dragTargetKind = ""
+        this.dragTargetIndex = -1
+        this.dragTargetGroup = ""
+        this.dragEdge = ""
+        this.hoverIndex = -1
+        this.hoverTip = ""
+        this.closeCtxMenu()
+        this.closeMenu()
+        this.swipeKey = ""
+        this.swipeDx = 0.0
+        this.dragArmed = true
+        this.suppressClick = true
+    }
+
+    private func clearArmed(): Unit {
+        if (this.dragActive) {
+            return
+        }
+        this.dragArmed = false
+        this.dragKey = ""
+        this.dragKind = ""
+        this.dragIndex = -1
+        this.dragGroup = ""
+        this.dragLabel = ""
+        this.dragDesc = ""
+        this.dragTargetKey = ""
+        this.dragTargetKind = ""
+        this.dragTargetIndex = -1
+        this.dragTargetGroup = ""
+        this.dragEdge = ""
+    }
+
+    private func rowTouch(kind: String, key: String, index: Int64, group: String, label: String, desc: String,
+        event: TouchEvent): Unit {
         if (event.touches.size == 0) {
             return
         }
         let touch = event.touches[0]
         if (touch.touchType == TouchType.Down) {
+            this.stopHoldTimer()
+            this.clearArmed()
             this.touchKey = key
             this.touchKind = kind
             this.touchIndex = index
             this.touchGroup = group
+            this.touchLabel = label
+            this.touchDesc = desc
             this.touchX0 = touch.screenX
             this.touchY0 = touch.screenY
             this.touchMs0 = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
             this.touchHorizontal = false
+            this.touchVerticalScroll = false
+            this.touchDown = true
             this.suppressClick = false
             // 新一轮手势开始：解除横滑拦截；若本手势判定为行左滑，Move 时再置真，
             // 且一直保持到下一次按下，避免同一次 Up 被页面横滑切页抢走。
             this.onRowSwipeActive(false)
+            this.startHoldTimer()
             return
         }
         if (this.touchKey != key) {
@@ -239,7 +437,24 @@ public class ConnPane {
         let adx = if (dx < 0.0) { -dx } else { dx }
         let ady = if (dy < 0.0) { -dy } else { dy }
         if (touch.touchType == TouchType.Move) {
+            if (this.dragActive) {
+                this.moveDrag(touch.screenY)
+                return
+            }
+            let elapsed = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000 - this.touchMs0
+            if (!this.touchHorizontal && !this.touchVerticalScroll && ady >= adx && ady > 8.0) {
+                if (elapsed >= 400 || this.dragArmed) {
+                    this.beginDrag(kind, key, index, group, label, desc, touch.screenY)
+                    this.suppressClick = true
+                    return
+                }
+                // 400ms 内先竖向移动视为滚动，之后不再升级成拖拽。
+                this.touchVerticalScroll = true
+                this.stopHoldTimer()
+            }
             if (adx > 12.0 && adx > ady) {
+                this.stopHoldTimer()
+                this.clearArmed()
                 if (!this.touchHorizontal) {
                     this.touchHorizontal = true
                 }
@@ -254,12 +469,20 @@ public class ConnPane {
             return
         }
         if (touch.touchType == TouchType.Up) {
+            this.stopHoldTimer()
+            this.touchDown = false
+            if (this.dragActive) {
+                this.finishDrag()
+                this.suppressClick = true
+                return
+            }
+            this.clearArmed()
             if (this.touchHorizontal) {
                 // 吞掉滑动结束后的合成 click，避免刚滑出就被自我收起。
                 this.suppressClick = true
             }
             let elapsed = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000 - this.touchMs0
-            if (!this.touchHorizontal && adx < 12.0 && ady < 12.0 && elapsed > 400) {
+            if (!this.touchHorizontal && !this.touchVerticalScroll && adx < 12.0 && ady < 12.0 && elapsed > 400) {
                 this.suppressClick = true
                 this.openMenu(kind, key, index, group)
                 return
@@ -277,12 +500,289 @@ public class ConnPane {
             }
             return
         }
+        if (touch.touchType == TouchType.Cancel) {
+            this.stopHoldTimer()
+            this.touchDown = false
+            if (this.dragActive) {
+                this.finishDrag()
+                this.suppressClick = true
+            } else {
+                this.clearArmed()
+            }
+            return
+        }
     }
 
-    /** 右键：PC 模式下打开动作面板。 */
+    private func rowGeomOf(key: String): Array<Float64> {
+        match (this.rowGeom.get(key)) {
+            case Some(g) => return g
+            case None => return [0.0, 0.0, 200.0, 44.0]
+        }
+    }
+
+    private func beginDrag(kind: String, key: String, index: Int64, group: String, label: String, desc: String,
+        screenY: Float64): Unit {
+        this.stopHoldTimer()
+        if (this.dragArmed && this.dragKey == key) {
+            this.dragArmed = false
+            this.dragActive = true
+            this.onRowSwipeActive(true)
+            return
+        }
+        let g = this.rowGeomOf(key)
+        let maxX = if (this.paneW - g[2] > 0.0) { this.paneW - g[2] } else { 0.0 }
+        this.dragX = clampFloat(g[0] - this.paneGX, 0.0, maxX)
+        this.dragY = g[1] - this.paneGY
+        this.dragW = g[2]
+        this.dragH = g[3]
+        this.dragGrabDy = screenY - g[1]
+        this.dragKind = kind
+        this.dragKey = key
+        this.dragIndex = index
+        this.dragGroup = group
+        this.dragLabel = label
+        this.dragDesc = desc
+        this.dragTargetKey = ""
+        this.dragTargetKind = ""
+        this.dragTargetIndex = -1
+        this.dragTargetGroup = ""
+        this.dragEdge = ""
+        this.hoverIndex = -1
+        this.hoverTip = ""
+        this.closeCtxMenu()
+        this.closeMenu()
+        this.swipeKey = ""
+        this.swipeDx = 0.0
+        this.dragActive = true
+        this.onRowSwipeActive(true)
+    }
+
+    private func updateDragTarget(screenY: Float64): Unit {
+        for (item in this.rows) {
+            let key = if (item.kind == "folder") { this.folderKey(item.group) } else { this.entryKey(item.entryIndex) }
+            if (key == this.dragKey) {
+                continue
+            }
+            // 文件夹只接受文件夹行作为落点；连接可落任意行。
+            if (this.dragKind == "folder" && item.kind != "folder") {
+                continue
+            }
+            let g = this.rowGeomOf(key)
+            if (screenY >= g[1] && screenY <= g[1] + g[3]) {
+                this.dragTargetKey = key
+                this.dragTargetKind = item.kind
+                this.dragTargetIndex = item.entryIndex
+                this.dragTargetGroup = item.group
+                this.dragEdge = ""
+                return
+            }
+        }
+        this.dragTargetKey = ""
+        this.dragTargetKind = ""
+        this.dragTargetIndex = -1
+        this.dragTargetGroup = ""
+        this.dragEdge = this.resolveDragEdge(screenY)
+    }
+
+    /** 指针不在任何行上时，判定是否在可见列表顶部/底部空白区。 */
+    private func resolveDragEdge(screenY: Float64): String {
+        var top = 0.0
+        var bottom = 0.0
+        var found = false
+        for (item in this.rows) {
+            let key = if (item.kind == "folder") { this.folderKey(item.group) } else { this.entryKey(item.entryIndex) }
+            match (this.rowGeom.get(key)) {
+                case Some(g) =>
+                    if (!found) {
+                        top = g[1]
+                        bottom = g[1] + g[3]
+                        found = true
+                    } else {
+                        if (g[1] < top) {
+                            top = g[1]
+                        }
+                        if (g[1] + g[3] > bottom) {
+                            bottom = g[1] + g[3]
+                        }
+                    }
+                case None => ()
+            }
+        }
+        if (!found || screenY < this.paneGY || screenY > this.paneGY + this.paneH) {
+            return ""
+        }
+        if (screenY < top) {
+            return "top"
+        }
+        if (screenY > bottom) {
+            return "bottom"
+        }
+        return ""
+    }
+
+    private func moveDrag(screenY: Float64): Unit {
+        let maxY = if (this.paneH - this.dragH > 0.0) { this.paneH - this.dragH } else { 0.0 }
+        this.dragY = clampFloat(screenY - this.dragGrabDy - this.paneGY, 0.0, maxY)
+        this.updateDragTarget(screenY)
+    }
+
+    private func clearDragState(): Unit {
+        this.stopHoldTimer()
+        this.dragActive = false
+        this.dragArmed = false
+        this.dragKey = ""
+        this.dragKind = ""
+        this.dragIndex = -1
+        this.dragGroup = ""
+        this.dragLabel = ""
+        this.dragDesc = ""
+        this.dragTargetKey = ""
+        this.dragTargetKind = ""
+        this.dragTargetIndex = -1
+        this.dragTargetGroup = ""
+        this.dragEdge = ""
+    }
+
+    private func finishDrag(): Unit {
+        let kind = this.dragKind
+        let index = this.dragIndex
+        let group = this.dragGroup
+        let targetKind = this.dragTargetKind
+        let targetIndex = this.dragTargetIndex
+        let targetGroup = this.dragTargetGroup
+        let edge = this.dragEdge
+        this.clearDragState()
+        this.suppressClick = true
+        this.onRowSwipeActive(false)
+        if (kind == "entry" && index >= 0) {
+            if (targetKind == "entry") {
+                if (targetIndex != index) {
+                    this.onDropEntryOnEntry(index, targetIndex, targetGroup)
+                }
+            } else if (targetKind == "folder") {
+                if (targetGroup != group) {
+                    this.onDropEntryOnFolder(index, targetGroup)
+                }
+            } else if (edge == "top") {
+                this.onDropEntryToEdge(index, true)
+            } else if (edge == "bottom") {
+                this.onDropEntryToEdge(index, false)
+            }
+        } else if (kind == "folder" && group.size > 0) {
+            if (targetKind == "folder") {
+                if (targetGroup != group) {
+                    this.onDropFolderOnFolder(group, targetGroup)
+                }
+            } else if (edge == "top") {
+                this.onDropFolderToEdge(group, true)
+            } else if (edge == "bottom") {
+                this.onDropFolderToEdge(group, false)
+            }
+        }
+    }
+
+    /** 右键：PC 模式下在鼠标处打开自绘上下文菜单。 */
     private func rowMouse(kind: String, key: String, index: Int64, group: String, event: MouseEvent): Unit {
+        if (this.dragActive) {
+            return
+        }
         if (event.button == MouseButton.Right && event.action == MouseAction.Press) {
-            this.openMenu(kind, key, index, group)
+            this.openCtxMenu(kind, key, index, group, event)
+        }
+    }
+
+    private func recordRowGeom(key: String, now: Area): Unit {
+        let gx = optLenValue(now.globalPosition.x)
+        let gy = optLenValue(now.globalPosition.y)
+        let w = now.width.value
+        let h = now.height.value
+        this.rowGeom[key] = [gx, gy, w, h]
+    }
+
+    private func placeHover(key: String): Unit {
+        let cardW = 246.0
+        let cardH = 116.0
+        var rx = 0.0
+        var ry = 0.0
+        var rw = 200.0
+        match (this.rowGeom.get(key)) {
+            case Some(g) =>
+                rx = g[0] - this.paneGX
+                ry = g[1] - this.paneGY
+                rw = g[2]
+            case None => ()
+        }
+        var x = rx + rw + 10.0
+        if (this.paneW > 300.0) {
+            x = clampFloat(x, 4.0, this.paneW - cardW - 4.0)
+        } else {
+            // 三栏窄面板：卡片落到面板右侧的空白区，由根层级 zIndex 越过右栏。
+            x = this.paneW + 8.0
+        }
+        let maxY = this.paneH - cardH - 4.0
+        this.hoverX = x
+        this.hoverY = clampFloat(ry, 4.0, maxY)
+    }
+
+    private func updateHover(key: String, index: Int64, on: Bool): Unit {
+        if (this.ctxShow || this.dragActive) {
+            return
+        }
+        if (on) {
+            let tip = this.entryInfo(index)
+            if (tip.size == 0) {
+                return
+            }
+            this.hoverIndex = index
+            this.hoverTip = tip
+            this.placeHover(key)
+        } else if (this.hoverIndex == index) {
+            this.hoverIndex = -1
+            this.hoverTip = ""
+        }
+    }
+
+    private func openCtxMenu(kind: String, key: String, index: Int64, group: String, event: MouseEvent): Unit {
+        this.hoverIndex = -1
+        this.hoverTip = ""
+        this.ctxKind = kind
+        this.ctxKey = key
+        this.ctxIndex = index
+        this.ctxGroup = group
+        this.ctxHoverItem = ""
+        let menuW = 150.0
+        let menuH = 190.0
+        var rx = 0.0
+        var ry = 0.0
+        match (this.rowGeom.get(key)) {
+            case Some(g) =>
+                rx = g[0] - this.paneGX
+                ry = g[1] - this.paneGY
+            case None => ()
+        }
+        let mx = rx + event.x
+        let my = ry + event.y
+        this.ctxX = clampFloat(mx, 4.0, this.paneW - menuW - 4.0)
+        this.ctxY = clampFloat(my, 4.0, this.paneH - menuH - 4.0)
+        this.ctxShow = true
+    }
+
+    private func closeCtxMenu(): Unit {
+        this.ctxShow = false
+        this.ctxKind = ""
+        this.ctxKey = ""
+        this.ctxIndex = -1
+        this.ctxGroup = ""
+        this.ctxHoverItem = ""
+    }
+
+    private func setCtxHover(label: String, on: Bool): Unit {
+        if (on) {
+            if (this.ctxHoverItem != label) {
+                this.ctxHoverItem = label
+            }
+        } else if (this.ctxHoverItem == label) {
+            this.ctxHoverItem = ""
         }
     }
 
@@ -356,6 +856,215 @@ public class ConnPane {
         .width(100.percent)
         .justifyContent(FlexAlign.End)
         .padding(right: 10, top: 3, bottom: 1)
+    }
+
+    @Builder
+    func ctxMenuItem(label: String, color: Int64, action: () -> Unit) {
+        Text(label)
+            .fontSize(fsz(12))
+            .fontColor(color)
+            .width(100.percent)
+            .padding(left: 12, right: 12, top: 8, bottom: 8)
+            .borderRadius(8)
+            .backgroundColor(if (this.ctxHoverItem == label) { UI_TOKENS.accentWashSoft } else { Color.Transparent })
+            .onHover({ h => this.setCtxHover(label, h) })
+            .onClick({ _ => action() })
+    }
+
+    /** 自绘右键菜单卡片：锚点由 openCtxMenu 在面板内 clamp。 */
+    @Builder
+    func ctxMenuCard() {
+        Column(space: 0) {
+            if (this.ctxKind == "entry") {
+                this.ctxMenuItem("连接", UI_TOKENS.textPrimary, { =>
+                    let index = this.ctxIndex
+                    this.closeCtxMenu()
+                    this.onConnectEntry(index)
+                })
+                this.ctxMenuItem("编辑连接", UI_TOKENS.textPrimary, { =>
+                    let index = this.ctxIndex
+                    this.closeCtxMenu()
+                    this.onEditEntry(index)
+                })
+                this.ctxMenuItem("复制连接", UI_TOKENS.textPrimary, { =>
+                    let index = this.ctxIndex
+                    this.closeCtxMenu()
+                    this.onCopyEntry(index)
+                })
+                this.ctxMenuItem("移入文件夹", UI_TOKENS.textPrimary, { =>
+                    let index = this.ctxIndex
+                    this.closeCtxMenu()
+                    this.onMoveEntry(index)
+                })
+                this.ctxMenuItem("删除连接", UI_TOKENS.danger, { =>
+                    let index = this.ctxIndex
+                    this.closeCtxMenu()
+                    this.onDeleteEntry(index)
+                })
+            } else {
+                this.ctxMenuItem("展开/折叠", UI_TOKENS.textPrimary, { =>
+                    let group = this.ctxGroup
+                    this.closeCtxMenu()
+                    this.onToggleFolder(group)
+                })
+                this.ctxMenuItem("新建子分组", UI_TOKENS.textPrimary, { =>
+                    let group = this.ctxGroup
+                    this.closeCtxMenu()
+                    this.onCreateSubFolder(group)
+                })
+                this.ctxMenuItem("重命名", UI_TOKENS.textPrimary, { =>
+                    let group = this.ctxGroup
+                    this.closeCtxMenu()
+                    this.onBeginRename(group)
+                })
+                this.ctxMenuItem("复制文件夹", UI_TOKENS.textPrimary, { =>
+                    let group = this.ctxGroup
+                    this.closeCtxMenu()
+                    this.onCopyFolder(group)
+                })
+                this.ctxMenuItem("删除文件夹", UI_TOKENS.danger, { =>
+                    let group = this.ctxGroup
+                    this.closeCtxMenu()
+                    this.onDeleteFolder(group)
+                })
+            }
+        }
+        .width(150)
+        .padding(left: 6, right: 6, top: 6, bottom: 6)
+        .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+        .borderRadius(12)
+        .border(width: 1, color: UI_TOKENS.border)
+        .shadow(radius: 12.0, color: 0x33000000, offsetX: 0.0, offsetY: 5.0)
+        .position(x: this.ctxX, y: this.ctxY)
+        .zIndex(30)
+    }
+
+    /** PC hover 概要卡片：代替 bindPopup，避免悬停显示/隐藏回环。 */
+    @Builder
+    func hoverCard() {
+        Column(space: 5) {
+            ForEach(this.hoverTip.split("\n"),
+                itemGenerator: { line: String, index: Int64 =>
+                    Text(line)
+                        .fontSize(fsz(10.5))
+                        .fontColor(if (index == 0) { UI_TOKENS.textPrimary } else { UI_TOKENS.textSecondary })
+                        .width(100.percent)
+                        .maxLines(2)
+                        .textOverflow(TextOverflow.Ellipsis)
+                },
+                keyGenerator: { line: String, index: Int64 => index.toString() + ":" + line })
+        }
+        .width(246)
+        .padding(left: 12, right: 12, top: 11, bottom: 11)
+        .backgroundColor(UI_TOKENS.bgSurface)
+        .borderRadius(12)
+        .border(width: 1, color: UI_TOKENS.border)
+        .shadow(radius: 12.0, color: 0x33000000, offsetX: 0.0, offsetY: 5.0)
+        .position(x: this.hoverX, y: this.hoverY)
+        .zIndex(28)
+    }
+
+    private func targetGeom(index: Int64): Float64 {
+        let g = this.rowGeomOf(this.dragTargetKey)
+        if (index == 0) {
+            return g[0] - this.paneGX
+        }
+        if (index == 1) {
+            return g[1] - this.paneGY
+        }
+        if (index == 2) {
+            return g[2]
+        }
+        return g[3]
+    }
+
+    /** 拖动落点高亮：压在跟随卡片上方的目标行外圈高亮描边。 */
+    @Builder
+    func dragTargetHighlight() {
+        Column()
+            .width(this.targetGeom(2) + 4.0)
+            .height(this.targetGeom(3) + 4.0)
+            .position(x: this.targetGeom(0) - 2.0, y: this.targetGeom(1) - 2.0)
+            .borderRadius(13)
+            .backgroundColor(Color.Transparent)
+            .border(width: 2, color: UI_TOKENS.accent)
+            .zIndex(41)
+    }
+
+    private func contentEdgeY(atTop: Bool): Float64 {
+        var top = 0.0
+        var bottom = 0.0
+        var found = false
+        for (item in this.rows) {
+            let key = if (item.kind == "folder") { this.folderKey(item.group) } else { this.entryKey(item.entryIndex) }
+            match (this.rowGeom.get(key)) {
+                case Some(g) =>
+                    if (!found) {
+                        top = g[1]
+                        bottom = g[1] + g[3]
+                        found = true
+                    } else {
+                        if (g[1] < top) {
+                            top = g[1]
+                        }
+                        if (g[1] + g[3] > bottom) {
+                            bottom = g[1] + g[3]
+                        }
+                    }
+                case None => ()
+            }
+        }
+        if (!found) {
+            return if (atTop) { 16.0 } else { this.paneH - 16.0 }
+        }
+        let gy = if (atTop) { top } else { bottom }
+        return clampFloat(gy - this.paneGY, 10.0, this.paneH - 10.0)
+    }
+
+    /** 顶部/底部空白落点：列表插入线。 */
+    @Builder
+    func dragEdgeIndicator(atTop: Bool) {
+        Column()
+            .width(this.paneW - 16.0)
+            .height(3)
+            .position(x: 8.0, y: this.contentEdgeY(atTop) - 1.5)
+            .borderRadius(2)
+            .backgroundColor(UI_TOKENS.accent)
+            .zIndex(41)
+    }
+
+    /** 拖动跟随浮层：长按后跟手移动的行卡片（抬高阴影）。 */
+    @Builder
+    func dragGhost() {
+        Column(space: 2) {
+            Text(this.dragLabel)
+                .fontSize(fsz(12.5))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(UI_TOKENS.textPrimary)
+                .maxLines(1)
+                .textOverflow(TextOverflow.Ellipsis)
+                .width(100.percent)
+            if (this.dragDesc.size > 0) {
+                Text(this.dragDesc)
+                    .fontSize(fsz(10.5))
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .maxLines(1)
+                    .textOverflow(TextOverflow.Ellipsis)
+                    .width(100.percent)
+            }
+        }
+        .width(this.dragW)
+        .height(this.dragH)
+        .justifyContent(FlexAlign.Center)
+        .padding(left: 10, right: 10)
+        // 拖动激活即高亮被拖行：不透明 accentSoft 底色 + 加粗描边 + 轻微放大 + 抬高阴影。
+        .backgroundColor(UI_TOKENS.accentSoft)
+        .borderRadius(12)
+        .border(width: 2, color: UI_TOKENS.accent)
+        .scale(x: 1.02, y: 1.02)
+        .shadow(radius: 18.0, color: 0x44000000, offsetX: 0.0, offsetY: 8.0)
+        .position(x: this.dragX, y: this.dragY)
+        .zIndex(40)
     }
 
     /** 行状态：仅当前承载会话的档案行显示（对应参考版 entry.status）。 */
@@ -434,6 +1143,7 @@ public class ConnPane {
     }
 
     func build() {
+        Stack(alignContent: Alignment.TopStart) {
         Column() {
             this.header()
 
@@ -554,7 +1264,7 @@ public class ConnPane {
                                         .width(100.percent)
                                         .height(40)
                                         .alignItems(VerticalAlign.Center)
-                                        .padding(left: 10 + if (item.indent) { 16 } else { 0 }, right: 7)
+                                        .padding(left: 10 + item.depth * 16, right: 7)
                                         .borderRadius(12)
                                         .backgroundColor(if (item.expanded) {
                                             UI_TOKENS.accentWashSoft
@@ -566,8 +1276,9 @@ public class ConnPane {
                                         } else {
                                             Color.Transparent
                                         })
-                                        .onTouch({ e => this.rowTouch("folder", this.folderKey(item.group), -1, item.group, e) })
+                                        .onTouch({ e => this.rowTouch("folder", this.folderKey(item.group), -1, item.group, item.label, "", e) })
                                         .onMouse({ e => this.rowMouse("folder", this.folderKey(item.group), -1, item.group, e) })
+                                        .onAreaChange({ _, now => this.recordRowGeom(this.folderKey(item.group), now) })
                                         .onClick({ _ =>
                                             if (this.suppressClick) {
                                                 this.suppressClick = false
@@ -673,6 +1384,15 @@ public class ConnPane {
                                                             .borderRadius(4)
                                                             .margin(left: 2)
                                                     }
+                                                    if (item.pending) {
+                                                        Text("待补全")
+                                                            .fontSize(fsz(9))
+                                                            .fontColor(UI_TOKENS.warn)
+                                                            .padding(left: 4, right: 4, top: 1, bottom: 1)
+                                                            .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                                                            .borderRadius(4)
+                                                            .margin(left: 2)
+                                                    }
                                                     Row(space: 4) {
                                                         Circle()
                                                             .width(6)
@@ -728,17 +1448,10 @@ public class ConnPane {
                                             } else {
                                                 Color.Transparent
                                             })
-                                            .onTouch({ e => this.rowTouch("entry", this.entryKey(item.entryIndex), item.entryIndex, item.group, e) })
+                                            .onTouch({ e => this.rowTouch("entry", this.entryKey(item.entryIndex), item.entryIndex, item.group, item.label, item.desc, e) })
                                             .onMouse({ e => this.rowMouse("entry", this.entryKey(item.entryIndex), item.entryIndex, item.group, e) })
-                                            .onHover({ h =>
-                                                if (h) {
-                                                    this.hoverIndex = item.entryIndex
-                                                } else if (this.hoverIndex == item.entryIndex) {
-                                                    this.hoverIndex = -1
-                                                }
-                                            })
-                                            .bindPopup(this.hoverIndex == item.entryIndex,
-                                                PopupOptions(message: this.entryInfo(item.entryIndex), placement: Placement.Right))
+                                            .onAreaChange({ _, now => this.recordRowGeom(this.entryKey(item.entryIndex), now) })
+                                            .onHover({ h => this.updateHover(this.entryKey(item.entryIndex), item.entryIndex, h) })
                                             .onClick({ _ =>
                                                 if (this.suppressClick) {
                                                     this.suppressClick = false
@@ -750,7 +1463,7 @@ public class ConnPane {
                                             })
                                         }
                                         .width(100.percent)
-                                        .padding(left: if (item.indent) { 20 } else { 4 }, right: 3)
+                                        .padding(left: 4 + item.depth * 16, right: 3)
                                         .alignItems(VerticalAlign.Center)
                                         .backgroundColor(UI_TOKENS.bgSurface)
                                         Row(space: 0) {
@@ -786,7 +1499,7 @@ public class ConnPane {
                         keyGenerator: { item: ConnRow, index: Int64 =>
                             // expanded/count 必须进 key：ForEach 只在 key 变化时重建节点，
                             // 否则折叠后箭头与子行都停在旧状态（真机实测）。
-                            "${item.kind}:${item.group}:${item.label}:${item.expanded}:${item.count}:${this.rowState(item)}:${this.detailText}"
+                            "${item.kind}:${item.entryIndex}:${item.group}:${item.label}:${item.depth}:${item.expanded}:${item.count}:${item.pending}:${this.rowState(item)}:${this.detailText}"
                         })
                     }
                     .width(100.percent)
@@ -796,6 +1509,8 @@ public class ConnPane {
                 .padding(left: 8, right: 8, bottom: 24)
                 .align(Alignment.TopStart)
                 .scrollBar(BarState.Off)
+                // 拖动态下禁用列表自身滚动，避免与跟手拖动抢 Move。
+                .enableScrollInteraction(!this.dragActive)
             }
         }
         .width(100.percent)
@@ -803,5 +1518,42 @@ public class ConnPane {
         .alignItems(HorizontalAlign.Start)
         // 参考版 ConnPane 根节点：surface 底 + 右发丝线，三栏时与右侧面板区分开。
         .backgroundColor(UI_TOKENS.bgSurface)
+
+        if (this.dragActive || this.dragArmed) {
+            if (this.dragActive) {
+                if (this.dragTargetKey.size > 0 && this.dragTargetKey != this.dragKey) {
+                    this.dragTargetHighlight()
+                }
+                if (this.dragTargetKey.size == 0 && this.dragEdge == "top") {
+                    this.dragEdgeIndicator(true)
+                }
+                if (this.dragTargetKey.size == 0 && this.dragEdge == "bottom") {
+                    this.dragEdgeIndicator(false)
+                }
+            }
+            this.dragGhost()
+        }
+        if (this.hoverIndex >= 0 && this.hoverTip.size > 0 && !this.ctxShow) {
+            this.hoverCard()
+        }
+        if (this.ctxShow) {
+            Column()
+                .width(100.percent)
+                .height(100.percent)
+                .backgroundColor(0x01000000)
+                .onClick({ _ => this.closeCtxMenu() })
+                .zIndex(29)
+            this.ctxMenuCard()
+        }
+        }
+        .width(100.percent)
+        .height(100.percent)
+        .onAreaChange({ _, now =>
+            this.paneGX = optLenValue(now.globalPosition.x)
+            this.paneGY = optLenValue(now.globalPosition.y)
+            this.paneW = now.width.value
+            this.paneH = now.height.value
+        })
+        .zIndex(20)
     }
 }

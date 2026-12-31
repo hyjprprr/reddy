@@ -5,7 +5,7 @@ import std.convert.*
 import kit.AbilityKit.UIAbilityContext
 import ohos.data.preferences.*
 import ohos.file.fs.{FileIo, OpenMode}
-import reddy_engine.{FolderRec, Profile, TreeNodeRef, parseProfiles, stringifyProfiles}
+import reddy_engine.{FOLDER_PATH_SEP, FolderRec, Profile, TreeNodeRef, folderPathLeaf, folderPathParent, folderPathsNormalized, parseProfiles, stringifyProfiles}
 
 /*
  * 连接档案持久化。
@@ -133,12 +133,17 @@ func profileToConn(profile: Profile): ConnProfile {
     }
     let topo = if (profile.topology.size > 0) { profile.topology } else { "standalone" }
     return ConnProfile(profile.name, profile.host, port, profile.db, "", group: profile.group,
-        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName)
+        topology: topo, tlsEnabled: profile.tls, masterName: profile.masterName, caPem: profile.caPem,
+        credentialPending: profile.credentialPending)
+}
+
+func profileNodeId(conn: ConnProfile): String {
+    return "p:" + conn.name + "|" + conn.host + ":" + conn.port.toString() + ":" + conn.db.toString()
 }
 
 func connToProfile(conn: ConnProfile): Profile {
     let profile = Profile()
-    profile.id = "p:" + conn.host + ":" + conn.port.toString() + ":" + conn.db.toString()
+    profile.id = profileNodeId(conn)
     profile.name = conn.name
     profile.host = conn.host
     profile.port = Int64(conn.port)
@@ -146,8 +151,63 @@ func connToProfile(conn: ConnProfile): Profile {
     profile.topology = if (conn.topology.size > 0) { conn.topology } else { "standalone" }
     profile.tls = conn.tlsEnabled
     profile.masterName = conn.masterName
+    profile.caPem = conn.caPem
     profile.group = conn.group
+    profile.credentialPending = conn.credentialPending
     return profile
+}
+
+func folderNodeId(name: String): String {
+    return "f:" + name
+}
+
+func folderNameById(folders: ArrayList<FolderRec>, id: String): String {
+    for (folder in folders) {
+        if (folder.id == id) {
+            return folder.name
+        }
+    }
+    return ""
+}
+
+func folderParentNodeId(nodes: ArrayList<TreeNodeRef>, id: String): String {
+    for (node in nodes) {
+        if (node.kind == "folder" && node.id == id) {
+            return node.parentId
+        }
+    }
+    return ""
+}
+
+/** 由 nodes 的父链还原「父 / 子」路径；兼容旧数据里 folder.name 本身就是路径。 */
+func folderPathById(folders: ArrayList<FolderRec>, nodes: ArrayList<TreeNodeRef>, id: String): String {
+    let names = ArrayList<String>()
+    var current = id
+    let seen = ArrayList<String>()
+    while (current.size > 0 && !seen.contains(current)) {
+        seen.add(current)
+        let name = folderNameById(folders, current)
+        if (name.size == 0) {
+            break
+        }
+        names.add(name)
+        current = folderParentNodeId(nodes, current)
+    }
+    if (names.size == 0) {
+        return ""
+    }
+    let builder = StringBuilder()
+    var first = true
+    var i = names.size - 1
+    while (i >= 0) {
+        if (!first) {
+            builder.append(FOLDER_PATH_SEP)
+        }
+        builder.append(names[i])
+        first = false
+        i -= 1
+    }
+    return builder.toString()
 }
 
 func profilesFromRawV1(raw: String): ArrayList<ConnProfile> {
@@ -158,7 +218,17 @@ func profilesFromRawV1(raw: String): ArrayList<ConnProfile> {
     let parsed = parseProfiles(raw)
     for (profile in parsed.profiles) {
         if (profile.isValid()) {
-            list.add(profileToConn(profile))
+            let conn = profileToConn(profile)
+            // schema v2 的 folder 归属在 nodes 里；映射回 ConnProfile.group。
+            for (node in parsed.nodes) {
+                if (node.kind == "entry" && node.id == profile.id && node.parentId.size > 0) {
+                    let path = folderPathById(parsed.folders, parsed.nodes, node.parentId)
+                    if (path.size > 0) {
+                        conn.group = path
+                    }
+                }
+            }
+            list.add(conn)
         }
     }
     return list
@@ -169,8 +239,24 @@ func persistV1(profiles: ArrayList<ConnProfile>): Unit {
     for (conn in profiles) {
         items.add(connToProfile(conn))
     }
+    let folderPaths = folderPathsNormalized(loadFolders())
     let folders = ArrayList<FolderRec>()
     let nodes = ArrayList<TreeNodeRef>()
+    for (path in folderPaths) {
+        let parent = folderPathParent(path)
+        let parentId = if (parent.size > 0) { folderNodeId(parent) } else { "" }
+        folders.add(FolderRec(folderNodeId(path), folderPathLeaf(path)))
+        nodes.add(TreeNodeRef("folder", folderNodeId(path), parentId))
+    }
+    for (conn in profiles) {
+        var parentId = ""
+        for (path in folderPaths) {
+            if (conn.group == path) {
+                parentId = folderNodeId(path)
+            }
+        }
+        nodes.add(TreeNodeRef("entry", profileNodeId(conn), parentId))
+    }
     let json = stringifyProfiles(items.toArray(), ArrayList<String>().toArray(), folders.toArray(), nodes.toArray())
     writePreference(V1_STORE_NAME, V1_KEY, json)
 }
@@ -178,12 +264,38 @@ func persistV1(profiles: ArrayList<ConnProfile>): Unit {
 /** 最近一次加载 profiles.v1 时发现的问题；空串表示正常。 */
 var lastProfileProblem: String = ""
 
+/** 档案唯一键：同名 + 同地址 + 同库视为同一份（复制品靠不同名称保留）。 */
+func profileIdentity(profile: ConnProfile): String {
+    return profile.name + "\u{1F}" + profile.host + ":" + profile.port.toString() + ":" + profile.db.toString()
+}
+
+/** 清理旧版本遗留的完全同名同址重复档案，避免列表重复行/hidden 行随状态变化冒出。 */
+func dedupeProfiles(profiles: ArrayList<ConnProfile>): ArrayList<ConnProfile> {
+    let next = ArrayList<ConnProfile>()
+    let seen = ArrayList<String>()
+    for (profile in profiles) {
+        let id = profileIdentity(profile)
+        var exists = false
+        for (item in seen) {
+            if (item == id) {
+                exists = true
+                break
+            }
+        }
+        if (!exists) {
+            seen.add(id)
+            next.add(profile)
+        }
+    }
+    return next
+}
+
 func loadProfiles(): ArrayList<ConnProfile> {
     lastProfileProblem = ""
     let rawV1 = readPreference(V1_STORE_NAME, V1_KEY)
     let v1 = profilesFromRawV1(rawV1)
     if (v1.size > 0) {
-        return v1
+        return dedupeProfiles(v1)
     }
     if (rawV1.trimAscii().size > 0) {
         let parsed = parseProfiles(rawV1)
@@ -199,7 +311,7 @@ func loadProfiles(): ArrayList<ConnProfile> {
         }
     }
     // 迁移旧格式：只读 legacy，写入 v1，旧键保留。
-    let legacy = decodeLegacyProfiles(readPreference(LEGACY_STORE_NAME, LEGACY_KEY))
+    let legacy = dedupeProfiles(decodeLegacyProfiles(readPreference(LEGACY_STORE_NAME, LEGACY_KEY)))
     if (legacy.size > 0) {
         persistV1(legacy)
         return legacy
@@ -208,7 +320,7 @@ func loadProfiles(): ArrayList<ConnProfile> {
 }
 
 func saveProfiles(profiles: ArrayList<ConnProfile>): Unit {
-    persistV1(profiles)
+    persistV1(dedupeProfiles(profiles))
 }
 
 let EXPORT_FILE: String = "/reddy-profiles-export.json"
@@ -259,25 +371,27 @@ func importProfilesFromFile(): String {
 }
 
 let FOLDERS_KEY: String = "conn.folders"
+// 偏好文件是 XML，不能用 0x1F 等控制字符作分隔符（会导致整份偏好损坏）。
+let LIST_SEP: String = "\n"
 
 func loadFolders(): ArrayList<String> {
     let folders = ArrayList<String>()
-    let raw = readPreference(V1_STORE_NAME, FOLDERS_KEY)
-    for (part in raw.split(LEGACY_FIELD_SEP)) {
+    let raw = readPreference(V1_STORE_NAME, FOLDERS_KEY).replace(LEGACY_FIELD_SEP, LIST_SEP)
+    for (part in raw.split(LIST_SEP)) {
         if (part.size > 0) {
             folders.add(part)
         }
     }
-    return folders
+    return folderPathsNormalized(folders)
 }
 
 func saveFolders(folders: ArrayList<String>): Unit {
     var text = ""
     for (folder in folders) {
         if (text.size > 0) {
-            text = text + LEGACY_FIELD_SEP
+            text = text + LIST_SEP
         }
-        text = text + folder
+        text = text + escapeField(folder)
     }
     writePreference(V1_STORE_NAME, FOLDERS_KEY, text)
 }
@@ -286,8 +400,8 @@ let COLLAPSED_KEY: String = "conn.collapsed"
 
 func loadCollapsed(): ArrayList<String> {
     let items = ArrayList<String>()
-    let raw = readPreference(V1_STORE_NAME, COLLAPSED_KEY)
-    for (part in raw.split(LEGACY_FIELD_SEP)) {
+    let raw = readPreference(V1_STORE_NAME, COLLAPSED_KEY).replace(LEGACY_FIELD_SEP, LIST_SEP)
+    for (part in raw.split(LIST_SEP)) {
         if (part.size > 0) {
             items.add(part)
         }
@@ -299,18 +413,25 @@ func saveCollapsed(items: ArrayList<String>): Unit {
     var text = ""
     for (item in items) {
         if (text.size > 0) {
-            text = text + LEGACY_FIELD_SEP
+            text = text + LIST_SEP
         }
-        text = text + item
+        text = text + escapeField(item)
     }
     writePreference(V1_STORE_NAME, COLLAPSED_KEY, text)
 }
 
 func upsertProfile(profiles: ArrayList<ConnProfile>, profile: ConnProfile): ArrayList<ConnProfile> {
+    // 名称优先匹配（同名同址才算同一个）；无名称时按地址只替换第一个，
+    // 否则会把同址的复制品一并替换/合并成空名对象。
     let next = ArrayList<ConnProfile>()
     var replaced = false
     for (p in profiles) {
-        if (p.host == profile.host && p.port == profile.port && p.db == profile.db) {
+        let sameKey = if (profile.name.size > 0) {
+            p.name == profile.name && p.host == profile.host && p.port == profile.port && p.db == profile.db
+        } else {
+            p.host == profile.host && p.port == profile.port && p.db == profile.db
+        }
+        if (!replaced && sameKey) {
             next.add(profile)
             replaced = true
         } else {
@@ -324,9 +445,12 @@ func upsertProfile(profiles: ArrayList<ConnProfile>, profile: ConnProfile): Arra
 }
 
 func removeProfile(profiles: ArrayList<ConnProfile>, target: ConnProfile): ArrayList<ConnProfile> {
+    // 只删「相同名称 + 相同地址」的第一个，避免把仅名称不同的复制品一并删掉。
     let next = ArrayList<ConnProfile>()
+    var removed = false
     for (p in profiles) {
-        if (p.host == target.host && p.port == target.port && p.db == target.db) {
+        if (!removed && p.host == target.host && p.port == target.port && p.db == target.db && p.name == target.name) {
+            removed = true
             continue
         }
         next.add(p)
