@@ -58,12 +58,27 @@ class SessionFormatSource <: FormatSource {
 
 public class ValueViewer {
     private let source: SessionFormatSource
+    private var prefs: ViewPreferences = ViewPreferences()
+    private var limits: FormatLimits = FormatLimits.defaults()
     private var controller: FormatController
     private var display: DisplayPreferences = DisplayPreferences()
+    /** 当前打开的键：切换格式时按该键记住偏好。 */
+    private var currentKey: String = ""
 
     init() {
         this.source = SessionFormatSource()
-        this.controller = FormatController(this.source, FormatLimits.defaults(), ViewPreferences())
+        this.controller = FormatController(this.source, this.limits, this.prefs)
+    }
+
+    /** 从 preferences 加载视图偏好并重建控制器（启动时、打开首个键前调用）。 */
+    func loadPreferences(): Unit {
+        this.prefs = loadViewPreferences()
+        this.rebuildController()
+    }
+
+    private func rebuildController(): Unit {
+        this.controller = FormatController(this.source, this.limits, this.prefs)
+        this.controller.setDisplay(this.display)
     }
 
     /** 按设置里的探测/展示/全量上限重建控制器；非法组合保持默认值。 */
@@ -75,8 +90,8 @@ public class ValueViewer {
         limits.probeBytes = probe
         limits.viewBytes = view
         limits.hardBytes = hard
-        this.controller = FormatController(this.source, limits, ViewPreferences())
-        this.controller.setDisplay(this.display)
+        this.limits = limits
+        this.rebuildController()
     }
 
     /**
@@ -92,13 +107,36 @@ public class ValueViewer {
 
     func open(conn: RedisConn, key: String): FormatState {
         this.source.attach(conn)
+        this.currentKey = key
         let state = this.controller.open(key, "")
         this.controller.setDisplay(this.display)
         return state
     }
 
+    /** 手动切换格式：切换后按精确键记住并落盘，下次打开同一键自动恢复。 */
     func switchTo(formatId: String): FormatState {
-        return this.controller.switchTo(formatId)
+        let state = this.controller.switchTo(formatId)
+        if (this.currentKey.size > 0 && state.format.size > 0) {
+            this.prefs.rememberKey(this.currentKey, state.format)
+            saveViewPreferences(this.prefs)
+        }
+        return state
+    }
+
+    /** 记住当前格式（scope: key / prefix），由引擎生成提示并持久化。 */
+    func remember(scope: String): String {
+        let message = this.controller.remember(scope)
+        saveViewPreferences(this.prefs)
+        return message
+    }
+
+    /** 键被删除后清除其精确偏好，避免残留全量文档持续增长。 */
+    func forgetKey(key: String): Unit {
+        if (key.size == 0) {
+            return
+        }
+        this.prefs.forgetKey(key)
+        saveViewPreferences(this.prefs)
     }
 
     func loadAll(): FormatState {

@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.core.*
 import std.collection.ArrayList
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -166,6 +167,76 @@ func testStreamGroupsPendingAndCommands(): Unit {
     @Expect(validateConsumerName("  "), "请填写消费者名称")
     @Expect(validateConsumerName("worker-1"), "")
     @Expect(xackCommand("k", "g", "1-0").size, 4)
+}
+
+func streamBulk(text: String): RespValue {
+    return RespBulk(utf8Encode(text))
+}
+
+func streamInteger(value: Int64): RespValue {
+    return RespInteger(value, value.toString())
+}
+
+@Test
+func testStreamGroupReplyParsing(): Unit {
+    let groupsReply = RespArray([
+        RespArray([
+            streamBulk("name"), streamBulk("billing"),
+            streamBulk("consumers"), streamInteger(2),
+            streamBulk("pending"), streamInteger(3),
+            streamBulk("lag"), streamInteger(5)
+        ]),
+        RespMap([
+            RespMapEntry(streamBulk("name"), streamBulk("notify")),
+            RespMapEntry(streamBulk("consumers"), streamInteger(1)),
+            RespMapEntry(streamBulk("pending"), streamInteger(0))
+        ])
+    ])
+    let groups = parseConsumerGroups(groupsReply)
+    @Expect(groups.size, 2)
+    @Expect(groups[0].name, "billing")
+    @Expect(groups[0].consumers, 2)
+    @Expect(groups[0].pending, 3)
+    @Expect(groups[0].lagText(), "5")
+    @Expect(groups[1].name, "notify")
+    @Expect(groups[1].lagText(), "未知")
+    @Expect(parseConsumerGroups(RespError("ERR no such key")).size, 0)
+
+    let pendingReply = RespArray([
+        RespArray([streamBulk("1-0"), streamBulk("c1"), streamInteger(4200), streamInteger(3)]),
+        RespArray([streamBulk("2-0")])
+    ])
+    let pending = parsePendingEntries(pendingReply)
+    @Expect(pending.size, 2)
+    @Expect(pending[0].id, "1-0")
+    @Expect(pending[0].consumer, "c1")
+    @Expect(pending[0].idleText(), "4.2s")
+    @Expect(pending[0].deliveries, 3)
+    @Expect(pending[1].id, "2-0")
+    @Expect(pending[1].idleMs, -1)
+
+    let readReply = RespArray([
+        RespArray([
+            streamBulk("stream:orders"),
+            RespArray([
+                RespArray([streamBulk("1-0"), RespArray([streamBulk("f1"), streamBulk("v1")])])
+            ])
+        ])
+    ])
+    let read = parseStreamReadEntries(readReply)
+    @Expect(read.size, 1)
+    @Expect(read[0].id, "1-0")
+    @Expect(read[0].fields.size, 1)
+    @Expect(read[0].fields[0][1], "v1")
+    let readMap = RespMap([
+        RespMapEntry(streamBulk("stream:orders"), RespArray([
+            RespArray([streamBulk("2-0"), RespArray([streamBulk("f2"), streamBulk("v2")])])
+        ]))
+    ])
+    let readFromMap = parseStreamReadEntries(readMap)
+    @Expect(readFromMap.size, 1)
+    @Expect(readFromMap[0].id, "2-0")
+    @Expect(parseStreamReadEntries(RespNull).size, 0)
 }
 
 @Test

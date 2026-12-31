@@ -1139,9 +1139,78 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - 消息详情浮层：点击消息行打开，支持文本/Hex/Base64、复制与关闭。
 
 ### 待办
-- [ ] **消息未读角标可见化（高）**：父组件 `subUnread` 已累加，但 Cangjie `@Prop`/`@StorageProp` 在 `PubSubPane` 中不触发重建，页签仍显示「消息」。需在 PubSubPane 内加 vsync 轮询读取 AppStorage，或改用能触发重建的容器 key。
-- [ ] Stream 消费组结构化卡片与删除消费组（XGROUP DESTROY）；当前只有原始文本行与创建/读取/ACK/CLAIM。
-- [ ] 值视图偏好按类型/按键记忆：`value_viewer.cj` 每次新建 `ViewPreferences()`，未加载/保存。
-- [ ] 智感握姿接线：设置开关目前只是本地 `@State`，无传感器/布局联动/持久化。
-- [ ] 全局键盘快捷键（Ctrl+K/F/R/Esc）与设置「快捷键」「当前窗口」卡片。
-- [ ] 反馈页 Issue 缓存：UI 固定显示「缓存」，`feedback_ctl.cj` 实际每次实时请求。
+- [x] **消息未读角标可见化（高）**：父组件 `subUnread` 已累加，但 Cangjie `@Prop`/`@StorageProp` 在 `PubSubPane` 中不触发重建，页签仍显示「消息」。已按 vsync 轮询 AppStorage 方案完成（见 §87）。
+- [x] Stream 消费组结构化卡片与删除消费组（XGROUP DESTROY）；已改为结构化卡片与 pending 行内操作（见 §88）。
+- [x] 值视图偏好按类型/按键记忆：已接入 `redis_easy_view_prefs / view_prefs.v1`，切换格式按精确键记住并落盘（见 §89）。
+- [x] 智感握姿接线：已接入开关持久化、DETECT_GESTURE 授权、motion 握持手订阅与栏目镜像布局（见 §90）。
+- [x] 全局键盘快捷键（Ctrl+K/F/R/Esc）与设置「快捷键」「当前窗口」卡片（见 §91）。
+- [x] 反馈页 Issue 缓存：已接入 `issue_feed.v1` 30 分钟缓存，仅缓存命中时显示「缓存」，刷新按钮强制走网络（见 §92）。
+
+## 87. 消息未读角标可见化（2026-12-31）
+
+- **根因**：`PubSubPane` 以 `@StorageProp["subUnread"] let unreadCount` 读取父组件写入 AppStorage 的未读数，Cangjie 绑定层不触发组件重建，页签一直显示「消息」；即便改为 `@State` + vsync 轮询后，`channelTab(unreadTabLabel(this.unreadCount), "messages")` 这种把动态文本作为 `@Builder` 参数传入的写法仍不刷新。
+- **修复**：
+  - `pubsub_pane.cj`：`unreadCount` 改 `@State`；`aboutToAppear` 启动 `Animator` vsync 轮询（每帧读 `AppStorage.get<Int64>("subUnread")`，值变化才写 `@State`），`aboutToDisappear` 取消轮询；未读页签拆成无参 `@Builder unreadTab()`，在构建体内直接求值 `unreadTabLabel(this.unreadCount)`（订阅/已发布页签保持原样）。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，TLS 档案直连 `10.0.2.2:6380`）：恢复订阅 `dch` 后停留在「订阅」视图，宿主 `redis-cli --tls publish` 连续发布 2 条 → 页签变为「消息 (2)」；点「消息」查看后页签复位为「消息」；切回「订阅」再发布 1 条 → 「消息 (1)」。消息流内容同步可见。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 通过。
+
+## 88. Stream 消费组结构化卡片与 XGROUP DESTROY（2026-12-31）
+
+- **引擎解析**（`engine/src/stream_model.cj`）：新增 `parseConsumerGroups`（XINFO GROUPS，兼容 RESP2 扁平数组与 RESP3 map）、`parsePendingEntries`（XPENDING 明细）、`parseStreamReadEntries`（XREADGROUP，兼容 RESP2 `[[key,[entry...]]]` 与 RESP3 map），全部复用 `groupFromPairs` / `resp*` 工具；`engine/src/test/model_pubsub_stream_test.cj` 新增 `testStreamGroupReplyParsing` 覆盖两种协议形态及空回复。
+- **EntryView**（`entry_view.cj`）：消费组操作改用 `conn.runCommandResp` 结构化回包与上述解析；新增 `streamGroups` / `streamPending` / `streamSelectedGroup` 状态，支持 XINFO GROUPS 刷新、XPENDING 明细、XGROUP CREATE（0 MKSTREAM）、XGROUP DESTROY、XREADGROUP（新消息 `>` / 自身 pending `0`，读回条目合并进时间线）、XACK、XCLAIM（最小空闲 10s）；写操作拦截只读模式；组列表刷新同步 `已加载 N 条 · K 个消费组` 摘要。
+- **PubSubPane**（`pubsub_pane.cj`）：消费组面板按参考版「方案 C」重构——默认展示结构化组卡（组名、`lag`、`消费者 N · pending M`、删除按钮），点卡片加载该组 pending 行（消息 ID、消费者、空闲时长、投递次数 + 行内「认领」「XACK」）；「管理/收起」折叠面板收纳新建消费组、消费者名、「读新」「读pending」；组卡/待确认行 Flutter 式 raw 文本行已移除。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，TLS 档案直连 `10.0.2.2:6380`，`stream:orders` / 消费组 `order_consumers`）：
+  - 选 key 后组卡显示 `order_consumers / lag 4 / 消费者 0 · pending 0`；「消费组」页签显示唯一卡片与「共 1 个消费组」；
+  - 管理面板点「读新」→「已读取 4 条新消息」，组卡变 `消费者 1 · pending 4` 并展开 4 条 pending 行（ID/`default · 65ms · 1 次`/认领/XACK）；
+  - 点首行「XACK」→「已确认 1797213068381-0」，该行消失、pending 降为 3；点新首行「认领」→「已认领 … → default」，行变 `0ms · 2 次`；点「读pending」→「已读取 3 条自身 pending」；
+  - 管理面板输入 `audit` 点「建组」→ 组卡新增 `audit`、计数 2、状态「已创建消费组 audit」；点 `audit` 卡片「删除」→「已删除消费组 audit」、卡片与计数恢复为 1；宿主 `redis-cli XGROUP CREATE … audit2` 后点「刷新」→ 卡片出现且顶部摘要更新为 `已加载 4 条 · 2 个消费组`；再从卡片删除 `audit2` 恢复 1 个消费组。
+- 验证：`tools/cj-test.ps1` 新增解析用例通过（reddy_engine 222 通过 / 5 项既有失败与本次无关；reddy_logic 40/40）；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 89. 值视图偏好按键记忆与持久化（2026-12-31）
+
+- **持久化**：新增 `view_pref_store.cj`，读写独立 preferences 文档 `redis_easy_view_prefs / view_prefs.v1`（对齐 ArkTS ViewPreferenceStore）；损坏回落空偏好，不影响打开键详情。
+- **ValueViewer**（`value_viewer.cj`）：持有单一 `ViewPreferences` 实例并记录 `currentKey`，`loadPreferences()` 启动时加载；`setLimits` 重建 `FormatController` 复用同一偏好实例不再丢失；`switchTo(formatId)` 手动切换格式后调用 `rememberKey(currentKey, format)` 并落盘；另提供 `remember(scope)` 与 `forgetKey(key)`。
+- **EntryView**（`entry_view.cj`）：`onAppear` 在 `loadSettings()` 之前调用 `viewer.loadPreferences()`；单键删除成功后 `viewer.forgetKey(被删键)` 清掉残留偏好并落盘。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，TLS 档案直连 `10.0.2.2:6380`，键 `json:config:app` string）：
+  - 默认文本视图 → 切 HEX 显示 `7B 22 61 70 70 …`；返回键列表再重新选同一键 → 仍为 HEX（会话内恢复）；
+  - `aa force-stop` 后重启应用、重新连接并打开同一键 → 仍直接显示 HEX（偏好已持久化加载）。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 90. 智感握姿接线：持久化、授权订阅与栏目镜像（2026-12-31）
+
+- **SDK 现状与方案**：Cangjie SDK 未提供 MultimodalAwarenessKit 绑定，新增 `ui/grip_control.cj` 沿用 `file_picker.cj` 的 ark_interop 方案，通过 JSRuntime 加载系统 `@ohos.multimodalAwareness.motion` 与 `@ohos.abilityAccessCtrl`；`module.json5` 已声明 `ohos.permission.DETECT_GESTURE`（含 reason/usedScene）。
+- **持久化**：`redis_easy_ui / grip.enabled`（Bool，默认 true，对齐 ArkTS GripStore）；开关值同时写入 `AppStorage["smartGripEnabled"]`。
+- **授权/订阅生命周期**：设置页 `aboutToAppear` 读偏好并按需申请 DETECT_GESTURE，授权结果只置模块标志，由设置页 vsync 在普通 UI 帧调用 `motion.on`（规避 Promise 回调作用域内创建 JS 回调导致 31500002）；优先订阅 `holdingHandChanged`，失败回退 `operatingHandChanged`；`aboutToDisappear` 与关闭开关时 `motion.off` 退订并恢复右手默认；JS 回调写模块级握姿状态，设置页 vsync 轮询搬到 `@State gripHand`。
+- **布局联动**：`SettingsPane.build()` 抽出 `contentColumn()`，右手/关闭时 `navColumn + contentColumn`（栏目在左）；左手时 `contentColumn + navColumn`（栏目让到右侧），切换用 220ms Friction 过渡。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，手机模拟器无 holds 传感器事件）：
+  - 首次进入设置页：`DETECT_GESTURE 已授权`（系统直接授权无弹窗）；`holdingHandChanged` 订阅报 31500002，自动回退 `operatingHandChanged` 订阅成功；
+  - 点击开关关闭：开关变灰、旋钮回左；`aa force-stop` 重启后进入设置页仍为关闭且日志无新的授权/订阅请求（开关持久化生效）；
+  - 再次点击开启：重新走授权并订阅成功（新进程日志出现授权+`operatingHandChanged` 订阅成功）；
+  - 镜像布局结构验证：临时让 `currentGripHand()` 返回 `left` 构建截图，确认栏目列完整移到右侧、内容列占满左侧且卡片/按钮位置正确，随后已还原为真实状态（最终代码仍默认右手）。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 91. 全局键盘快捷键与设置「快捷键」「当前窗口」卡片（2026-12-31）
+
+- **EntryView 全局键盘**：根节点（`Column#app-root`）补 `.focusable(true).defaultFocus(true).onKeyEvent(...)`；`onGlobalKey` 用引擎 `shortcutOf(keyCode, ctrl, meta, shift)` 判定动作（Ctrl/Cmd+K 终端、Ctrl/Cmd+F 当前连接的键列表、Ctrl/Cmd+R 刷新键列表、Esc 逐层返回）。
+  - 修饰键：`KeyEvent.metaKey` 按位掩码解码（Ctrl 0x1000/0x2000/0x4000、Meta 0x10000/0x20000/0x40000、Shift 0x1/0x40/0x80），并用 Ctrl/Meta/Shift 键 Down/Up 事件（KeyCode 2072/2073、2076/2077、2047/2048）做兜底。
+  - 浮层保护：`hasOpenModal()` 覆盖确认框/连接弹窗/文件夹弹窗/移动选择器/库选择器/订阅滚轮/消息详情/值页浮层；打开时仅允许 Esc。
+  - Esc 逐层退出统一到 `backOneLayer()`（系统 `onBackPress` 与 Esc 共用）：确认框→连接弹窗→文件夹弹窗→移动选择器→库选择器→订阅滚轮（经 `pubPickerCloseSignal` 通知 `PubSubPane` 关闭）→消息详情→值页浮层→键详情→连接页；Ctrl+R 清空筛选/关闭值页并 `scanFirst()` 重扫。
+- **设置卡片**（`settings_pane.cj`）：常规页底部新增「快捷键」卡片（切换到终端/进入当前连接的键列表/刷新键列表/返回/关闭浮层，右侧等宽键帽 `Ctrl+K`/`Ctrl+F`/`Ctrl+R`/`Esc`）与「当前窗口」卡片（宽度 `N vp`、布局 `breakpointLabel(breakpointOf(widthVp))`、设备 `DeviceInfo.deviceType`）；接收 EntryView `@Prop widthVp`。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`，`uinput -K` 注入 OH KeyCode）：
+  - 设置页滚到底显示快捷键 4 行与当前窗口卡片：`宽度 391 vp`、`布局 单栏`、`设备 phone`；
+  - Esc（2070）：设置页 → 连接页、终端页 → 连接页；
+  - Ctrl+K（2072+K 2027）：连接页 → 终端页；
+  - Ctrl+F（2072+F 2022）：连接后从概览 → 键列表（26 键、树模式）；
+  - Ctrl+R（2072+R 2034）：在键页筛选 `json:config:app` 并打开值页后触发 → 筛选清空、值页关闭、键列表恢复 26 键全量视图。
+- 构建：`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 92. 反馈页 Issue 缓存接入（2026-12-31）
+
+- **引擎序列化**（`engine/src/issue_model.cj`）：新增 `serializeIssues(items)`，按 GitHub REST 原始字段形状输出（含 JSON 转义、labels/html_url），缓存读回复用 `parseIssues`；`engine/src/test/issue_model_test.cj` 新增 `testIssueSerializeRoundTrip` 覆盖普通/引号换行转义往返。
+- **宿主缓存**（`feedback_ctl.cj`）：`FeedbackFetch` 增 `source`（network/cache/none）；新增 `readIssueCache()` / `writeIssueCache()`，读写 preferences `issue_feed.v1` 的 `list` 与 `cachedAt`（毫秒时间戳），`cacheFresh` 30 分钟 TTL；`fetchIssues(force)` 非强制时命中新鲜缓存直接返回（不发 HTTP），网络成功写缓存并标 network，失败保持错误语义；读取/写入异常静默降级不影响主流程。
+- **接线与 UI**：`EntryView` 增 `feedbackSource`（@State），`loadFeedback(force)` 按 `fetchIssues(force)` 分派并回写来源；进入反馈栏目调用 `onLoadFeedback(false)`，点「刷新」调用 `onLoadFeedback(true)`；`SettingsPane.feedbackSection` 仅在 `feedbackSource == "cache"` 时显示「缓存」标签。
+- **Mate 80 Pro Max 手机模拟器实测**（`127.0.0.1:5555`）：
+  - 首次进入「反馈」：实时请求成功显示「测试问题收集1」，标题行无「缓存」标签；
+  - 切回「常规」再进「反馈」：约 1 秒内显示列表并出现「缓存」标签（命中缓存）；
+  - 点「刷新」：强制走网络，完成后「缓存」标签消失、列表保持。
+- 验证：`tools/cj-test.ps1` 新增序列化往返用例通过（reddy_engine 223 通过 / 5 项既有失败与本次无关；reddy_logic 40/40）；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。

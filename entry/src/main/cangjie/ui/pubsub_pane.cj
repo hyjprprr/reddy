@@ -2,8 +2,10 @@
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
+import ohos.arkui.state_management.AppStorage
+import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
 import std.collection.ArrayList
-import reddy_engine.unreadTabLabel
+import reddy_engine.{ConsumerGroup, PendingEntry, unreadTabLabel}
 
 /**
  * 订阅 / Stream 工作台：
@@ -23,6 +25,10 @@ public class PubSubPane {
     /** 滚轮选择器开合：通知外壳隐藏/恢复 dock，避免 dock 压住选择器。 */
     @Prop
     var onKeyPickerChange: (Bool) -> Unit
+    /** 外壳 Esc 关闭滚轮选择器信号。 */
+    @Prop
+    @Watch[onClosePickerSignal]
+    var closePickerSignal: Int64
     @Prop
     @Watch[onModeTabChanged]
     var tab: String
@@ -30,9 +36,9 @@ public class PubSubPane {
     var labels: ArrayList<String>
     @Prop
     var messages: ArrayList<String>
-    /** 未读数走 AppStorage：@Prop 快照不会随父组件更新，角标需要实时刷新。 */
-    @StorageProp["subUnread"]
-    let unreadCount: Int64 = 0
+    /** 未读数由 vsync 轮询 AppStorage 搬运到 @State：@Prop/@StorageProp 在此不触发重建。 */
+    @State
+    var unreadCount: Int64 = 0
     @Prop
     var onOpenMessage: (Int64) -> Unit
     @Prop
@@ -71,11 +77,13 @@ public class PubSubPane {
     @Prop
     var consumerInput: String
     @Prop
-    var pendingId: String
-    @Prop
     var groupStatus: String
     @Prop
-    var groupLines: ArrayList<String>
+    var groups: ArrayList<ConsumerGroup>
+    @Prop
+    var pending: ArrayList<PendingEntry>
+    @Prop
+    var selectedGroup: String
     @Prop
     var pubChannel: String
     @Prop
@@ -115,19 +123,19 @@ public class PubSubPane {
     @Prop
     var onConsumerInput: (String) -> Unit
     @Prop
-    var onPendingId: (String) -> Unit
+    var onSelectGroup: (String) -> Unit
     @Prop
     var onCreateGroup: () -> Unit
     @Prop
     var onRefreshGroups: () -> Unit
     @Prop
-    var onReadGroup: () -> Unit
+    var onDestroyGroup: (String) -> Unit
     @Prop
-    var onLoadPending: () -> Unit
+    var onReadGroup: (Bool) -> Unit
     @Prop
-    var onAckPending: () -> Unit
+    var onAckPending: (String) -> Unit
     @Prop
-    var onClaimPending: () -> Unit
+    var onClaimPending: (String) -> Unit
     @Prop
     var onPubChannel: (String) -> Unit
     @Prop
@@ -139,6 +147,10 @@ public class PubSubPane {
     @State
     @Watch[onChanViewChanged]
     var channelView: String = "subs"
+
+    /** 消费组管理面板（建组 / 消费者 / 读消息）默认收起，组卡常驻。 */
+    @State
+    var manageOpen: Bool = false
 
     /** Stream key 底部滚轮选择器开关（点击“切换”或选择器条打开）。 */
     @State
@@ -161,7 +173,56 @@ public class PubSubPane {
     @State
     var streamPillW: Float64 = 72.0
 
+    private var unreadAnimator: ?AnimatorResult = None
+
+    private func syncUnreadFromStorage(): Unit {
+        match (AppStorage.get<Int64>("subUnread")) {
+            case Some(value) =>
+                if (this.unreadCount != value) {
+                    this.unreadCount = value
+                }
+            case None => ()
+        }
+    }
+
+    private func startUnreadPoll(): Unit {
+        match (this.unreadAnimator) {
+            case Some(_) => return
+            case None => ()
+        }
+        try {
+            let opts = AnimatorOptions(duration: 16, easing: "linear", delay: 0,
+                fill: AnimatorFill.Forwards, direction: AnimatorDirection.Normal, iterations: -1,
+                begin: 0.0, end: 1.0)
+            let anim = getUIContext().createAnimator(opts)
+            anim.onFrame = { _ => this.syncUnreadFromStorage() }
+            anim.play()
+            this.unreadAnimator = Some(anim)
+        } catch (err: Exception) {
+            this.unreadAnimator = None
+        }
+    }
+
+    private func stopUnreadPoll(): Unit {
+        match (this.unreadAnimator) {
+            case Some(anim) =>
+                try {
+                    anim.cancel()
+                } catch (err: Exception) {
+                    ()
+                }
+                this.unreadAnimator = None
+            case None => ()
+        }
+    }
+
+    public func aboutToDisappear(): Unit {
+        this.stopUnreadPoll()
+    }
+
     public func aboutToAppear(): Unit {
+        this.syncUnreadFromStorage()
+        this.startUnreadPoll()
         this.onChannelViewChange(this.channelView)
         this.modePillX = this.pillSlotX(this.modeIndex(), this.modeSlotW())
         this.modePillW = this.modeSlotW()
@@ -240,6 +301,13 @@ public class PubSubPane {
                 this.streamPillW = w })
     }
 
+    func onClosePickerSignal(): Unit {
+        if (this.keyPickerOpen) {
+            this.keyPickerOpen = false
+            this.onKeyPickerChange(false)
+        }
+    }
+
     @Builder
     func modeTab(label: String, mode: String) {
         Text(label)
@@ -287,6 +355,21 @@ public class PubSubPane {
             })
     }
 
+    /** 未读页签独立成无参 @Builder：文本在构建体内求值，随 @State unreadCount 刷新。 */
+    @Builder
+    func unreadTab() {
+        Text(unreadTabLabel(this.unreadCount))
+            .fontSize(fsz(11))
+            .fontColor(if (this.channelView == "messages") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .width(this.chanSlotW())
+            .height(30)
+            .textAlign(TextAlign.Center)
+            .onClick({ _ =>
+                this.channelView = "messages"
+                this.onChannelViewChange("messages")
+            })
+    }
+
     @Builder
     func channelTabs() {
         Row() {
@@ -300,7 +383,7 @@ public class PubSubPane {
                     .offset(x: this.chanPillX, y: 0.0)
                 Row(space: 4.0) {
                 this.channelTab("订阅", "subs")
-                this.channelTab(unreadTabLabel(this.unreadCount), "messages")
+                this.unreadTab()
                     this.channelTab("已发布 (${this.pubReceipts.size})", "published")
                 }
             }
@@ -619,149 +702,220 @@ public class PubSubPane {
     }
 
     @Builder
+    func groupCard(group: ConsumerGroup) {
+        Column() {
+            Row() {
+                Text(group.name)
+                    .fontSize(fsz(12))
+                    .fontFamily("HarmonyOS Sans Mono")
+                    .fontColor(if (this.selectedGroup == group.name) { UI_TOKENS.accent } else { UI_TOKENS.textPrimary })
+                    .maxLines(1)
+                    .textOverflow(TextOverflow.Ellipsis)
+                    .layoutWeight(1)
+                Text("lag " + group.lagText())
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textSecondary)
+            }
+            .width(100.percent)
+            .alignItems(VerticalAlign.Center)
+
+            Row() {
+                Text("消费者 ${group.consumers} · pending ${group.pending}")
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .layoutWeight(1)
+                Text("删除")
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.danger)
+                    .padding(left: 8)
+                    .onClick({ _ => this.onDestroyGroup(group.name) })
+            }
+            .width(100.percent)
+            .margin(top: 4)
+            .alignItems(VerticalAlign.Center)
+
+            if (this.selectedGroup == group.name && this.pending.size > 0) {
+                Column() {
+                    ForEach(this.pending,
+                        itemGenerator: { p: PendingEntry, index: Int64 =>
+                            Row() {
+                                Column() {
+                                    Text(p.id)
+                                        .fontSize(fsz(11))
+                                        .fontFamily("HarmonyOS Sans Mono")
+                                        .fontColor(UI_TOKENS.textPrimary)
+                                    Text(p.consumer + " · " + p.idleText() + " · " + p.deliveries.toString() + " 次")
+                                        .fontSize(fsz(9))
+                                        .fontColor(UI_TOKENS.textTertiary)
+                                        .margin(top: 2)
+                                }
+                                .layoutWeight(1)
+                                .alignItems(HorizontalAlign.Start)
+                                Text("认领")
+                                    .fontSize(fsz(11))
+                                    .fontColor(UI_TOKENS.warn)
+                                    .padding(left: 8)
+                                    .onClick({ _ => this.onClaimPending(p.id) })
+                                Text("XACK")
+                                    .fontSize(fsz(11))
+                                    .fontColor(UI_TOKENS.accent)
+                                    .padding(left: 8)
+                                    .onClick({ _ => this.onAckPending(p.id) })
+                            }
+                            .width(100.percent)
+                            .padding(top: 6, bottom: 6)
+                            .alignItems(VerticalAlign.Center)
+                        },
+                        keyGenerator: { p: PendingEntry, index: Int64 =>
+                            "${p.id}:${p.consumer}:${p.deliveries}:${p.idleMs}"
+                        })
+                }
+                .width(100.percent)
+                .padding(left: 8, right: 8, top: 4, bottom: 4)
+                .margin(top: 6)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                .borderRadius(8)
+                .alignItems(HorizontalAlign.Start)
+            }
+        }
+        .width(100.percent)
+        .padding(left: 12, right: 12, top: 8, bottom: 8)
+        .alignItems(HorizontalAlign.Start)
+        .onClick({ _ => this.onSelectGroup(group.name) })
+    }
+
+    @Builder
     func groupPanel() {
         Column() {
             Row() {
-                TextInput(placeholder: "消费组名称", text: this.groupInput)
+                Text("消费组 (${this.groups.size})")
                     .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .placeholderColor(UI_TOKENS.textTertiary)
-                    .height(34)
+                    .fontColor(UI_TOKENS.textSecondary)
                     .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                    .borderRadius(8)
-                    .onTouch({ event =>
-                        if (event.eventType == TouchType.Down) {
-                            this.onKeyboardActive(true)
-                        }
-                    })
-                    .onFocus({ => this.onKeyboardActive(true) })
-                    .onBlur({ => this.onKeyboardActive(false) })
-                    .onChange({ value => this.onGroupInput(value) })
-                Button("创建")
-                    .fontSize(fsz(11))
-                    .height(34)
-                    .width(56)
-                    .margin(left: 8)
-                    .backgroundColor(UI_TOKENS.accent)
-                    .fontColor(0xFFFFFFFF)
-                    .borderRadius(8)
-                    .onClick({ _ => this.onCreateGroup() })
-            }
-            .width(100.percent)
-            .alignItems(VerticalAlign.Center)
-
-            Row() {
-                TextInput(placeholder: "消费者名称", text: this.consumerInput)
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .placeholderColor(UI_TOKENS.textTertiary)
-                    .height(34)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                    .borderRadius(8)
-                    .onTouch({ event =>
-                        if (event.eventType == TouchType.Down) {
-                            this.onKeyboardActive(true)
-                        }
-                    })
-                    .onFocus({ => this.onKeyboardActive(true) })
-                    .onBlur({ => this.onKeyboardActive(false) })
-                    .onChange({ value => this.onConsumerInput(value) })
-                Button("读取新消息")
-                    .fontSize(fsz(11))
-                    .height(34)
-                    .width(96)
-                    .margin(left: 8)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .fontColor(UI_TOKENS.accent)
-                    .borderRadius(8)
-                    .onClick({ _ => this.onReadGroup() })
-            }
-            .width(100.percent)
-            .margin(top: 8)
-            .alignItems(VerticalAlign.Center)
-
-            Row() {
-                TextInput(placeholder: "消息 ID", text: this.pendingId)
-                    .fontSize(fsz(12))
-                    .fontColor(UI_TOKENS.textPrimary)
-                    .placeholderColor(UI_TOKENS.textTertiary)
-                    .height(34)
-                    .layoutWeight(1)
-                    .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
-                    .borderRadius(8)
-                    .onTouch({ event =>
-                        if (event.eventType == TouchType.Down) {
-                            this.onKeyboardActive(true)
-                        }
-                    })
-                    .onFocus({ => this.onKeyboardActive(true) })
-                    .onBlur({ => this.onKeyboardActive(false) })
-                    .onChange({ value => this.onPendingId(value) })
-                Button("确认")
-                    .fontSize(fsz(11))
-                    .height(34)
-                    .width(64)
-                    .margin(left: 6)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .fontColor(UI_TOKENS.accent)
-                    .borderRadius(8)
-                    .onClick({ _ => this.onAckPending() })
-                Button("认领")
-                    .fontSize(fsz(11))
-                    .height(34)
-                    .width(64)
-                    .margin(left: 6)
-                    .backgroundColor(UI_TOKENS.bgSurface)
-                    .fontColor(UI_TOKENS.accent)
-                    .borderRadius(8)
-                    .onClick({ _ => this.onClaimPending() })
-            }
-            .width(100.percent)
-            .margin(top: 8)
-            .alignItems(VerticalAlign.Center)
-
-            Row() {
-                Text(if (this.groupStatus.size > 0) { this.groupStatus } else { "查看消费组、pending 与 ACK" })
-                    .fontSize(fsz(11))
-                    .fontColor(UI_TOKENS.textTertiary)
-                    .layoutWeight(1)
-                    .maxLines(2)
                 Text("刷新")
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
-                    .padding(left: 8, right: 8)
+                    .padding(left: 12)
                     .onClick({ _ => this.onRefreshGroups() })
-                Text("pending")
+                Text(if (this.manageOpen) { "收起" } else { "管理" })
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
-                    .padding(left: 8)
-                    .onClick({ _ => this.onLoadPending() })
+                    .padding(left: 12)
+                    .onClick({ _ => this.manageOpen = !this.manageOpen })
             }
             .width(100.percent)
-            .margin(top: 10)
+            .padding(left: 12, right: 12, top: 10, bottom: 6)
             .alignItems(VerticalAlign.Center)
+
+            if (this.groupStatus.size > 0) {
+                Text(this.groupStatus)
+                    .fontSize(fsz(10))
+                    .fontColor(UI_TOKENS.textSecondary)
+                    .width(100.percent)
+                    .maxLines(2)
+                    .padding(left: 12, right: 12, bottom: 6)
+            }
+
+            if (this.manageOpen) {
+                Column() {
+                    Row() {
+                        TextInput(placeholder: "新消费组名", text: this.groupInput)
+                            .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
+                            .height(34)
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurface)
+                            .borderRadius(8)
+                            .onTouch({ event =>
+                                if (event.eventType == TouchType.Down) {
+                                    this.onKeyboardActive(true)
+                                }
+                            })
+                            .onFocus({ => this.onKeyboardActive(true) })
+                            .onBlur({ => this.onKeyboardActive(false) })
+                            .onChange({ value => this.onGroupInput(value) })
+                        Text("建组")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.accent)
+                            .padding(left: 8)
+                            .onClick({ _ => this.onCreateGroup() })
+                    }
+                    .width(100.percent)
+                    .padding(left: 12, right: 12, bottom: 6)
+                    .margin(top: 4)
+                    .alignItems(VerticalAlign.Center)
+
+                    Row() {
+                        TextInput(placeholder: "消费者", text: this.consumerInput)
+                            .fontSize(fsz(12))
+                            .fontColor(UI_TOKENS.textPrimary)
+                            .placeholderColor(UI_TOKENS.textTertiary)
+                            .height(34)
+                            .layoutWeight(1)
+                            .backgroundColor(UI_TOKENS.bgSurface)
+                            .borderRadius(8)
+                            .onTouch({ event =>
+                                if (event.eventType == TouchType.Down) {
+                                    this.onKeyboardActive(true)
+                                }
+                            })
+                            .onFocus({ => this.onKeyboardActive(true) })
+                            .onBlur({ => this.onKeyboardActive(false) })
+                            .onChange({ value => this.onConsumerInput(value) })
+                        Text("读新")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.accent)
+                            .padding(left: 8)
+                            .onClick({ _ => this.onReadGroup(true) })
+                        Text("读pending")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.accent)
+                            .padding(left: 8)
+                            .onClick({ _ => this.onReadGroup(false) })
+                    }
+                    .width(100.percent)
+                    .padding(left: 12, right: 12, bottom: 8)
+                    .margin(top: 4)
+                    .alignItems(VerticalAlign.Center)
+                }
+                .width(100.percent)
+                .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
+                .alignItems(HorizontalAlign.Start)
+            }
 
             Scroll() {
                 Column() {
-                    ForEach(this.groupLines,
-                        itemGenerator: { item: String, index: Int64 =>
-                            Text(item)
-                                .fontSize(fsz(11))
-                                .fontColor(UI_TOKENS.textSecondary)
+                    if (this.groups.size == 0) {
+                        Text("暂无消费组，点右上「管理」创建")
+                            .fontSize(fsz(11))
+                            .fontColor(UI_TOKENS.textTertiary)
+                            .width(100.percent)
+                            .textAlign(TextAlign.Center)
+                            .padding(top: 24)
+                    } else {
+                        ForEach(this.groups,
+                            itemGenerator: { g: ConsumerGroup, index: Int64 =>
+                                Column() {
+                                    this.groupCard(g)
+                                    Column()
+                                        .width(100.percent)
+                                        .height(1)
+                                        .backgroundColor(UI_TOKENS.border)
+                                }
                                 .width(100.percent)
-                                .textAlign(TextAlign.Start)
-                                .margin(bottom: 4)
-                        },
-                        keyGenerator: { item: String, index: Int64 => "grp-${index}-${item}" })
+                            },
+                            keyGenerator: { g: ConsumerGroup, index: Int64 =>
+                                "${g.name}:${g.consumers}:${g.pending}:${g.lag}:${this.selectedGroup}:${this.pending.size}"
+                            })
+                    }
                 }
                 .width(100.percent)
                 .alignItems(HorizontalAlign.Start)
             }
             .width(100.percent)
             .layoutWeight(1)
-            .margin(top: 8)
+            .margin(top: 2)
             .align(Alignment.TopStart)
         }
         .width(100.percent)

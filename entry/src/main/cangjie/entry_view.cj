@@ -117,37 +117,6 @@ func statusColor(state: String): Int64 {
     return UI_TOKENS.textTertiary
 }
 
-/** 把 XINFO/XPENDING 的原始嵌套数组文本收成可读行。 */
-func prettyGroupReply(reply: String): ArrayList<String> {
-    let out = ArrayList<String>()
-    var text = reply.replace("Arrays{[Arrays{[", "").replace("Arrays{[", "")
-    text = text.replace("]}]}", "").replace("]}", "").replace("[", "").replace("]", "")
-    text = text.replace("(nil)", "-")
-    let tokens = text.split(", ")
-    if (tokens.size > 0 && tokens[0].trimAscii() == "name") {
-        var i: Int64 = 0
-        while (i + 1 < tokens.size) {
-            let name = tokens[i].trimAscii()
-            let value = tokens[i + 1].trimAscii()
-            if (name.size > 0) {
-                out.add(name + ": " + value)
-            }
-            i = i + 2
-        }
-        return out
-    }
-    if (tokens.size >= 3) {
-        out.add("pending " + tokens[0].trimAscii() + " · min " + tokens[1].trimAscii() +
-            " · max " + tokens[2].trimAscii())
-        return out
-    }
-    let trimmed = text.trimAscii()
-    if (trimmed.size > 0 && trimmed != "NullArrays") {
-        out.add(trimmed)
-    }
-    return out
-}
-
 @Entry
 @Component
 class EntryView {
@@ -407,6 +376,15 @@ class EntryView {
     @State
     var pubPickerOpen: Bool = false
 
+    /** Esc 关闭 PubSubPane 内部滚轮选择器的信号（子组件 @Watch 监听）。 */
+    @State
+    var pubPickerCloseSignal: Int64 = 0
+
+    /** 全局快捷键修饰键兜底状态（部分设备 metaKey 位不全时按 Ctrl/Meta/Shift 键事件跟踪）。 */
+    private var heldCtrl: Bool = false
+    private var heldMeta: Bool = false
+    private var heldShift: Bool = false
+
     /** 键盘高度（vp）；聚焦期间按帧轮询，绕开「窗口回调写不进可观察状态」。 */
     @State
     var keyboardInset: Int64 = 0
@@ -530,13 +508,16 @@ class EntryView {
     var streamConsumerInput: String = "default"
 
     @State
-    var streamPendingId: String = ""
-
-    @State
     var streamGroupStatus: String = ""
 
     @State
-    var streamGroupLines: ArrayList<String> = ArrayList<String>()
+    var streamGroups: ArrayList<ConsumerGroup> = ArrayList<ConsumerGroup>()
+
+    @State
+    var streamPending: ArrayList<PendingEntry> = ArrayList<PendingEntry>()
+
+    @State
+    var streamSelectedGroup: String = ""
 
     @State
     var pubChannel: String = ""
@@ -775,6 +756,10 @@ class EntryView {
     @State
     var feedbackRows: ArrayList<IssueRow> = ArrayList<IssueRow>()
 
+    /** Issue 列表来源：network / cache / none（仅 cache 时显示「缓存」标记）。 */
+    @State
+    var feedbackSource: String = "none"
+
     @State
     var alertText: String = ""
 
@@ -808,8 +793,17 @@ class EntryView {
     private var pendingStreamEntries: Array<StreamEntry> = Array<StreamEntry>()
     private var pendingStreamMore: Bool = false
     private var pendingStreamStatus: String = ""
-    private var pendingGroupReply: String = ""
-    private var pendingGroupLabel: String = ""
+    private var pendingDeletedKey: String = ""
+    private var pendingGroupAction: String = ""
+    private var pendingGroupTarget: String = ""
+    private var pendingGroupConsumer: String = ""
+    private var pendingGroupErr: String = ""
+    private var pendingGroupCount: Int64 = 0
+    private var pendingReadNew: Bool = false
+    private var pendingGroupsOut: ArrayList<ConsumerGroup> = ArrayList<ConsumerGroup>()
+    private var pendingPendingOut: ArrayList<PendingEntry> = ArrayList<PendingEntry>()
+    private var pendingReadOut: Array<StreamEntry> = Array<StreamEntry>()
+    private var followPendingAfterGroups: String = ""
     private var pendingPublishChannel: String = ""
     private var pendingPublishPayload: String = ""
     private var publishLog: ArrayList<PublishReceipt> = ArrayList<PublishReceipt>()
@@ -844,6 +838,7 @@ class EntryView {
     private var feedbackAll: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackItems: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackError: String = ""
+    private var pendingFeedbackSource: String = "none"
     private let keyModel: KeyListModel = KeyListModel()
     private var expandedPaths: Array<String> = Array<String>()
     /** 展开路径的 @State 镜像：@Prop 参数只支持成员表达式，写 expandedList() 只在首帧求值。 */
@@ -1669,9 +1664,46 @@ class EntryView {
 
     /**
      * 系统返回键与屏幕边缘返回手势：按当前层级逐级后退，而不是直接退出前台。
-     * 顺序为「值页浮层 → 值详情 → 连接页」，已在连接页时才放行系统默认退出。
+     * 顺序为「确认框/弹窗/浮窗 → 消息详情 → 值浮层 → 键值详情 → 连接页」，
+     * 已在连接页时才放行系统默认退出。
      */
     public func onBackPress(): Bool {
+        return this.backOneLayer()
+    }
+
+    private func hasOpenModal(): Bool {
+        return this.confirmOpen || this.composingForm || this.folderDialogOpen
+            || this.movePickerOpen || this.dbPickerOpen || this.pubPickerOpen
+            || this.subDetailOpen || this.valueOverlayOpen
+    }
+
+    private func backOneLayer(): Bool {
+        if (this.confirmOpen) {
+            this.resolveConfirm(false)
+            return true
+        }
+        if (this.composingForm) {
+            this.closeConnDialog()
+            return true
+        }
+        if (this.folderDialogOpen) {
+            this.folderDialogOpen = false
+            return true
+        }
+        if (this.movePickerOpen) {
+            this.movePickerOpen = false
+            return true
+        }
+        if (this.dbPickerOpen) {
+            this.dbPickerOpen = false
+            return true
+        }
+        if (this.pubPickerOpen) {
+            this.pubPickerCloseSignal = this.pubPickerCloseSignal + 1
+            this.pubPickerOpen = false
+            this.refreshShellInsets()
+            return true
+        }
         if (this.subDetailOpen) {
             this.subDetailOpen = false
             return true
@@ -1689,6 +1721,73 @@ class EntryView {
             return true
         }
         return false
+    }
+
+    private func metaCtrl(meta: Int32): Bool {
+        return (meta & 0x1000) != 0 || (meta & 0x2000) != 0 || (meta & 0x4000) != 0
+    }
+
+    private func metaMeta(meta: Int32): Bool {
+        return (meta & 0x10000) != 0 || (meta & 0x20000) != 0 || (meta & 0x40000) != 0
+    }
+
+    private func metaShift(meta: Int32): Bool {
+        return (meta & 0x1) != 0 || (meta & 0x40) != 0 || (meta & 0x80) != 0
+    }
+
+    private func trackModifierKeys(event: KeyEvent): Unit {
+        let down = event.keyType == KeyType.Down
+        let up = event.keyType == KeyType.Up
+        if (!down && !up) {
+            return
+        }
+        let code = event.keyCode
+        if (code == 2072 || code == 2073) {
+            this.heldCtrl = down
+        } else if (code == 2076 || code == 2077) {
+            this.heldMeta = down
+        } else if (code == 2047 || code == 2048) {
+            this.heldShift = down
+        }
+    }
+
+    /** 全局快捷键：Ctrl/Cmd+K 终端、Ctrl/Cmd+F 键列表、Ctrl/Cmd+R 刷新键列表、Esc 逐层返回。 */
+    private func onGlobalKey(event: KeyEvent): Unit {
+        this.trackModifierKeys(event)
+        if (event.keyType != KeyType.Down) {
+            return
+        }
+        let ctrl = this.metaCtrl(event.metaKey) || this.heldCtrl
+        let metaDown = this.metaMeta(event.metaKey) || this.heldMeta
+        let shift = this.metaShift(event.metaKey) || this.heldShift
+        let action = shortcutOf(Int64(event.keyCode), ctrl, metaDown, shift)
+        if (action == ACT_NONE) {
+            return
+        }
+        // 浮层打开时 Ctrl+K/F/R 会切走底层页面，只留 Esc 逐层退出。
+        if (this.hasOpenModal() && action != ACT_BACK) {
+            return
+        }
+        if (action == ACT_TERMINAL) {
+            this.selectNav(NAV_CONSOLE)
+        } else if (action == ACT_SEARCH) {
+            if (this.conn.connected) {
+                if (this.selectedKey.size > 0) {
+                    this.clearSelectedKey()
+                }
+                this.openKeys()
+            }
+        } else if (action == ACT_REFRESH) {
+            if (this.conn.connected && this.connTab == "keys"
+                && (this.nav == NAV_KEYS || this.nav == NAV_CONN)) {
+                this.clearSelectedKey()
+                this.scanPattern = ""
+                this.rebuildKeyViews()
+                this.scanFirst()
+            }
+        } else if (action == ACT_BACK) {
+            let _ = this.backOneLayer()
+        }
     }
 
     private func systemDark(): Bool {
@@ -2229,13 +2328,14 @@ class EntryView {
         this.refreshLogView()
     }
 
-    private func loadFeedback(): Unit {
+    private func loadFeedback(force: Bool): Unit {
         this.feedbackLoading = true
         this.feedbackError = ""
         this.submitTask("feedback:load", { =>
-            let fetch = fetchIssues()
+            let fetch = fetchIssues(force)
             this.pendingFeedbackItems = fetch.items
             this.pendingFeedbackError = fetch.error
+            this.pendingFeedbackSource = fetch.source
             return "OK"
         })
     }
@@ -2245,10 +2345,12 @@ class EntryView {
         if (this.pendingFeedbackError.size > 0) {
             this.feedbackError = this.pendingFeedbackError
             this.feedbackRows = ArrayList<IssueRow>()
+            this.feedbackSource = "none"
             this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError)
             return
         }
         this.feedbackError = ""
+        this.feedbackSource = this.pendingFeedbackSource
         this.feedbackAll = this.pendingFeedbackItems
         this.rebuildFeedback()
     }
@@ -2589,6 +2691,10 @@ class EntryView {
         this.streamKeyInput = this.streamSelected
         this.streamRaw = ArrayList<StreamEntry>()
         this.streamLastId = ""
+        this.streamGroups = ArrayList<ConsumerGroup>()
+        this.streamPending = ArrayList<PendingEntry>()
+        this.streamSelectedGroup = ""
+        this.streamGroupStatus = ""
         this.loadStreamPage(false)
     }
 
@@ -2626,6 +2732,9 @@ class EntryView {
         this.rebuildStreamLines()
         this.streamStatus = "已加载 " + this.streamRaw.size.toString() + " 条 · " +
             this.pendingStreamGroupCount.toString() + " 个消费组"
+        if (!this.pendingStreamMore && this.streamGroups.size == 0 && this.streamSelected.size > 0) {
+            this.refreshStreamGroups()
+        }
     }
 
     private func rebuildStreamLines(): Unit {
@@ -2712,41 +2821,248 @@ class EntryView {
         }
     }
 
-    /** 消费组统一入口：所有 XGROUP/XREADGROUP/XPENDING/XACK/XCLAIM 都走这里。 */
-    private func runGroupCommand(args: ArrayList<String>, okLabel: String): Unit {
-        let key = this.streamSelected
+    /** 请求 XINFO GROUPS；action 区分普通刷新与操作后的静默刷新。 */
+    private func requestStreamGroups(action: String): Unit {
         if (!this.conn.connected) {
             this.streamGroupStatus = "未连接"
             return
         }
+        let key = this.streamSelected
         if (key.size == 0) {
             this.streamGroupStatus = "先在时间线里选择一个 stream key"
             return
         }
         this.submitTask("stream:groups", { =>
-            this.pendingGroupLabel = okLabel
-            this.pendingGroupReply = this.conn.executeArrayCommand(args.toArray())
+            let cmd: Array<String> = ["XINFO", "GROUPS", key]
+            let reply = this.conn.runCommandResp(cmd)
+            this.pendingGroupAction = action
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupsOut = ArrayList<ConsumerGroup>()
+            } else {
+                this.pendingGroupErr = ""
+                let out = ArrayList<ConsumerGroup>()
+                for (item in parseConsumerGroups(reply)) {
+                    out.add(item)
+                }
+                this.pendingGroupsOut = out
+            }
             return "OK"
         })
     }
 
-    private func applyGroupReply(): Unit {
-        let label = this.pendingGroupLabel
-        let reply = this.pendingGroupReply
-        if (reply.startsWith("ERR")) {
-            this.streamGroupStatus = reply
-            return
-        }
-        this.streamGroupStatus = label
-        this.streamGroupLines = prettyGroupReply(reply)
+    private func refreshStreamGroups(): Unit {
+        this.requestStreamGroups("groups")
     }
 
-    private func refreshStreamGroups(): Unit {
-        let args = ArrayList<String>()
-        args.add("XINFO")
-        args.add("GROUPS")
-        args.add(this.streamSelected)
-        this.runGroupCommand(args, "已刷新消费组")
+    private func refreshStreamGroupsQuiet(): Unit {
+        this.requestStreamGroups("groups-after")
+    }
+
+    private func streamGroupExists(name: String): Bool {
+        for (g in this.streamGroups) {
+            if (g.name == name) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func selectStreamGroup(name: String): Unit {
+        if (name.size == 0) {
+            return
+        }
+        this.streamSelectedGroup = name
+        this.loadStreamPendingGroup(name)
+    }
+
+    private func loadStreamPendingGroup(group: String): Unit {
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        let key = this.streamSelected
+        if (key.size == 0 || group.size == 0) {
+            this.streamGroupStatus = "请先选择 stream key 与消费组"
+            return
+        }
+        this.submitTask("stream:groups", { =>
+            let cmd: Array<String> = ["XPENDING", key, group, "-", "+", "10"]
+            let reply = this.conn.runCommandResp(cmd)
+            this.pendingGroupAction = "pending"
+            this.pendingGroupTarget = group
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingPendingOut = ArrayList<PendingEntry>()
+            } else {
+                this.pendingGroupErr = ""
+                let out = ArrayList<PendingEntry>()
+                for (item in parsePendingEntries(reply)) {
+                    out.add(item)
+                }
+                this.pendingPendingOut = out
+            }
+            return "OK"
+        })
+    }
+
+    private func groupActionErrorPrefix(action: String): String {
+        if (action == "create") {
+            return "创建失败："
+        }
+        if (action == "destroy") {
+            return "删除失败："
+        }
+        if (action == "ack") {
+            return "确认失败："
+        }
+        if (action == "claim") {
+            return "认领失败："
+        }
+        if (action == "read") {
+            return "读取失败："
+        }
+        if (action == "pending") {
+            return "读取 pending 失败："
+        }
+        return "刷新失败："
+    }
+
+    private func applyGroupReply(): Unit {
+        let action = this.pendingGroupAction
+        if (this.pendingGroupErr.size > 0) {
+            this.streamGroupStatus = this.groupActionErrorPrefix(action) + this.pendingGroupErr
+            return
+        }
+        if (action == "groups" || action == "groups-after") {
+            this.streamGroups = this.pendingGroupsOut
+            this.pendingStreamGroupCount = this.streamGroups.size
+            if (!this.streamGroupExists(this.streamSelectedGroup)) {
+                this.streamSelectedGroup = if (this.streamGroups.size > 0) { this.streamGroups[0].name } else { "" }
+                this.streamPending = ArrayList<PendingEntry>()
+            }
+            if (action == "groups") {
+                this.streamGroupStatus = "共 ${this.streamGroups.size} 个消费组"
+            }
+            if (this.streamSelected.size > 0) {
+                this.streamStatus = "已加载 ${this.streamRaw.size} 条 · ${this.streamGroups.size} 个消费组"
+            }
+            if (this.followPendingAfterGroups.size > 0) {
+                let target = this.followPendingAfterGroups
+                this.followPendingAfterGroups = ""
+                if (this.streamGroupExists(target)) {
+                    this.loadStreamPendingGroup(target)
+                }
+            }
+            return
+        }
+        if (action == "pending") {
+            this.streamPending = this.pendingPendingOut
+            this.streamSelectedGroup = this.pendingGroupTarget
+            return
+        }
+        if (action == "create") {
+            this.streamGroupInput = ""
+            this.streamSelectedGroup = this.pendingGroupTarget
+            this.streamPending = ArrayList<PendingEntry>()
+            this.streamGroupStatus = "已创建消费组 " + this.pendingGroupTarget
+            this.refreshStreamGroupsQuiet()
+            return
+        }
+        if (action == "destroy") {
+            let name = this.pendingGroupTarget
+            this.streamPending = ArrayList<PendingEntry>()
+            this.streamSelectedGroup = ""
+            this.streamGroupStatus = if (this.pendingGroupCount > 0) {
+                "已删除消费组 " + name
+            } else {
+                "消费组不存在：" + name
+            }
+            this.refreshStreamGroupsQuiet()
+            return
+        }
+        if (action == "ack") {
+            this.applyAckPending()
+            return
+        }
+        if (action == "claim") {
+            this.applyClaimPending()
+            return
+        }
+        if (action == "read") {
+            this.applyReadGroup()
+            return
+        }
+    }
+
+    private func applyAckPending(): Unit {
+        let id = this.pendingGroupTarget
+        let removed = this.pendingGroupCount
+        if (removed > 0) {
+            let groupName = this.streamSelectedGroup
+            let nextPending = ArrayList<PendingEntry>()
+            for (p in this.streamPending) {
+                if (p.id != id) {
+                    nextPending.add(p)
+                }
+            }
+            this.streamPending = nextPending
+            let nextGroups = ArrayList<ConsumerGroup>()
+            for (g in this.streamGroups) {
+                if (g.name == groupName) {
+                    let remaining = if (g.pending >= removed) { g.pending - removed } else { 0 }
+                    nextGroups.add(ConsumerGroup(g.name, g.consumers, remaining, g.lag))
+                } else {
+                    nextGroups.add(g)
+                }
+            }
+            this.streamGroups = nextGroups
+        }
+        this.streamGroupStatus = if (removed > 0) { "已确认 " + id } else { "消息不在 pending 列表：" + id }
+    }
+
+    private func applyClaimPending(): Unit {
+        let id = this.pendingGroupTarget
+        let consumer = this.pendingGroupConsumer
+        var found = false
+        let next = ArrayList<PendingEntry>()
+        for (p in this.streamPending) {
+            if (p.id == id) {
+                found = true
+                next.add(PendingEntry(p.id, consumer, 0, p.deliveries + 1))
+            } else {
+                next.add(p)
+            }
+        }
+        if (this.pendingGroupCount > 0) {
+            this.streamPending = next
+            this.streamGroupStatus = "已认领 " + id + " → " + consumer
+        } else if (found) {
+            this.streamGroupStatus = "条目空闲不足 10 秒，未认领"
+        } else {
+            this.streamGroupStatus = "认领完成，条目已不在 pending 列表"
+        }
+    }
+
+    private func applyReadGroup(): Unit {
+        let groupName = this.pendingGroupTarget
+        let read = this.pendingReadOut
+        if (read.size > 0) {
+            let merged = mergeNewEntries(this.streamRaw.toArray(), read)
+            this.streamRaw = ArrayList<StreamEntry>()
+            for (entry in merged) {
+                this.streamRaw.add(entry)
+            }
+            this.rebuildStreamLines()
+        }
+        let kind = if (this.pendingReadNew) { "新消息" } else { "自身 pending" }
+        this.streamGroupStatus = if (read.size > 0) {
+            "已读取 ${read.size} 条" + kind
+        } else {
+            "没有可读取的消息"
+        }
+        this.followPendingAfterGroups = groupName
+        this.refreshStreamGroupsQuiet()
     }
 
     private func createStreamGroup(): Unit {
@@ -2755,88 +3071,177 @@ class EntryView {
             this.streamGroupStatus = "请填写消费组名称"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XGROUP")
-        args.add("CREATE")
-        args.add(this.streamSelected)
-        args.add(group)
-        args.add("$")
-        args.add("MKSTREAM")
-        this.runGroupCommand(args, "已创建消费组 " + group)
+        if (this.streamSelected.size == 0) {
+            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xgroupCreateCommand(key, group))
+            this.pendingGroupAction = "create"
+            this.pendingGroupTarget = group
+            this.pendingGroupErr = if (respIsError(reply)) { respErrorText(reply) } else { "" }
+            this.pendingGroupCount = 0
+            return "OK"
+        })
     }
 
-    private func readStreamGroup(): Unit {
-        let group = this.streamGroupInput.trimAscii()
+    private func destroyStreamGroup(group: String): Unit {
+        if (group.size == 0) {
+            return
+        }
+        if (this.streamSelected.size == 0) {
+            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xgroupDestroyCommand(key, group))
+            this.pendingGroupAction = "destroy"
+            this.pendingGroupTarget = group
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupCount = 0
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingGroupCount = respIntOf(reply)
+            }
+            return "OK"
+        })
+    }
+
+    private func ackStreamPending(id: String): Unit {
+        let group = this.streamSelectedGroup
+        if (group.size == 0 || id.size == 0) {
+            this.streamGroupStatus = "请先选择消费组与消息"
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xackCommand(key, group, id))
+            this.pendingGroupAction = "ack"
+            this.pendingGroupTarget = id
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupCount = 0
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingGroupCount = respIntOf(reply)
+            }
+            return "OK"
+        })
+    }
+
+    private func claimStreamPending(id: String): Unit {
+        let group = this.streamSelectedGroup
+        let consumer = if (this.streamConsumerInput.trimAscii().size > 0) {
+            this.streamConsumerInput.trimAscii()
+        } else {
+            "default"
+        }
+        if (group.size == 0 || id.size == 0) {
+            this.streamGroupStatus = "请先选择消费组与消息"
+            return
+        }
+        let hint = validateConsumerName(consumer)
+        if (hint.size > 0) {
+            this.streamGroupStatus = hint
+            return
+        }
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
+            return
+        }
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        let ids: Array<String> = [id]
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xclaimCommand(key, group, consumer, STREAM_CLAIM_IDLE_MS, ids))
+            this.pendingGroupAction = "claim"
+            this.pendingGroupTarget = id
+            this.pendingGroupConsumer = consumer
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingGroupCount = 0
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingGroupCount = Int64(respItemsOf(reply).size)
+            }
+            return "OK"
+        })
+    }
+
+    private func readStreamGroup(newMessages: Bool): Unit {
+        let group = this.streamSelectedGroup
         let consumer = if (this.streamConsumerInput.trimAscii().size > 0) {
             this.streamConsumerInput.trimAscii()
         } else {
             "default"
         }
         if (group.size == 0) {
-            this.streamGroupStatus = "请填写消费组名称"
+            this.streamGroupStatus = "请先选择消费组"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XREADGROUP")
-        args.add("GROUP")
-        args.add(group)
-        args.add(consumer)
-        args.add("COUNT")
-        args.add("10")
-        args.add("STREAMS")
-        args.add(this.streamSelected)
-        args.add(">")
-        this.runGroupCommand(args, "已读取新消息")
-    }
-
-    private func loadStreamPending(): Unit {
-        let group = this.streamGroupInput.trimAscii()
-        if (group.size == 0) {
-            this.streamGroupStatus = "请填写消费组名称"
+        let hint = validateConsumerName(consumer)
+        if (hint.size > 0) {
+            this.streamGroupStatus = hint
             return
         }
-        let args = ArrayList<String>()
-        args.add("XPENDING")
-        args.add(this.streamSelected)
-        args.add(group)
-        this.runGroupCommand(args, "已刷新 pending")
-    }
-
-    private func ackStreamPending(): Unit {
-        let group = this.streamGroupInput.trimAscii()
-        let id = this.streamPendingId.trimAscii()
-        if (group.size == 0 || id.size == 0) {
-            this.streamGroupStatus = "请填写消费组与消息 ID"
+        if (this.streamSelected.size == 0) {
+            this.streamGroupStatus = "先在时间线里选择一个 stream key"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XACK")
-        args.add(this.streamSelected)
-        args.add(group)
-        args.add(id)
-        this.runGroupCommand(args, "已确认 " + id)
-    }
-
-    private func claimStreamPending(): Unit {
-        let group = this.streamGroupInput.trimAscii()
-        let consumer = if (this.streamConsumerInput.trimAscii().size > 0) {
-            this.streamConsumerInput.trimAscii()
-        } else {
-            "default"
-        }
-        let id = this.streamPendingId.trimAscii()
-        if (group.size == 0 || id.size == 0) {
-            this.streamGroupStatus = "请填写消费组与消息 ID"
+        if (!this.conn.connected) {
+            this.streamGroupStatus = "未连接"
             return
         }
-        let args = ArrayList<String>()
-        args.add("XCLAIM")
-        args.add(this.streamSelected)
-        args.add(group)
-        args.add(consumer)
-        args.add("0")
-        args.add(id)
-        this.runGroupCommand(args, "已认领 " + id)
+        if (this.readOnly) {
+            this.streamGroupStatus = "只读模式不可修改消费组"
+            return
+        }
+        let key = this.streamSelected
+        this.submitTask("stream:groups", { =>
+            let reply = this.conn.runCommandResp(xreadGroupCommand(key, group, consumer, 0, newMessages))
+            this.pendingGroupAction = "read"
+            this.pendingGroupTarget = group
+            this.pendingGroupConsumer = consumer
+            this.pendingReadNew = newMessages
+            if (respIsError(reply)) {
+                this.pendingGroupErr = respErrorText(reply)
+                this.pendingReadOut = Array<StreamEntry>()
+            } else {
+                this.pendingGroupErr = ""
+                this.pendingReadOut = parseStreamReadEntries(reply)
+            }
+            return "OK"
+        })
     }
 
     private func publishMessage(): Unit {
@@ -3248,6 +3653,7 @@ class EntryView {
     }
 
     private func doDeleteKey(key: String): Unit {
+        this.pendingDeletedKey = key
         this.submitTask("keys:delete", { =>
             let args = ArrayList<String>()
             args.add(key)
@@ -3336,6 +3742,8 @@ class EntryView {
             return
         }
         let removed = value.trimAscii()
+        this.viewer.forgetKey(this.pendingDeletedKey)
+        this.pendingDeletedKey = ""
         this.previewNote = if (removed == "1") { "已删除键，正在重扫…" } else { "键已不存在，正在重扫…" }
         this.notify(if (removed == "1") { "已删除键" } else { "键已不存在" })
         this.clearSelectedKey()
@@ -5936,6 +6344,7 @@ class EntryView {
                             this.pubPickerOpen = open
                             this.refreshShellInsets()
                         },
+                        closePickerSignal: this.pubPickerCloseSignal,
                         tab: this.pubTab,
                         labels: this.subLabels,
                         messages: this.subMessages,
@@ -5957,9 +6366,10 @@ class EntryView {
                         streamView: this.streamView,
                         groupInput: this.streamGroupInput,
                         consumerInput: this.streamConsumerInput,
-                        pendingId: this.streamPendingId,
                         groupStatus: this.streamGroupStatus,
-                        groupLines: this.streamGroupLines,
+                        groups: this.streamGroups,
+                        pending: this.streamPending,
+                        selectedGroup: this.streamSelectedGroup,
                         pubChannel: this.pubChannel,
                         pubPayload: this.pubPayload,
                         pubReceipts: this.pubReceipts,
@@ -5979,16 +6389,21 @@ class EntryView {
                         onStreamFields: { value => this.streamFields = value },
                         onXadd: { => this.xaddStream() },
                         onLoadMoreStream: { => this.loadStreamPage(true) },
-                        onStreamView: { view => this.streamView = view },
+                        onStreamView: { view =>
+                            this.streamView = view
+                            if (view == "groups" && this.streamSelected.size > 0 && this.streamGroups.size == 0) {
+                                this.refreshStreamGroups()
+                            }
+                        },
                         onGroupInput: { value => this.streamGroupInput = value },
                         onConsumerInput: { value => this.streamConsumerInput = value },
-                        onPendingId: { value => this.streamPendingId = value },
+                        onSelectGroup: { name => this.selectStreamGroup(name) },
                         onCreateGroup: { => this.createStreamGroup() },
                         onRefreshGroups: { => this.refreshStreamGroups() },
-                        onReadGroup: { => this.readStreamGroup() },
-                        onLoadPending: { => this.loadStreamPending() },
-                        onAckPending: { => this.ackStreamPending() },
-                        onClaimPending: { => this.claimStreamPending() },
+                        onDestroyGroup: { name => this.destroyStreamGroup(name) },
+                        onReadGroup: { newMessages => this.readStreamGroup(newMessages) },
+                        onAckPending: { id => this.ackStreamPending(id) },
+                        onClaimPending: { id => this.claimStreamPending(id) },
                         onPubChannel: { value => this.pubChannel = value },
                         onPubPayload: { value => this.pubPayload = value },
                         onPublish: { => this.publishMessage() })
@@ -6032,6 +6447,7 @@ class EntryView {
                         feedbackLoading: this.feedbackLoading,
                         feedbackError: this.feedbackError,
                         feedbackRows: this.feedbackRows,
+                        feedbackSource: this.feedbackSource,
                         appVersion: this.buildInfo.version,
                         buildTime: this.buildInfo.buildTime,
                         buildId: this.buildInfo.buildId,
@@ -6055,12 +6471,13 @@ class EntryView {
                         onDiagStress: { => this.runStressDemo() },
                         onClearLog: { => this.clearLog() },
                         onRefreshLog: { => this.refreshLogView() },
-                        onLoadFeedback: { => this.loadFeedback() },
+                        onLoadFeedback: { force => this.loadFeedback(force) },
                         onOpenLink: { url => this.openExternalLink(url) },
                         onExportConfig: { => this.exportConfig() },
                         onImportConfig: { raw => this.importConfig(raw) },
                         onClearCredentials: { => this.clearAllCredentials() },
-                        configStatus: this.configStatus)
+                        configStatus: this.configStatus,
+                        widthVp: this.widthVp)
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -6143,6 +6560,11 @@ class EntryView {
             }
             this.applyWidth(area.width.value)
         })
+        // 全局快捷键需要根节点持有焦点，否则未点过任何控件时 Ctrl+K 等无效。
+        .id("app-root")
+        .focusable(true)
+        .defaultFocus(true)
+        .onKeyEvent({ event => this.onGlobalKey(event) })
         .onAppear({ =>
             // 冷启动基线打点：与 "Cangjie runtime started" 的时间差即首帧耗时（8.4）。
             Hilog.info(1, "ReddyCJ", "first frame")
@@ -6150,6 +6572,7 @@ class EntryView {
             this.collapsedGroups = loadCollapsed()
             this.profiles = loadProfiles()
             this.refreshProfileLabels()
+            this.viewer.loadPreferences()
             this.loadSettings()
             this.refreshShellInsets()
             this.reloadHistory()

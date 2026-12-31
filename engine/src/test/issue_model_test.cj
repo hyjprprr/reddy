@@ -80,6 +80,35 @@ func testIssueCacheFreshness(): Unit {
 }
 
 @Test
+func testIssueSerializeRoundTrip(): Unit {
+    let items = parseIssues(ISSUE_SAMPLE)
+    let raw = serializeIssues(items)
+    let restored = parseIssues(raw)
+    @Expect(restored.size, 2)
+    @Expect(restored[0].number, 15)
+    @Expect(restored[0].title, items[0].title)
+    @Expect(restored[0].labels.size, 0)
+    @Expect(restored[1].number, 12)
+    @Expect(restored[1].labels.size, 2)
+    @Expect(restored[1].labels[1], "UI")
+    @Expect(restored[1].comments, 3)
+    @Expect(restored[1].url, items[1].url)
+
+    let weird = IssueItem()
+    weird.number = 7
+    weird.title = "quote \" slash \\ line\n tab\t"
+    weird.state = "open"
+    weird.updatedAt = "2026-12-05T04:05:00Z"
+    weird.labels.add("a\"b")
+    weird.comments = 1
+    weird.url = "https://github.com/hyjprprr/reddy/issues/7"
+    let escaped = parseIssues(serializeIssues([weird]))
+    @Expect(escaped.size, 1)
+    @Expect(escaped[0].title, weird.title)
+    @Expect(escaped[0].labels[0], "a\"b")
+}
+
+@Test
 func testIssueTimeAndFailureReason(): Unit {
     let formatted = formatIssueTime("2026-12-05T04:05:00Z", 0)
     @Expect(formatted, "12-05 04:05")
