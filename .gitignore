@@ -80,10 +80,11 @@ ohpm-cache/
 
 # ---------------------------------------------------------------------
 # OpenSpec / AI 工具链本地配置
-#   openspec/           已入库（规格与变更记录随仓库共享）
+#   openspec/           仅本地保留（规格与变更记录不随仓库共享）
 #   .codebuddy/         `openspec init` 生成的 opsx 命令与 skill（本地）
 #   .codeartsdoer/skills/openspec-*   同上的 CodeArts 版本（本地）
 # ---------------------------------------------------------------------
+/openspec/
 /.codebuddy/
 /.codeartsdoer/skills/openspec-*/
 /.codeartsdoer/skills/ProjectSkillStatus.txt
