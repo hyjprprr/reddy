@@ -309,7 +309,7 @@ public class SettingsPane {
                 let hand = currentGripHand()
                 if (hand != this.gripHand) {
                     let target = hand
-                    getUIContext().animateTo(AnimateParam(duration: 220, curve: Curve.Friction), { =>
+                    getUIContext().animateTo(AnimateParam(duration: 320, curve: Curve.Friction), { =>
                         this.gripHand = target
                     })
                 }
@@ -343,7 +343,7 @@ public class SettingsPane {
             gripRequestPermissionAndSubscribe()
         } else {
             gripUnsubscribeHoldingHand()
-            getUIContext().animateTo(AnimateParam(duration: 220, curve: Curve.Friction), { =>
+            getUIContext().animateTo(AnimateParam(duration: 320, curve: Curve.Friction), { =>
                 this.gripHand = "right"
             })
         }
@@ -696,6 +696,8 @@ public class SettingsPane {
         .width(88)
         .height(100.percent)
         .backgroundColor(UI_TOKENS.bgSurface)
+        // 握姿切换用 offset 补间而非 if 重建子树：右手 0，左手滑到内容区右侧
+        .offset(x: if (this.gripHand == "left") { this.widthVp - 88.0 } else { 0.0 }, y: 0.0)
     }
 
     @Builder
@@ -1714,17 +1716,14 @@ public class SettingsPane {
         .layoutWeight(1)
         .height(100.percent)
         .backgroundColor(UI_TOKENS.bgPage)
+        // 与导航条反向平移，两栏在 animateTo 中平滑互换而非瞬间重建
+        .offset(x: if (this.gripHand == "left") { -88.0 } else { 0.0 }, y: 0.0)
     }
 
     func build() {
         Row() {
-            if (this.gripHand == "left") {
-                this.contentColumn()
-                this.navColumn()
-            } else {
-                this.navColumn()
-                this.contentColumn()
-            }
+            this.navColumn()
+            this.contentColumn()
         }
         .width(100.percent)
         .height(100.percent)

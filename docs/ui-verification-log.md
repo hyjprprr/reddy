@@ -1214,3 +1214,236 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - 切回「常规」再进「反馈」：约 1 秒内显示列表并出现「缓存」标签（命中缓存）；
   - 点「刷新」：强制走网络，完成后「缓存」标签消失、列表保持。
 - 验证：`tools/cj-test.ps1` 新增序列化往返用例通过（reddy_engine 223 通过 / 5 项既有失败与本次无关；reddy_logic 40/40）；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 93. JSON5 注释锚点按出现次序配对与标量列表项支持（2027-01-01）
+
+- **问题**：`keyOfLine` 的 JSON 分支只认 `"key": value`，数组里的标量项（`"a",` / `42,` / `true,`）取不到锚点，整行/行尾注释会掉到文档开头；`injectKeyComments` 对同锚点会一次吃掉所有未使用注释，重复标量值的前置注释全堆到第一项，导致错位。
+- **修复**（`engine/src/format/json5.cj`）：
+  - `KeyComment` 新增 `occurrence`（同一锚点在源文档中的出现序号，从 0 起）；`collectKeyComments` 按行递增每个锚点的序号并随注释记录，`injectKeyComments` 只在该行序号匹配时才落注释（前置与行尾各至多一条，命中即 `break`）。
+  - `keyOfLine` JSON 分支新增标量数组项锚点：排除 `{}`/`[]` 行后，无键值冒号的行去掉尾逗号、去引号作为锚点（与 YAML `- a` 的元素值锚点互通），前置整行注释与行尾注释都能随标量元素跨格式搬运。
+  - 带注释的 JSON5 仍保持原文不重排（设计取舍，避免注释丢失）；演示临时键确认仓库无引用、非代码待办，已在 tasks.md 标注结论。
+- **测试**：`engine/src/test/format_pipeline_test.cj` 新增 `testCommentAnchorsFollowScalarListOccurrence`，覆盖 YAML→JSON 重复标量 `- a # first` / `# before second` / `- a` 与 JSON5→YAML 重复 `"a"` 的前置/行尾注释往返。
+- **校验说明**：本机 `cjpm.exe` 被运行环境拦截（Permission denied），未能执行 `tools/cj-test.ps1`；已用 `cjc` 直接编译 `engine` 全部子包（core/text/format/ports/shell/root）与测试包检查语法/类型（无错误），并核对新增用例的期望输出。
+
+## 94. 修复三栏布局值页自动刷新恒显示「暂停」（2027-01-01）
+
+- **现象**：Pad（TGR-W10，三栏布局）在键子页打开值页，设置里已配自动刷新且未打开编辑，刷新胶囊仍显示「暂停」；展开刷新菜单标题为「自动刷新（已暂停 5s）」。
+- **根因**：
+  1. `tickValueAutoRefresh` 用 `nav == NAV_KEYS` 判断值页可见；三栏布局连接工作区的「键」子页在 `nav == NAV_CONN` + `threeCol` + `connTab == keys` 下直接展示值页，导致每帧都被判为「不在键页」→ `refreshPaused = true`。
+  2. `KeyPane.onModalChanged` 把 `refreshMenuOpen` 也算作浮层并回报 `valueOverlayOpen`，展开刷新菜单自身就会暂停自动刷新，标题显示「已暂停」。
+- **修复**：
+  - `entry_view.cj`：新增 `showingKeyPane()`（连接且 `connTab == keys`，且 `nav == NAV_KEYS` 或 `nav == NAV_CONN && threeCol`）替代 `nav != NAV_KEYS` 判定；新增 `valueDraftOpen`，自动刷新只受编辑/查看这类持有草稿的浮层暂停。
+  - `key_pane.cj`：`onModalChanged` 拆分两条回报——`onOverlayState` 仍含编辑/查看/刷新菜单（系统返回逐层关闭与快捷键保护不变），新增 `onDraftState` 只回报 `editOpen || inspectOpen`。
+- **设备验证**（Pad `192.168.31.50:37655`，arm64 重新构建安装，连接 `192.168.31.66:6380` TLS）：
+  - 进入「键」子页并停留在值页（刷新间隔 5s）：胶囊显示倒计时 `5s → 4s …`；展开刷新菜单标题为「自动刷新（倒计时 4s）」，不再出现「暂停」；收起菜单后恢复倒计时。
+  - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过；`install -r` 后启动正常。
+
+## 95. XML 与 JWT 值页语法高亮（2027-01-01）
+
+- **问题**：值页里 XML 走 `textRichLines`，整篇单色，仅有行号；JWT 把载荷展平成 `label = value` 的 `previewBody` 纯文本，也没有着色，头段/签名都没有视图。
+- **实现**（新增 `engine/src/format/markup_rich.cj`，均输出 `RichLine + RichSegment`，不改 UI 渲染管线）：
+  - `xmlRichLines`：逐行词法着色——标签名 / 处理指令目标 `R_KEY`，属性名 `R_NUMBER`，属性值（含引号） `R_STRING`，`<`/`>`/`</`/`/>`/`=`/`<?`/`?>`、CDATA 标记 `R_PUNCT`，文本节点 `R_TEXT`，注释 / DOCTYPE `R_COMMENT`；`<!-- -->` 与 `<![CDATA[ ]]>` 用状态机支持跨行。
+  - `jwtRichLines`：Header / Payload / Signature 三段分色（accent / success / warn），Header 与 Payload 分别 base64url 解码后复用 `jsonRichLines` 做 JSON 语法着色（字段名 accent、字符串绿、数字橙、布尔红），路径加 `hdr:` / `pay:` 前缀避免折叠路径冲突；Signature 单独一行展示并标注未校验。
+  - `formatter.cj`：`F_XML` 分支改用 `xmlRichLines`；`F_JWT` 分支在保留 `rows` 的同时填充 `lines = jwtRichLines(...)`。
+- **测试**：新增 `engine/src/test/markup_rich_test.cj`（XML 标签/属性/引号值/注释/CDATA/跨行注释角色断言 + JWT 头载荷 JSON 着色与签名断言）；用 `cjc` 手工编译 engine 各子包与测试包类型检查通过（本机 `cjpm` 仍被环境拦截未跑 `tools/cj-test.ps1`）。
+- **Pad 实测**（`192.168.31.50:37655`，arm64 重新构建安装，TLS 连接 `192.168.31.66:6380`）：
+  - `config:catalog.xml`：默认格式 XML（探测 97%），标签名蓝色、属性名橙色、属性值绿色、注释/文本分层可见；
+  - `token:jwt`：默认格式 JWT（探测 95%），Header 段粉色 + JSON 两行着色、Payload 段绿色 + 嵌套 `roles` 数组/数字着色、Signature 段橙色。
+  - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过。
+
+## 96. 订阅发布 / Stream 追加按钮点击反馈（2027-01-01）
+
+- **现象**：用户反馈 Stream「追加」/频道「发布」点击后"毫无反应"。Pad 复测确认功能链路本身是通的：按钮点击、校验、XADD/PUBLISH 都执行；"无反应"的感知来自两处：
+  1. 校验失败（未填字段 / 未选 key）只把提示写在**值区顶部**的状态行，按钮在页面底部，键盘弹起或滚动时完全看不到；
+  2. 键盘弹起时底部操作行会抬到键盘上方（实测追加按钮从 y1650 抬到 y857），但用户按惯性点原位置那一下落在键盘上，看起来就是没反应。
+- **修复**（`entry_view.cj`）：XADD 与 PUBLISH 全链路补 toast——校验失败、执行失败、成功（「已追加 stream:orders → <id>」「已发布到 <channel>，N 个订阅端」）三路都有即时提示，与连接页操作反馈一致。
+- **Pad 实测**：空字段点「追加」→ 按钮正上方弹出 toast「请填写 stream key」，顶部状态行同步；键盘弹起时操作行正常抬升，点击抬升后的按钮可正常追加（此前已验证时间线 8→9→10 条）。
+- 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过并已覆盖安装到 Pad。
+
+## 97. 订阅消息流与 Stream 时间线倒序展示（2027-01-01）
+
+- **需求**：频道「消息流」与 Stream「时间线」的最新一条要始终在可视范围内；如自动滚动不易做，采用倒序（最新在最上）。
+- **实现**（`entry_view.cj`）：两处列表改为「最新在最上」——
+  - `rebuildSubMessages`：过滤后的 `subLog` 从尾部向前装配 `subMessages/subMessageTitles/subMessageMetas/subMessageBodies`（四组数组同下标，详情浮层不受影响）；
+  - `rebuildStreamLines`：`streamRaw` 按 entry ID（`毫秒-序号` 数值比较）从新到旧排序后输出，`streamEntryNewerFirst/streamIdParts` 为新增文件级辅助；定时跟随追进来的新条目重建时自然落在顶部。
+- **Pad 实测**（`192.168.31.50:37655`，TLS 6380）：
+  - Stream：重新选择 `stream:orders` 后时间线 12 条，最新 `1798790000000-1` 在第一行，其后按 ID 递减；
+  - 频道：订阅 `padch` 后宿主连发 3 条，「消息流」第一行为 `third-最新`、第二行 `second-消息`，新消息到达即出现在顶部。
+  - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过（补 `import std.convert.Parsable`）。
+
+## 98. dock / header 毛玻璃与 dock 沉浸光感（2027-01-01）
+
+- **探索结论**：官方沉浸光感 `uiMaterial.ImmersiveMaterial` 不适用于自绘 dock/顶栏，仓颉绑定亦无 `systemMaterial`；改用仓颉已有的 `backdropBlur` / `linearGradient` / `Canvas` 自研，参照参考版 `ShellParts.ets` 的透镜配方（上亮下暗渐变 + `backdropBlur(18)` + 描边 + 投影 + `clip(true)`）。
+- **实现**：
+  - `theme_tokens.cj`：新增 `glassLume` / `glassBody` / `glassShade` / `glassHeader` / `glassGlow` 深浅玻璃语义 token。
+  - `entry_view.cj`：
+    - dock 胶囊改透镜渐变 + `backdropBlur(18)` + 描边/投影/`clip(true)`，内容本就延伸到胶囊下方，滚动文字被真实磨糊；
+    - 顶栏 48vp 走 `headerGlassColors()`（从 `bgSurface` 平滑过渡）+ `backdropBlur(14)`；系统状态栏区域保持 `backgroundColor(UI_TOKENS.bgSurface)`，与 `applyStatusBarContent` 严格同色；
+    - dock 沉浸光感：`Canvas` 6 层同心圆 + `globalAlpha`（外层白高光、内层主题蓝核），`TouchObject.screenX/Y` 减 `ComponentUtils.getRectangleById("reddy-glass-dock").screenOffset` 换算胶囊局部坐标，抬手复用 `ensureTick/drainTasks` 逐帧渐隐，空闲停掉 animator。
+- **踩坑与规避**：
+  - 仓颉 Canvas 绑定把 `createRadialGradient` 的透明色标 `0x00000000` 渲染成不透明黑（实测光斑外圈糊出黑块），改用同心圆 + `globalAlpha` 规避；
+  - `CanvasRenderingContext2D(None)` 存在 `None` 歧义，需 `CanvasRenderingContext2D(RenderingContextSettings(antialias: true))`；`ComponentUtils.getRectangleById` 与 `TouchObject.screenX/Y` 为仓颉实际可用名称。
+- **用户反馈闭环**：第一版把玻璃渐变铺到系统状态栏，导致状态栏背景与 app 不一致；改为状态栏保持 `bgSurface` 实色、仅顶栏 48vp 走玻璃并从 `bgSurface` 起步，重测深浅主题均无断层。
+- **真机验证**（`tools/build-abi.ps1 -Abi arm64-v8a` 通过，Pad `192.168.31.50:37655` + 手机 `192.168.31.208:42617`）：
+  - 手机深色/浅色窄屏：dock 胶囊半透玻璃、身后内容透出被磨糊，触按「订阅」出现跟随柔光且裁在圆角内，无黑块；状态栏与顶栏同色无断层；
+  - Pad 深色三栏：顶栏与状态栏过渡连续，dock 隐藏逻辑与三栏布局不受影响。
+- **OpenSpec**：`2027-01-01-dock-header-glass` 已归档，`cangjie-ui-visual` 与 `cangjie-shell-model` 主规格同步，`openspec validate --specs` 13/13 通过。
+
+## 99. dock 跟手圆形放大镜与面团交互（2027-01-01）
+
+- **用户反馈**：上一版径向光圈太明显、tab 触发生硬「闪过去」；要求滑过 tab 时该区域圆润隆起、浅高光、图标字体放大，松手自动切换；改用放大镜效果，直径可大于 dock 高度、整个盖在 dock 上、周边模糊且逐帧跟手。
+- **实现**：
+  - `theme_tokens.cj`：新增 `lensLume` / `lensShade` / `lensRim` / `lensHalo` 深浅语义 token。
+  - `entry_view.cj`：
+    - `DockLens` 独立 `@Component`：Canvas 像素级绘制 76vp 正圆镜片（大于 60vp dock 高度），6 层同心圆做边缘羽化、上沿浅高光圆、细描边；作为胶囊的兄弟浮层盖在 dock 上，不受胶囊 `clip(true)` 裁剪；贴图一次绘制，Move 阶段只移动位置以保证跟手流畅。
+    - `updateDockLens` 逐帧跟手：Down/Move 直接按 `TouchObject.screenX` 换算镜片中心，不吸附、不缓动；`kneadDock` 按槽位 120ms EaseOut 驱动 tab 隆起（52→56vp）、浅洗与图标 18→21 / 字号 10→11。
+    - 抬手/取消 `dismissDockLens` 140ms 淡出，Up 时按抬手坐标 `dockSlotAt` 自动 `selectNav`；`onPageTouch` 在 dock 起手时豁免，避免横滑切页打架。
+    - 触摸监听挂在外层 Stack，避免浮层镜片拦截胶囊事件。
+- **仓颉绑定坑（重要）**：`Column` / `Stack` 的 `borderRadius` 在叠加 `linearGradient`、`backdropBlur`、`border` 等组合时裁切失效，背景仍画成方块；改用 Canvas `arc` 绘制正圆后彻底解决。
+- **真机验证**（`tools/build-abi.ps1 -Abi arm64-v8a` 通过，手机 `192.168.31.208:42617`）：深色主题长按与拖动抓拍确认镜片正圆、直径超出胶囊上下、周边羽化无光圈、逐帧跟随手指、触及 tab 图标文字放大，松手切到目标页且回落干净。
+
+## 100. dock 真光学放大镜定稿（2027-01-01，覆盖 §99 交互形态）
+
+- **用户反馈**：§99 是「局部字体变大 + 76vp 小圆镜片」，不像放大镜；要求镜头内容是对镜头下画面直接缩放约 130% 的真实镜像，直径再扩大 50%（避免手指盖住镜头），镜边加高光、羽化与内部折射，且镜头可在 dock 可见区域内上下左右自由移动。
+- **最终实现**（`entry_view.cj` / `theme_tokens.cj`）：
+  - `DockLens` 独立 `@Component`：直径 114vp（较 76vp 扩大 50%）作为胶囊兄弟浮层，CSS 圆形裁剪容器内渲染一份 **1.3x 缩放的 dock 内容副本**（`NavGlyph` 23、字号 13），按触点做反向平移 `offset = half - 1.3 * touch`，使镜心精确对准手指下的内容；`Stack(alignContent: Alignment.TopStart)` 保证副本 offset 以左上角为基准。
+  - 底层 `dockItem` 恢复原始 52vp / 18 图标 / 10 字号，不再做假放大；抬起时按 `dockSlotAt` 自动 `selectNav`。
+  - 边缘光学由 Canvas 144×144 绘制：8 层同心圆外部羽化、4 层内缘暗折射环 + 亮折射带、冷暖双弧轻微色散、上沿主高光弧/下沿弱反光弧及细镜边。
+  - 触点范围 clamp 到 dock 可见矩形 `[0,W]×[0,H]`，逐帧直接赋值不做吸附/缓动。
+- **关键绑定坑（真机实测确认）**：
+  - `ComponentUtils.getRectangleById` 返回 px，必须经 `densityPixels` 换算为 vp；仓颉 `TouchObject.screenX/Y` 实测已是 vp，二者同口径直接相减（多除一次 density 会把触点判出界）。`captureDockRect` 失败时按 75% 宽居中胶囊兜底。
+  - `Stack` 默认居中对齐会让超出父容器宽度的 1.3x 副本额外偏移半宽，必须 `alignContent: Alignment.TopStart`。
+  - `Column/Stack` 的 `borderRadius` 与 `linearGradient/backdropBlur/border` 组合时裁切失效；圆形本体用 `Stack + borderRadius + clip(true)` 裁子组件、光学边用 Canvas `arc` 绘制。
+- **真机验证**（手机 `192.168.31.208:42617` 深色主题，114vp 定稿包）：中心 (660,2653) 镜心显示「终端/订阅」交界 1.3x 放大；左上 (306,2540) 镜心显示「连接」放大且镜片超出胶囊上沿；右下 (1014,2670) 镜心显示「设置」放大；镜边折射环、高光弧与羽化清晰，无硬光圈。Pad 与手机均已安装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 101. 放大镜边缘折射打磨（2027-01-01）
+
+- **用户反馈**：§100 的镜边仍「没有折射效果」，此前内缘暗环用整圆低透明填充（alpha 0.16）在深色底上对比不足。
+- **改动**（`entry_view.cj` `DockLens.paintHalo`）：抽出 `strokeArc` 辅助，把内缘改写为只描边、不涂暗镜心的 0~12vp 厚玻璃折射带：
+  - 全周五层梯度：外亮镜边 → 暗沟（0.45）→ 折射亮带（0.24）→ 内暗带（0.22）→ 内柔光（0.14）；
+  - 方向性弯折：上沿 6vp 宽亮折射带 + 白色高光核，下沿 6vp 暗折射 + 外侧弱反光，左右侧弧形反射；
+  - 冷暖双弧色散：沿内缘错开 1.4vp 的蓝（0xFF6B9BFF）与暖（0xFFF5A623）细弧，上下沿各一组；
+  - 外部羽化 alpha 收敛（峰值 0.09），避免外扩成光圈。
+- **真机验证**：arm64 构建通过，手机深色主题长按抓拍确认上沿高光/色散、下沿暗折射与左右弧面层次清晰，镜心镜像不受遮挡。Pad 与手机已装最新包。未执行 git commit / push。
+
+## 102. dock 放大镜真折射落地（2027-01-01，覆盖 §101 前景弧方案）
+
+- **用户反馈**：§101 的圆弧只是前景，镜片下被放大的内容并未折射扭曲；要求真正让背景内容弯曲，并先调研资料。
+- **调研结论**：
+  - HarmonyOS API 22+ 官方 `Magnifier`（`UIContext.getMagnifier().bind/show/unbind`）样式/尺寸/倍率不可配，且仓颉 SDK 无绑定；ArkTS `uiEffect` / OpenHarmony `graphics_effect` GLSL 放大镜亦无法在仓颉直接调用。
+  - 标准径向畸变模型（Brown-Conrady / Apple MDLCamera）：`r' = r * (1 + k1*r² + k2*r⁴)`，配合 RGB 分通道不同 k 产生色散。
+- **仓颉绑定实测限制（关键留痕）**：
+  - `CanvasRenderingContext2D.putImageData` / `getImageData` 写入与读回均无效（读回全 0）；同一帧先绘后读 `getPixelMap + readPixels` 也读不到刚绘制内容。
+  - `window.snapshot()` 在本机返回 1260×465（stride 5280），与 `ComponentUtils.getRectangleById` 的全屏 px 坐标（dock y≈2518）不匹配，取不到 dock 行像素。
+  - `ImageData.data` 与仓颉 `Array` 是 struct 值语义，不能直接修改 `img.data` 副本；`for (ch in String)` 按 UTF-8 字节迭代，不能用它逐字符画中文。
+- **最终实现**（`entry_view.cj` `DockLens`）：改用矢量级径向折射，完全绕开坏掉的 ImageData/snapshot 读回链路：
+  - `lensWarp(dx, dy, rPx)`：按归一化半径平方 `q` 计算 `k = 1 - 0.16*e²`（`q>0.28` 起效），边缘把内容向内压缩，直笔画靠近镜边时真实弯折；
+  - `refractSeg` 把每条图标线段细分 8 段逐点映射，圆弧细分 12~16 段；`drawIconSeg` 叠蓝/暖双色 ±0.8vp 错位色散 + 主色；
+  - 文字整词经 `lensWarp` 定位（整串绘制以避开 UTF-8 字节迭代坑）；底色圆遮住底层 dock 避免重影；
+  - 前景 `paintHalo` 只保留克制的外羽化、细镜边与上沿高光弧；触点在 dock 可见矩形内四向跟手、松手按槽位切换。
+- **真机验证**：arm64 构建通过，手机深色主题中心 (660,2653) 与左上 (306,2540) 抓拍确认「终端 / 订阅」「连接」图标笔画与文字在镜边明显弯折、有轻微色散、几何与羽化正常；Pad 与手机均已安装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 103. dock 放大镜真实窗口像素折射定稿（2027-01-01，覆盖 §102 矢量假图标方案）
+
+- **用户反馈**：§102 用 Canvas 手绘图标冒充镜头内容，导致「设置」齿轮只有 4 齿、「订阅」波浪只剩一边且朝上；且镜内只能看到 dock 内容，看不到 dock 边缘与窗口其他区域；折射应只在镜头边缘，而非整镜变形。
+- **关键突破（推翻此前结论）**：实测 `window.snapshot()` 在真机上返回**完整 1320×2848 全屏像素**（stride 5280、`Rgba8888`、density 3.375，与 `getWindowProperties().windowRect` 一致）。此前误判为 1260×465 拿不到 dock 行，真正原因是 `Region.size` 属性修改未生效——必须直接构造 `Region(ImgSize(Int32(rh), Int32(rw)), rx, ry)`（`image.Size` 的 init 顺序为 `(height, width)`）。
+- **最终实现**（`entry_view.cj`）：
+  - Down 瞬间抓一次 `window.snapshot()`，按 dock 几何 ±80vp 裁出真实窗口像素缓存（此刻镜片尚未显示，绝不自拍）；Move 全程零截屏，只对 144vp 圆形缓冲做 CPU 双线性重映射。
+  - 中心 `1/1.3` 采样保持 1.3x 原样不畸变；仅 `q > 0.61`（外缘约 8vp）起按 R/G/B 不同系数 `0.10/0.14/0.19 * e²` 外拉采样点，把更多外围画面压缩进镜边并自然色散。
+  - `createPixelMap(out, InitializationOptions(...)) + drawImage` 呈现（绕开坏掉的 `putImageData`）；快照不可用时降级为同源声明式 dock 镜像。
+  - 前景 Canvas 只留外羽化、细镜边、上沿高光弧与外缘 2~8vp 微弱冷暖色散弧。
+- **绑定坑留痕**：`window.snapshot` 的 `getImageInfo().pixelFormat` 虽报 `Rgba8888`，`readPixels` 字节实测为 **BGRA**（首像素 `31,25,22` 对应底色 `0xFF171A20` 的 R/B 反转），采样需 `rb = 2 - ch` 交换 R/B。
+- **真机验证**：arm64 构建通过，手机深/浅主题中心与左上触点抓拍确认：齿轮 8 齿、订阅双波纹、连接双箭头全部为真实内容；镜心 1.3x 原样，外缘轻微压缩色散；镜片同时包含 dock 胶囊上下边缘、上方页面内容（如「频道」输入栏下沿）与下方手势区。Pad 与手机均已安装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 104. 智感握姿左右栏切换过渡动画（2027-01-01）
+
+- **用户反馈**：智感握姿能按持握手切换设置页左右栏，但切换瞬间硬跳、没有过渡动画。
+- **根因**：`settings_pane.cj` 的 `build()` 用 `if (this.gripHand == "left")` 分支交换 `navColumn()` 与 `contentColumn()` 子树顺序，`animateTo` 无法对「if 节点销毁重建」做位置补间，虽有 220ms Friction 仍表现为瞬切。
+- **改动**（`settings_pane.cj`）：
+  - `build()` 固定为 `Row { navColumn(); contentColumn() }`，不再按握姿重建子树；
+  - `navColumn()` 末尾加 `.offset(x: if (this.gripHand == "left") { this.widthVp - 88.0 } else { 0.0 }, y: 0.0)`；
+  - `contentColumn()` 末尾加 `.offset(x: if (this.gripHand == "left") { -88.0 } else { 0.0 }, y: 0.0)`；
+  - 握姿轮询与开关复位处的 `animateTo` 统一调为 `320ms / Curve.Friction`，两栏像抽屉一样反向平滑对滑并带轻微弹性。
+- **真机验证**：arm64 构建通过，手机设置页右手布局正常，最新包已装手机与 Pad。左手状态由设备握持事件触发，布局换算为 `[W-88,W]` 与 `[0,W-88]`，无重叠。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 105. dock 边缘逆时针流动高光（2027-01-01）
+
+- **用户反馈**：dock 正常显示时，边缘要有一小段渐变高光沿边缘逆时针慢慢流动，且高光处要把 dock 阴影与边框内的部分像素也点亮。
+- **实现**（`entry_view.cj`）：
+  - 复用已有 vsync 滴答（`ensureTick`/`drainTasks`）：dock 可见且无输入聚焦时每帧推进 `dockFlowPhase += 0.0012`（约 14 秒一圈），隐藏或键盘弹起即停掉滴答。
+  - `dockEdgePoint` 参数化 75% 宽 × 60vp、圆角 30 的胶囊周长（上直线→右半圆→下直线→左半圆，t 递增为视觉顺时针）；`head = (1 - phase) * perimeter` 递减，驱动约 15% 周长的渐变彗尾沿边缘**逆时针**游走。
+  - `paintDockFlow` 在胶囊的兄弟浮层 Canvas（宽 `dockW + 48`、高 108，不受胶囊 `clip(true)` 裁剪）上把高光分成 26 片，每片叠 4 层纯色圆（避开 Canvas 透明渐变色标渲染成黑的绑定坑）：外扩 4vp 柔光点亮阴影 → 边缘外沿高光 → 内缩 3.2vp 主题蓝微亮点亮边框内像素 → 1.5vp 亮核；权重头端渐入、尾端二次衰减，不做整圈发光。
+- **真机验证**：arm64 构建通过；手机间隔 4 秒两帧抓拍确认高光由左下圆弧移至下沿偏右（逆时针方向），阴影与边框内侧局部同步点亮，效果克制不刺眼。Pad 与手机已装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 106. dock 边缘高光收进胶囊并收窄提亮（2027-01-01，调整 §105）
+
+- **用户反馈**：高光不该靠兄弟浮层，直接加到胶囊上；光效太宽、还不够亮。
+- **改动**（`entry_view.cj`）：
+  - Canvas 从胶囊兄弟浮层移入 `reddy-glass-dock` 胶囊 Stack 内部（Row 之后），尺寸 `100.percent × 100.percent`，受胶囊 `clip(true)` 裁切，不再外溢。
+  - `paintDockFlow` 的 `pad` 从 24vp 归零，路径直接贴合胶囊内缘；高光段长 15% → 12%，片数 26 → 24；四层半径/位移收窄（外侧 11/4.8/4.4/1.5vp → 内侧 4.2/2.0/1.9/0.85vp）。
+  - 亮度提升：亮核与内沿亮带改用纯白 `0xFFFFFFFF`（alpha 0.85 / 0.34），内缘柔光 `lensLume` 0.22，主题蓝内点亮 `accent` 0.36，摆脱此前半透 `lensLume` 只有 18% 不透明度导致的发灰问题。
+- **真机验证**：arm64 构建通过；手机间隔 4 秒两帧抓拍确认高光由左下圆弧沿下沿逆时针移动、窄而亮、严格裁在胶囊内。Pad 与手机已装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 107. 滑动 dock 触发 crash 的定位与修复（2027-01-01）
+
+- **现象**：连续滑动 dock 时 app 崩溃；真机压力复现抓到 `MAPPER_SRV AllocMem failed, ec = -6`、`GRALLOC alloc mem failed`、`OHOS::RS SubmitCanvasPreAllocatedBuffer faild ... uiContext ptr is nullptr` 与 `Node destroyed`，并伴随 `CANGJIE-RUNTIME` 每 0.2 秒一次高频 GC。
+- **根因（三重叠加）**：
+  1. `DockLens.build()` 用 `ForEach(["${touchX}-${touchY}-${dockSnapVersion}"])` 动态 key，Move 每帧销毁重建 Canvas 节点并复用同一个 `refractCtx`，造成 RS 节点生命周期错乱与 `uiContext ptr nullptr`；
+  2. `if (this.active)` 在每次 Down/Up 反复挂载/卸载两块 Canvas，进一步放大节点销毁；
+  3. `window.snapshot()` 的 PixelMap 与 `paintRefract` 每帧 `createPixelMap` 的 PixelMap 均未 `release()`，快照区域 pad 80vp 每次分配约 4.4MB，图形内存堆积触发 ENOMEM。
+- **修复**（`entry_view.cj`）：
+  - `DockLens` 两块 Canvas 常驻，显隐改 `.opacity(if (active) ...)`；用 `@Prop @Watch[onLensChanged]` 在触点/激活变化时重绘同一 Canvas，禁止动态 ForEach key 与 `if` 条件挂载 Canvas。
+  - `captureDockSnapshot` 与 `paintRefract` 的 PixelMap 全部 `try/finally { pm.release() }`；`win.snapshot()` 本身也纳入 try 捕获；快照 pad 80→48vp，内存约减半。
+  - 边缘流动高光 Canvas 提交从每帧降为 15fps（每 4 帧一次），片数 24→18。
+- **反例留痕**：尝试复用单个 PixelMap + `pm.writePixels` 以省去每帧创建，24 次连续滑动直接导致进程消失——仓颉 `writePixels` 复用链路不可靠，已回退为每帧 `createPixelMap + drawImage + finally release`。
+- **验证**：`tools/build-abi.ps1 -Abi arm64-v8a` 通过；手机 20 次连续快速来回滑动后 pid 不变（62718 → 62718），放大镜真像素折射与边缘色散正常。最新包已装手机。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 108. 镜内高光同步与高光速度按墙钟计时修正（2027-01-01）
+
+- **用户反馈**：滑动 dock 时镜头里看不到边缘流动高光（即便高光移到镜头区域），且感觉高光移动过快。
+- **根因**：
+  1. 高光 Canvas 画在胶囊内、镜片是其上的兄弟浮层，且镜内像素来自 Down 瞬间冻结的窗口快照，实时高光既被遮住也不会进缓存；
+  2. 相位增量按帧累加（`+0.0012` / `+0.0024` 每 N 帧），但该设备 Animator `onFrame` 实测约 240fps，导致相位每秒涨 0.288，一圈仅约 3.5 秒，比预期 14 秒快 4 倍；
+  3. 镜内叠加的 `flowDot` 原先要求整颗光点完整落在镜片圆内，而高光贴胶囊边缘、镜心在胶囊中线，可见窗口过窄。
+- **修复**（`entry_view.cj`）：
+  - 抽出 `paintFlowOnCanvas` 通用绘制：同一套 18 片四层高光既画到胶囊 Canvas（`clear=true`、1.0x），也按 1.3x 映射叠加进共享的 `dockLensRefractCtx`（`clear=false`、alpha ×1.35），镜心对准触点；`flowDot` 改为「中心落在镜片内即绘制、半径按到圆边余量收缩」，不溢出圆外。
+  - 边缘流动高光相位改**按墙钟时间推进**：`dockFlowPhase += dtMs / 14000`，每 33ms 提交一次（约 30fps），与屏幕刷新率解耦，恒定约 14 秒一圈；dock 隐藏或输入聚焦时复位计时并停掉滴答。
+- **验证**：arm64 构建通过；诊断日志确认镜内高光绘制点数在相位经过镜片窗口时可达 8~54/帧；静止间隔 3.5 秒两帧确认高光仅由左下圆弧移至下沿偏右（约 1/4 圈、逆时针），速度恢复 14 秒一圈；手机与 Pad 已装最终包，pid 稳定。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 109. 高光改为对称钟形 + 修复左右端圆角变矩形（2027-01-01）
+
+- **用户反馈**：流动高光「头大尾巴小」，希望改成中间大、两头小；放大镜移到 dock 左右两端时，镜内胶囊圆角变成矩形边框；询问是否该用 PS 蒙版思路。
+- **高光形态**：`paintFlowOnCanvas` 的片权重从 `rise * tail²`（头端最亮、尾部渐弱）改为对称钟形 `sin²(πu)`，中间最宽最亮、两端自然收尾。
+- **圆角变矩形根因（非蒙版问题）**：
+  1. `captureDockSnapshot` 原先按 dock 几何左右各 pad 48vp 裁切，而 dock 胶囊左右外侧到屏幕边缘仅约 48vp；触点贴左右端时边缘折射采样越界，`sampleChannel` 把越界坐标 clamp 到边缘列，真实圆角被拉伸成竖直/水平直线；
+  2. 曾试横向全宽 + 纵向 pad 80vp（约 3.9MB 缓冲），性能与分配压力偏大；降级镜像的 `linearGradient + borderRadius + border` 组合在仓颉下裁切失效，一旦快照失败就会画出矩形边框。
+- **修复**（`entry_view.cj`）：
+  - 快照横向取整屏宽度（`rx=0, endX=fullW`），保证左右端折射永不越界；纵向 pad 44vp，缓冲约 2.6MB，兼顾余量与内存。
+  - 降级镜像 `mirrorLayer` 去掉 `linearGradient`/`border` 改纯色 `glassBody` + `borderRadius + clip(true)`，即使快照失败也保持圆角而非方块。
+  - PS 蒙版思路在本场景不需要：镜片本身已是圆形裁剪边界，镜内像素来自真实窗口快照，保住真圆角只需避免采样越界。
+- **真机验证**：arm64 构建通过；手机静止态确认高光对称钟形，左端 (306,2653) 与右端 (1014,2653) 长按抓拍确认镜内胶囊边为真实弧形、无色散/折射异常，pid 稳定。Pad 与手机已装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 110. 修复降级镜像遮挡真实窗口像素与镜内高光（2027-01-01）
+
+- **用户反馈**：镜头里只能看到 dock 的图案和文字，边缘高光、边框/阴影以及 dock 下方窗口内容都看不到。
+- **定位**：埋诊断证实 `window.snapshot()` 实际成功（`1320×479`、2,529,120 字节，dock 上/下沿源像素 `122,118,117` / `88,83,81` 均含边框），并非快照失败；真正原因是 `DockLens.build()` 中快照不可用时的降级镜像 `mirrorLayer` 挂在两个 Canvas **之后**，它带全圆不透明 `bgPage` 底，一旦随首次 build（此时全局 `dockSnapPixels` 尚为空）挂载并残留，就会把真实折射像素层与 `paintLensFlow` 叠加的流动高光全部盖住，只露出自己画的纯色胶囊 + 图标文字。
+- **修复**（`entry_view.cj`）：把 `if (dockSnapPixels.size == 0) { mirrorLayer(...) }` 移到 `Canvas(refractCtx)` / `Canvas(haloCtx)` 之前作为最底层兜底，确保真像素层与高光始终在上；清理诊断日志。
+- **真机验证**：arm64 构建通过；手机长按中心与偏右触点抓拍确认镜内同时呈现真 1.3x 图标文字、胶囊上下边框、钟形流动高光（与底层连成一体）、外缘折射色散、dock 下窗口内容与手势条，左右端圆角仍为真弧线，pid 稳定。Pad 与手机已装最新包。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 111. Pad/2in1 导航轨菜单补齐 dock 同源图标（2027-01-01）
+
+- **用户反馈**：Pad/2in1 的菜单也要把 dock 的图标加到文字左侧。
+- **改动**（`entry_view.cj` `navRailItem`）：宽屏左侧导航轨由单 `Text` 改为 `Row` + `this.dockGlyph(key, color, 18)` + `Text(label).margin(left: 6)`，直接复用 dock 的真 `NavGlyph`（双箭头 / `>_` / 广播波纹 / 齿轮），选中态用 `if` 分支承载保证切页时图标与文字同步重新着色；项宽 64vp、轨道宽 88/96vp 不变，点击热区扩大到整行。
+- **编译踩坑**：仓颉 `@Component` 宏在 `@Entry` 的 `@Builder` 内不接受 `NavGlyph(kind: <函数返回值>, ...)`（报 expected 5 arguments, found 3）；直接复用已有的字面量分支 `dockGlyph` 规避，无需复制图标映射。
+- **真机验证**：arm64 构建通过；Pad `192.168.31.50:37655` 截图确认四项图标均在文字左侧、与 dock 同源且对齐；点击「订阅」后滑动胶囊与蓝色高亮同步切到该图标与文字，其余三项回落灰色。最新包已装 Pad 与手机。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。

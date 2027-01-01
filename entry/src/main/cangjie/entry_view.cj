@@ -1,11 +1,15 @@
 ﻿package ohos_app_cangjie_entry
 
+import std.math.{cos, sin, sqrt}
 import kit.ArkUI.*
 import kit.AbilityKit.Want
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.arkui.state_macro_manage.*
 import ohos.arkui.state_management.AppStorage
 import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
+import ohos.arkui.component_utils.ComponentUtils
+import ohos.multimedia.image.{AlphaType, InitializationOptions, PixelMapFormat, PositionArea, Region, createPixelMap}
+import ohos.multimedia.image.Size as ImgSize
 import ohos_app_cangjie_entry.ui.ConnPane
 import ohos_app_cangjie_entry.ui.FloatField
 import ohos_app_cangjie_entry.ui.ConnSidebar
@@ -37,6 +41,8 @@ import reddy_logic.uicore.TaskToken
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows, moveToGroup, reorderFolder, reorderProfile}
 import std.collection.ArrayList
 import std.collection.HashMap
+import std.convert.Parsable
+import std.sort.sort
 import std.time.DateTime
 
 /**
@@ -92,9 +98,375 @@ func paneTransition(): TransitionEffect {
     return TransitionEffect.opacity(0.0).animation(AnimateParam(duration: 200, curve: Curve.Friction))
 }
 
-/** dock 背景：参考版为不透明 surface，Cangjie 绑定未暴露 backgroundBlurStyle。 */
-func dockSurfaceColor(): Int64 {
-    return UI_TOKENS.bgSurface
+/** dock 玻璃透镜渐变：上亮下暗模拟玻璃曲面，配合 backdropBlur 透出身后内容。 */
+func dockGlassColors(): Array<(ResourceColor, Float64)> {
+    return [
+        (UI_TOKENS.glassLume, 0.0),
+        (UI_TOKENS.glassBody, 0.28),
+        (UI_TOKENS.glassBody, 0.66),
+        (UI_TOKENS.glassShade, 1.0)
+    ]
+}
+
+let DOCK_LENS_ZOOM: Float64 = 1.3
+let DOCK_LENS_DIAMETER: Float64 = 114.0
+let DOCK_LENS_HALF: Float64 = DOCK_LENS_DIAMETER / 2.0
+let DOCK_LENS_CANVAS: Float64 = 144.0
+
+/** 镜片折射画布与胶囊高光共享上下文，便于高光流动时同步叠加进镜头。 */
+var dockLensRefractCtx: CanvasRenderingContext2D =
+    CanvasRenderingContext2D(RenderingContextSettings(antialias: true))
+
+/**
+ * 真窗口像素缓存：Down 瞬间抓一次 window.snapshot()，裁出 dock 及周边区域，
+ * 此时镜片尚未显示，绝不会截到镜片自身；Move 全程只做 CPU 重映射，零截屏。
+ */
+var dockSnapPixels: Array<UInt8> = Array<UInt8>()
+var dockSnapW: Int64 = 0
+var dockSnapH: Int64 = 0
+var dockSnapStridePx: Int64 = 0
+var dockSnapBgra: Bool = false
+var dockSnapOriginX: Float64 = 0.0
+var dockSnapOriginY: Float64 = 0.0
+var dockSnapDensity: Float64 = 1.0
+var dockSnapVersion: Int64 = 0
+
+func captureDockSnapshot(dockPxX: Float64, dockPxY: Float64,
+    dockPxW: Float64, dockPxH: Float64, density: Float64): Unit {
+    match (windowRef) {
+        case Some(win) =>
+            try {
+                let pm = win.snapshot()
+                try {
+                    let info = pm.getImageInfo()
+                    // 实测 window.snapshot 虽报 Rgba8888，readPixels 字节按 BGRA 排列
+                    // （首像素 31,25,22 对应底色 0xFF171A20 的 R/B 反转），必须交换 R/B
+                    dockSnapBgra = true
+                    // 横向取整屏宽度：dock 左右外侧仅约 48vp 屏幕余量，若按 pad 裁切，
+                    // 触点贴左右端时边缘折射采样会越界 clamp，把胶囊圆角拉直成矩形边。
+                    // 纵向 44vp 平衡采样余量与缓冲大小（全宽 × 约 500px ≈ 2.6MB，避免分配失败降级）。
+                    let pad = 44.0 * density
+                    let fullW = Float64(info.size.width)
+                    let fullH = Float64(info.size.height)
+                    let rx = Int32(0)
+                    let ry = Int32(if (dockPxY - pad < 0.0) { 0.0 } else { dockPxY - pad })
+                    let endX = fullW
+                    let endY = if (dockPxY + dockPxH + pad > fullH) { fullH } else { dockPxY + dockPxH + pad }
+                    let rw = Int64(endX) - Int64(rx)
+                    let rh = Int64(endY) - Int64(ry)
+                    if (rw <= 0 || rh <= 0) {
+                        return
+                    }
+                    let buf = Array<UInt8>(rw * rh * 4, { _ => 0 })
+                    // 必须构造带目标尺寸的 Size：Size 的 init 顺序是 (height, width)
+                    let region = Region(ImgSize(Int32(rh), Int32(rw)), rx, ry)
+                    let area = PositionArea(buf, 0, UInt32(rw * 4), region)
+                    pm.readPixels(area)
+                    dockSnapPixels = area.pixels
+                    dockSnapW = rw
+                    dockSnapH = rh
+                        dockSnapStridePx = rw
+                    dockSnapOriginX = dockPxX - Float64(rx)
+                    dockSnapOriginY = dockPxY - Float64(ry)
+                    dockSnapDensity = density
+                    dockSnapVersion += 1
+                } finally {
+                    // 立即释放 native PixelMap，避免连续按下时图形内存堆积
+                    pm.release()
+                }
+            } catch (err: Exception) {
+                dockSnapPixels = Array<UInt8>()
+            }
+        case None =>
+            dockSnapPixels = Array<UInt8>()
+    }
+}
+
+/**
+ * 真光学放大镜：镜片直径 114vp 作为胶囊兄弟浮层盖在 dock 上。
+ * 镜内像素来自 Down 瞬间抓取的真实窗口快照（含 dock 胶囊边缘、页面内容与下方手势区），
+ * 中心 1.3x 原样清晰，仅外缘 8vp 做径向压缩折射 + RGB 色散；
+ * 快照不可用时降级为同源声明式 dock 镜像（真 NavGlyph）。
+ */
+@Component
+class DockLens {
+    @Prop
+    @Watch[onLensChanged]
+    var touchX: Float64
+    @Prop
+    @Watch[onLensChanged]
+    var touchY: Float64
+    @Prop
+    var dockLeft: Float64
+    @Prop
+    var dockWidth: Float64
+    @Prop
+    var dockHeight: Float64
+    @Prop
+    @Watch[onLensChanged]
+    var activeKey: String
+    @Prop
+    @Watch[onLensChanged]
+    var active: Bool
+
+    private let refractCtx: CanvasRenderingContext2D = dockLensRefractCtx
+    private let haloCtx: CanvasRenderingContext2D = CanvasRenderingContext2D(RenderingContextSettings(antialias: true))
+
+    /** @Prop 变化时重绘同一 Canvas，不销毁重建组件节点。 */
+    private func onLensChanged(): Unit {
+        if (!this.active) {
+            return
+        }
+        this.paintRefract()
+        this.paintHalo()
+    }
+
+    /** 双线性采样单通道；rs 为源缓冲行跨距（像素），ch 0=R 1=G 2=B。 */
+    private func sampleChannel(src: Array<UInt8>, sw: Int64, sh: Int64, rs: Int64,
+        fx: Float64, fy: Float64, ch: Int64): UInt8 {
+        let cx = if (fx < 0.0) { 0.0 } else if (fx > Float64(sw - 1)) { Float64(sw - 1) } else { fx }
+        let cy = if (fy < 0.0) { 0.0 } else if (fy > Float64(sh - 1)) { Float64(sh - 1) } else { fy }
+        let x0 = Int64(cx)
+        let y0 = Int64(cy)
+        let x1 = if (x0 + 1 < sw) { x0 + 1 } else { x0 }
+        let y1 = if (y0 + 1 < sh) { y0 + 1 } else { y0 }
+        let tx = cx - Float64(x0)
+        let ty = cy - Float64(y0)
+        let rb = if (dockSnapBgra) { 2 - ch } else { ch }
+        let v00 = Float64(src[(y0 * rs + x0) * 4 + rb])
+        let v10 = Float64(src[(y0 * rs + x1) * 4 + rb])
+        let v01 = Float64(src[(y1 * rs + x0) * 4 + rb])
+        let v11 = Float64(src[(y1 * rs + x1) * 4 + rb])
+        let top = v00 * (1.0 - tx) + v10 * tx
+        let bot = v01 * (1.0 - tx) + v11 * tx
+        return UInt8(top * (1.0 - ty) + bot * ty + 0.5)
+    }
+
+    /**
+     * 真实窗口像素折射：中心 1.3x 原样；q > 0.61（外缘约 8vp）起按 R/G/B
+     * 不同系数把采样点往外拉，将更多外围画面压缩进环带并自然色散。
+     */
+    private func paintRefract(): Unit {
+        let src = dockSnapPixels
+        let sw = dockSnapW
+        let sh = dockSnapH
+        let cw = Int64(this.refractCtx.width)
+        let ch = Int64(this.refractCtx.height)
+        if (sw <= 0 || sh <= 0 || src.size < sw * sh * 4 || cw <= 0 || ch <= 0) {
+            return
+        }
+        let out = Array<UInt8>(cw * ch * 4, { _ => 0 })
+        let scale = Float64(cw) / DOCK_LENS_CANVAS
+        let c = Float64(cw) / 2.0
+        let rPx = DOCK_LENS_HALF * scale
+        let r2Px = rPx * rPx
+        // Canvas 缓冲 px 与源图 px 的换算：1vp = scale 个 Canvas px = density 个源图 px
+        let toSrcPx = dockSnapDensity / scale
+        let focusX = dockSnapOriginX + this.touchX * dockSnapDensity
+        let focusY = dockSnapOriginY + this.touchY * dockSnapDensity
+        let base = 1.0 / DOCK_LENS_ZOOM
+        var y = 0
+        while (y < ch) {
+            let dy = Float64(y) - c
+            var x = 0
+            while (x < cw) {
+                let dx = Float64(x) - c
+                let o = (y * cw + x) * 4
+                let q = (dx * dx + dy * dy) / r2Px
+                if (q > 1.0) {
+                    out[o + 3] = 0
+                    x += 1
+                    continue
+                }
+                // q=0.61 ≈ 半径 0.78R，仅最外约 8vp 起效，中心原样不畸变
+                let e = if (q > 0.61) { (q - 0.61) / 0.39 } else { 0.0 }
+                let e2 = e * e
+                let sR = base * (1.0 + 0.10 * e2)
+                let sG = base * (1.0 + 0.14 * e2)
+                let sB = base * (1.0 + 0.19 * e2)
+                out[o] = this.sampleChannel(src, sw, sh, dockSnapStridePx,
+                    focusX + dx * toSrcPx * sR, focusY + dy * toSrcPx * sR, 0)
+                out[o + 1] = this.sampleChannel(src, sw, sh, dockSnapStridePx,
+                    focusX + dx * toSrcPx * sG, focusY + dy * toSrcPx * sG, 1)
+                out[o + 2] = this.sampleChannel(src, sw, sh, dockSnapStridePx,
+                    focusX + dx * toSrcPx * sB, focusY + dy * toSrcPx * sB, 2)
+                out[o + 3] = 255
+                x += 1
+            }
+            y += 1
+        }
+        // 仓颉 putImageData / PixelMap.writePixels 复用均不可靠（后者实测触发 native 崩溃），
+        // 走每帧 createPixelMap + drawImage + finally release，实测连续滑动稳定。
+        let sz = ImgSize(Int32(ch), Int32(cw))
+        let opts = InitializationOptions(sz, alphaType: AlphaType.UnPremul,
+            srcPixelFormat: PixelMapFormat.Rgba8888, pixelFormat: PixelMapFormat.Rgba8888)
+        let pm = createPixelMap(out, opts)
+        try {
+            this.refractCtx.clearRect(0.0, 0.0, Float64(cw), Float64(ch))
+            this.refractCtx.drawImage(pm, 0.0, 0.0, Float64(cw), Float64(ch))
+        } finally {
+            pm.release()
+        }
+    }
+
+    private func glyphKind(key: String): String {
+        if (key == NAV_CONN) { return "connect" }
+        if (key == NAV_CONSOLE) { return "terminal" }
+        if (key == NAV_PUBSUB) { return "pubsub" }
+        return "settings"
+    }
+
+    private func labelColor(key: String): Int64 {
+        if (key == this.activeKey) { return UI_TOKENS.accent }
+        if (key == NAV_PUBSUB) { return UI_TOKENS.textSecondary }
+        return UI_TOKENS.textTertiary
+    }
+
+    @Builder
+    func lensTab(key: String, label: String, z: Float64) {
+        Column() {
+            NavGlyph(kind: this.glyphKind(key), size: Int64(18.0 * z + 0.5), color: this.labelColor(key))
+            Text(label)
+                .fontSize(fsz(10.0 * z))
+                .fontColor(this.labelColor(key))
+                .margin(top: 2.0 * z)
+        }
+        .layoutWeight(1)
+        .height(100.percent)
+        .justifyContent(FlexAlign.Center)
+        .alignItems(HorizontalAlign.Center)
+    }
+
+    /** 同源真实镜像：以触点为不动点按 z 缩放，圆形裁剪半径 radius。 */
+    @Builder
+    func mirrorLayer(z: Float64, radius: Float64) {
+        Stack(alignContent: Alignment.TopStart) {
+            // 窗口底色：让镜片同时看到 dock 胶囊上下边缘之外的真实窗口区域
+            Column()
+                .width(100.percent)
+                .height(100.percent)
+                .backgroundColor(UI_TOKENS.bgPage)
+            Stack() {
+                Row() {
+                    this.lensTab(NAV_CONN, "连接", z)
+                    this.lensTab(NAV_CONSOLE, "终端", z)
+                    this.lensTab(NAV_PUBSUB, "订阅", z)
+                    this.lensTab(NAV_SETTINGS, "设置", z)
+                }
+                .width(100.percent)
+                .height(100.percent)
+                .padding(left: 6.0 * z, right: 6.0 * z)
+            }
+            .width(this.dockWidth * z)
+            .height(this.dockHeight * z)
+            .borderRadius(30.0 * z)
+            // 降级镜像用纯色底：仓颉 borderRadius 配 linearGradient/border 会裁切失效画成方块
+            .backgroundColor(UI_TOKENS.glassBody)
+            .clip(true)
+            // 镜心 (radius,radius) 精确对准触点：胶囊左上角 = radius - touch * z
+            .offset(x: radius - this.touchX * z, y: radius - this.touchY * z)
+        }
+        .width(radius * 2.0)
+        .height(radius * 2.0)
+        .borderRadius(radius)
+        .opacity(if (this.active) { 1.0 } else { 0.0 })
+        .clip(true)
+        .offset(x: this.dockLeft + this.touchX - radius, y: this.touchY - radius)
+    }
+
+    /** vp 半径/线宽按 Canvas 实际像素缓冲换算，避免前景弧缩在左上角。 */
+    private func strokeArc(radius: Float64, width: Float64, color: Int64,
+        alpha: Float64, from: Float64, to: Float64): Unit {
+        let cw = this.haloCtx.width
+        if (cw <= 0.0) {
+            return
+        }
+        let scale = cw / DOCK_LENS_CANVAS
+        let c = cw / 2.0
+        this.haloCtx.strokeStyle = color
+        this.haloCtx.lineWidth = width * scale
+        this.haloCtx.globalAlpha = alpha
+        this.haloCtx.beginPath()
+        this.haloCtx.arc(c, c, radius * scale, from, to)
+        this.haloCtx.stroke()
+    }
+
+    /**
+     * 轻前景光学层：外缘羽化、细镜边、上沿高光弧与仅作用于外缘 12vp 的微弱色散，
+     * 不遮挡镜心真实内容；折射压缩本身由外两圈同源镜像完成。
+     */
+    private func paintHalo(): Unit {
+        let cw = this.haloCtx.width
+        if (cw <= 0.0) {
+            return
+        }
+        let scale = cw / DOCK_LENS_CANVAS
+        let c = cw / 2.0
+        let full = 6.283185307179586
+        let r = DOCK_LENS_HALF
+        this.haloCtx.clearRect(0.0, 0.0, cw, this.haloCtx.height)
+        // 1) 外部羽化：克制的外缘过渡，避免变成光圈
+        let radii: Array<Float64> = [71.0, 69.0, 67.0, 65.0, 63.0, 61.0, 59.0, 57.0]
+        let alphas: Array<Float64> = [0.008, 0.014, 0.022, 0.032, 0.044, 0.058, 0.072, 0.09]
+        var i = 0
+        while (i < radii.size) {
+            this.haloCtx.fillStyle = UI_TOKENS.lensHalo
+            this.haloCtx.globalAlpha = alphas[i]
+            this.haloCtx.beginPath()
+            this.haloCtx.arc(c, c, radii[i] * scale, 0.0, full)
+            this.haloCtx.fill()
+            i += 1
+        }
+        // 2) 折射环色散：仅在外缘 2~8vp 叠冷暖细弧，配合两级镜像压缩
+        this.strokeArc(r - 2.0, 1.0, 0xFF6B9BFF, 0.18, 3.55, 5.85)
+        this.strokeArc(r - 3.0, 0.8, 0xFFF5A623, 0.14, 3.65, 5.75)
+        this.strokeArc(r - 2.4, 0.9, 0xFF6B9BFF, 0.10, 0.45, 2.70)
+        this.strokeArc(r - 3.4, 0.8, 0xFFF5A623, 0.09, 0.55, 2.60)
+        // 3) 细镜边 + 上沿高光弧
+        this.strokeArc(r, 1.0, UI_TOKENS.lensRim, 0.45, 0.0, full)
+        this.strokeArc(r - 4.0, 2.4, UI_TOKENS.lensLume, 0.28, 3.70, 5.70)
+        this.strokeArc(r - 3.0, 1.0, UI_TOKENS.lensLume, 0.10, 0.60, 2.50)
+        this.haloCtx.globalAlpha = 1.0
+    }
+
+    func build() {
+        Stack(alignContent: Alignment.TopStart) {
+            // 降级镜像必须放最底层且仅在快照为空时存在：它带不透明圆底，
+            // 若盖在 Canvas 之上会把真像素折射与实时流动高光全部遮住。
+            if (dockSnapPixels.size == 0) {
+                this.mirrorLayer(DOCK_LENS_ZOOM, DOCK_LENS_HALF)
+            }
+            // 常驻节点：绝不在 Down/Up 用 if 条件创建销毁 Canvas，也绝不用动态 ForEach key；
+            // 否则 RS 会出现 "Node destroyed / uiContext ptr is nullptr" 与 DMA 内存耗尽崩溃。
+            // @Prop 变化由 @Watch 重绘同一 Canvas，显隐仅用 opacity。
+            Canvas(this.refractCtx)
+                .width(DOCK_LENS_CANVAS)
+                .height(DOCK_LENS_CANVAS)
+                .opacity(if (this.active) { 1.0 } else { 0.0 })
+                .onReady({ => this.paintRefract() })
+                .offset(x: this.dockLeft + this.touchX - DOCK_LENS_CANVAS / 2.0,
+                    y: this.touchY - DOCK_LENS_CANVAS / 2.0)
+            Canvas(this.haloCtx)
+                .width(DOCK_LENS_CANVAS)
+                .height(DOCK_LENS_CANVAS)
+                .opacity(if (this.active) { 1.0 } else { 0.0 })
+                .onReady({ => this.paintHalo() })
+                .offset(x: this.dockLeft + this.touchX - DOCK_LENS_CANVAS / 2.0,
+                    y: this.touchY - DOCK_LENS_CANVAS / 2.0)
+        }
+        .width(100.percent)
+        .height(100.percent)
+    }
+}
+
+/** header 玻璃渐变：从状态栏实色平滑过渡，避免系统状态栏与顶栏出现色带断层。 */
+func headerGlassColors(): Array<(ResourceColor, Float64)> {
+    return [
+        (UI_TOKENS.bgSurface, 0.0),
+        (UI_TOKENS.glassHeader, 0.35),
+        (UI_TOKENS.glassHeader, 0.75),
+        (UI_TOKENS.glassShade, 1.0)
+    ]
 }
 
 func consoleLineColor(line: String): Int64 {
@@ -115,6 +487,41 @@ func statusColor(state: String): Int64 {
         return UI_TOKENS.warn
     }
     return UI_TOKENS.textTertiary
+}
+
+/** stream 条目 ID（`毫秒-序号`）拆成可比较的数值对；解析失败按 0 处理。 */
+func streamIdParts(id: String): (Int64, Int64) {
+    let parts = id.split("-")
+    var ms: Int64 = 0
+    var seq: Int64 = 0
+    if (parts.size > 0) {
+        try {
+            ms = Int64.parse(parts[0].trimAscii())
+        } catch (err: Exception) {
+            ms = 0
+        }
+    }
+    if (parts.size > 1) {
+        try {
+            seq = Int64.parse(parts[1].trimAscii())
+        } catch (err: Exception) {
+            seq = 0
+        }
+    }
+    return (ms, seq)
+}
+
+/** stream 条目按 ID 从新到旧排序（时间线最新一条固定在顶部）。 */
+func streamEntryNewerFirst(a: StreamEntry, b: StreamEntry): Ordering {
+    let (ams, aseq) = streamIdParts(a.id)
+    let (bms, bseq) = streamIdParts(b.id)
+    if (ams != bms) {
+        return if (ams > bms) { Ordering.LT } else { Ordering.GT }
+    }
+    if (aseq != bseq) {
+        return if (aseq > bseq) { Ordering.LT } else { Ordering.GT }
+    }
+    return Ordering.EQ
 }
 
 @Entry
@@ -660,9 +1067,25 @@ class EntryView {
     @State
     var phoneDock: Bool = true
 
-    /** 底部导航按压态：驱动单项轻微缩放，避免整条 dock 重绘。 */
+    /** dock 边缘逆时针流动的高光：Canvas 上下文与 0~1 相位。 */
+    private let dockFlowCtx: CanvasRenderingContext2D =
+        CanvasRenderingContext2D(RenderingContextSettings(antialias: true))
+    private var dockFlowPhase: Float64 = 0.0
+    private var dockFlowLastMs: Int64 = 0
+
+    /** 真光学放大镜：触点相对 dock 胶囊左上角的局部坐标（vp），可在可见区域内四向移动。 */
     @State
-    var pressedDock: String = ""
+    var dockLensTouchX: Float64 = 0.0
+    @State
+    var dockLensTouchY: Float64 = 30.0
+    @State
+    var dockLensActive: Bool = false
+
+    /** 胶囊屏幕几何缓存（vp）：ComponentUtils 给 px，换算后与 TouchObject.screenX/Y（vp）同口径。 */
+    private var dockScreenX: Float64 = 0.0
+    private var dockScreenY: Float64 = 0.0
+    private var dockScreenW: Float64 = 0.0
+    private var dockScreenH: Float64 = 60.0
 
     /** dock 是否被上滑手势隐藏；隐藏时内容铺满整屏。 */
     @State
@@ -824,6 +1247,8 @@ class EntryView {
     private var lastValueTickMs: Int64 = 0
     /** 编辑/查看浮层打开时暂停自动刷新，避免刷新把草稿顶掉。 */
     private var valueOverlayOpen: Bool = false
+    /** 真正持有草稿的浮层（编辑/查看）：仅这类浮层暂停值页自动刷新，刷新菜单本身不暂停。 */
+    private var valueDraftOpen: Bool = false
     /** 自动刷新静默标记：为真时不清空正文，且内容签名未变则跳过重渲染。 */
     private var previewSilent: Bool = false
     /** 当前值内容签名，用于判断自动刷新读回数据是否变化。 */
@@ -1064,8 +1489,28 @@ class EntryView {
             this.detailText = ""
             this.autoReconnect()
         }
+        // 边缘高光按墙钟时间推进（与屏幕刷新率解耦，恒定约 14 秒一圈、30fps 提交）
+        if (this.dockFlowActive()) {
+            let nowMs = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
+            if (this.dockFlowLastMs == 0) {
+                this.dockFlowLastMs = nowMs
+            }
+            let elapsed = nowMs - this.dockFlowLastMs
+            if (elapsed >= 33) {
+                this.dockFlowLastMs = nowMs
+                let dt = if (elapsed > 100) { 100 } else { elapsed }
+                this.dockFlowPhase = this.dockFlowPhase + Float64(dt) / 14000.0
+                if (this.dockFlowPhase >= 1.0) {
+                    this.dockFlowPhase -= 1.0
+                }
+                this.paintDockFlow()
+                this.paintLensFlow()
+            }
+        } else {
+            this.dockFlowLastMs = 0
+        }
         if (!this.tasks.isBusy() && this.subscriptions.size() == 0 && this.refreshSeconds == 0 &&
-            this.keyboardPollFrames == 0 && !this.showingOverview()) {
+            this.keyboardPollFrames == 0 && !this.showingOverview() && !this.dockFlowActive()) {
             this.stopTick()
         }
     }
@@ -1660,6 +2105,10 @@ class EntryView {
         Environment.envProp<ColorMode>("colorMode", ColorMode.Light)
         applyFontScale(this.settingsValue(KEY_MONO_FONT))
         this.refreshTheme()
+        // 窄屏 dock 常驻：启动滴答驱动边缘流动高光
+        if (this.dockFlowActive()) {
+            this.ensureTick()
+        }
     }
 
     /**
@@ -1831,6 +2280,12 @@ class EntryView {
         }
         let touch = event.touches[0]
         if (touch.touchType == TouchType.Down) {
+            // 起手落在 dock 胶囊上时，揉面团/放大镜手势独占，不触发页面横滑切页或上滑收起。
+            this.captureDockRect()
+            if (this.touchInDock(touch.screenX, touch.screenY)) {
+                this.dockTracking = false
+                return
+            }
             this.dockStartX = touch.screenX
             this.dockStartY = touch.screenY
             this.dockTracking = true
@@ -2028,6 +2483,107 @@ class EntryView {
         if (this.pubBottomState != pubNext) {
             this.pubBottomState = pubNext
         }
+    }
+
+    /** px 偏移换算 vp：与 window_avoid.cj 同口径，ComponentUtils 给的是 px。 */
+    private func pxOffsetToVp(px: Float64): Float64 {
+        try {
+            let density = Float64(getDefaultDisplaySync().densityPixels)
+            if (density > 0.0) {
+                return px / density
+            }
+        } catch (err: Exception) {
+            ()
+        }
+        return px
+    }
+
+    /**
+     * Down 时缓存胶囊屏幕几何并换算为 vp；仓颉 TouchObject.screenX/Y 实测已是 vp，
+     * 二者同口径可直接相减。ComponentUtils 偶发取不到节点时按已知布局兜底。
+     */
+    private func captureDockRect(): Unit {
+        let display = getDefaultDisplaySync()
+        let density = Float64(display.densityPixels)
+        let d = if (density > 0.0) { density } else { 1.0 }
+        var got = false
+        try {
+            let rect = ComponentUtils.getRectangleById("reddy-glass-dock")
+            if (rect.size.width > 0.0) {
+                this.dockScreenX = this.pxOffsetToVp(rect.screenOffset.x)
+                this.dockScreenY = this.pxOffsetToVp(rect.screenOffset.y)
+                this.dockScreenW = this.pxOffsetToVp(rect.size.width)
+                this.dockScreenH = this.pxOffsetToVp(rect.size.height)
+                got = true
+            }
+        } catch (err: Exception) {
+            ()
+        }
+        if (!got) {
+            let screenW = Float64(display.width)
+            let screenH = Float64(display.height)
+            this.dockScreenW = this.widthVp * 0.75
+            this.dockScreenH = 60.0
+            this.dockScreenX = (screenW / d - this.dockScreenW) / 2.0
+            this.dockScreenY = screenH / d - (10.0 + Float64(this.insetBottom) + 60.0)
+        }
+    }
+
+    /** 触点是否落在 dock 胶囊范围内；竖向留一点宽容，横滑时不易脱手。 */
+    private func touchInDock(screenX: Float64, screenY: Float64): Bool {
+        if (this.dockScreenW <= 0.0) {
+            return false
+        }
+        let x = screenX - this.dockScreenX
+        let y = screenY - this.dockScreenY
+        return x >= 0.0 && x <= this.dockScreenW && y >= -12.0 && y <= this.dockScreenH + 16.0
+    }
+
+    /** 屏幕坐标落入哪个 dock tab；不在胶囊内返回 ""。 */
+    private func dockSlotAt(screenX: Float64, screenY: Float64): String {
+        if (!this.touchInDock(screenX, screenY)) {
+            return ""
+        }
+        let usable = this.dockScreenW - 12.0
+        let x = screenX - this.dockScreenX - 6.0
+        if (usable <= 0.0 || x < 0.0 || x > usable) {
+            return ""
+        }
+        let slot = Int64(x * 4.0 / usable)
+        if (slot == 0) {
+            return NAV_CONN
+        } else if (slot == 1) {
+            return NAV_CONSOLE
+        } else if (slot == 2) {
+            return NAV_PUBSUB
+        }
+        return NAV_SETTINGS
+    }
+
+    /**
+     * 真光学放大镜逐帧跟手：触点可在 dock 可见矩形内上下左右任意移动，
+     * 坐标直接 clamp 到胶囊可见范围 [0,W]×[0,H]，不做吸附或缓动，保证镜心对准手指。
+     */
+    private func updateDockLens(screenX: Float64, screenY: Float64, down: Bool): Unit {
+        if (down) {
+            this.captureDockRect()
+        }
+        if (!this.touchInDock(screenX, screenY)) {
+            this.dismissDockLens()
+            return
+        }
+        let rawX = screenX - this.dockScreenX
+        let rawY = screenY - this.dockScreenY
+        let x = if (rawX < 0.0) { 0.0 } else if (rawX > this.dockScreenW) { this.dockScreenW } else { rawX }
+        let y = if (rawY < 0.0) { 0.0 } else if (rawY > this.dockScreenH) { this.dockScreenH } else { rawY }
+        this.dockLensTouchX = x
+        this.dockLensTouchY = y
+        this.dockLensActive = true
+    }
+
+    /** 抬手/取消：收起镜片，tab 保持原样不做假放大。 */
+    private func dismissDockLens(): Unit {
+        this.dockLensActive = false
     }
 
     private func cycleTheme(): Unit {
@@ -2421,8 +2977,27 @@ class EntryView {
     }
 
     /**
+     * 值页是否正在显示：窄屏独立键页，或宽屏三栏连接工作区的「键」子页。
+     * 三栏布局下进入键子页时 nav 仍可能是 NAV_CONN，只看 nav == NAV_KEYS 会把
+     * 正在显示的值页误判成不可见而一直显示「暂停」。
+     */
+    private func showingKeyPane(): Bool {
+        if (!this.conn.connected || this.connTab != "keys") {
+            return false
+        }
+        if (this.nav == NAV_KEYS) {
+            return true
+        }
+        if (this.nav == NAV_CONN && this.threeCol) {
+            return true
+        }
+        return false
+    }
+
+    /**
      * 值页自动刷新节拍：每秒递减倒计时，归零后重读当前键。
-     * 与参考版一致——不在键页、未选中键或未连接时暂停，避免后台空跑。
+     * 与参考版一致——不在键页、未选中键或未连接时暂停，避免后台空跑；
+     * 只有编辑/查看这类持有草稿的浮层才暂停，刷新菜单展开时照常倒计时。
      */
     private func tickValueAutoRefresh(): Unit {
         if (this.refreshSeconds <= 0) {
@@ -2432,8 +3007,7 @@ class EntryView {
             return
         }
         let now = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
-        if (this.nav != NAV_KEYS || this.selectedKey.size == 0 || !this.conn.connected ||
-            this.valueOverlayOpen) {
+        if (!this.showingKeyPane() || this.selectedKey.size == 0 || this.valueDraftOpen) {
             this.refreshPaused = true
             this.lastValueTickMs = now
             return
@@ -2541,7 +3115,10 @@ class EntryView {
         let titles = ArrayList<String>()
         let metas = ArrayList<String>()
         let bodies = ArrayList<String>()
-        for (msg in filtered) {
+        // 倒序展示：最新一条固定在列表顶部，新消息到达时始终在可视范围内。
+        var i: Int64 = filtered.size - 1
+        while (i >= 0) {
+            let msg = filtered[i]
             let prefix = if (msg.isPatternHit()) { "[模式] " } else { "" }
             let payload = if (msg.payload.size > 200) { msg.payload[..200] + "…" } else { msg.payload }
             lines.add(msg.time + "  " + prefix + msg.channel + "  ·  " + payload)
@@ -2549,6 +3126,7 @@ class EntryView {
             metas.add(msg.time + "  ·  " + (if (msg.isPatternHit()) { "模式 " + msg.pattern } else { "精确频道" })
                 + "  ·  " + msg.payload.size.toString() + " 字符")
             bodies.add(msg.payload)
+            i -= 1
         }
         this.subMessages = lines
         this.subMessageTitles = titles
@@ -2739,7 +3317,15 @@ class EntryView {
 
     private func rebuildStreamLines(): Unit {
         let lines = ArrayList<String>()
+        // 倒序展示：时间线按 ID 从新到旧排，最新一条固定在顶部，
+        // 定时跟随追进来的新条目不需要滚动就落在可视范围内。
+        let ordered = ArrayList<StreamEntry>()
         for (entry in this.streamRaw) {
+            ordered.add(entry)
+        }
+        let arr = ordered.toArray()
+        sort(arr, by: streamEntryNewerFirst, stable: true, descending: false)
+        for (entry in arr) {
             var fields = ""
             for (pair in entry.fields) {
                 if (pair.size >= 2) {
@@ -2797,6 +3383,8 @@ class EntryView {
         let problem = validateXadd(key, fieldPairsToArgs(fields))
         if (problem.size > 0) {
             this.streamStatus = problem
+            // 状态行在值区顶部，键盘/滚动时看不到；按钮在底部，必须用 toast 反馈。
+            this.notify(problem)
             return
         }
         let command = xaddCommand(key, fieldPairsToArgs(fields))
@@ -2810,9 +3398,11 @@ class EntryView {
         let reply = this.pendingStreamStatus
         if (reply.startsWith("ERR")) {
             this.streamStatus = reply
+            this.notify(reply)
             return
         }
         this.streamStatus = "已追加 " + reply
+        this.notify("已追加 stream:orders → " + reply)
         this.streamFields = ""
         if (this.streamSelected.size > 0) {
             this.loadStreamPage(false)
@@ -3250,6 +3840,8 @@ class EntryView {
         let problem = validatePublish(channel, payload)
         if (problem.size > 0) {
             this.subStatus = problem
+            // 发布条在页面底部，校验失败只写顶部状态行看不到，toast 同步提示。
+            this.notify(problem)
             return
         }
         this.pendingPublishChannel = channel
@@ -3269,6 +3861,7 @@ class EntryView {
     private func applyPublish(value: String): Unit {
         if (value.startsWith("ERR|")) {
             this.subStatus = value["ERR|".size..]
+            this.notify(this.subStatus)
             return
         }
         let receivers = parseCount(value["OK|".size..])
@@ -3284,6 +3877,7 @@ class EntryView {
         }
         this.pubReceipts = lines
         this.subStatus = "已发布到 " + this.pendingPublishChannel + "，${receivers} 个订阅端"
+        this.notify(this.subStatus)
         this.pubPayload = ""
         this.logEvent("I", "data", this.subStatus)
     }
@@ -4783,6 +5377,7 @@ class EntryView {
             onRefresh: { => this.refreshValueManually() },
             onSetRefresh: { seconds => this.setValueRefreshSeconds(seconds) },
             onOverlayState: { open => this.valueOverlayOpen = open },
+            onDraftState: { open => this.valueDraftOpen = open },
             onPatternChange: { value =>
                 this.scanPattern = value
                 this.rebuildKeyViews()
@@ -4864,15 +5459,29 @@ class EntryView {
         return this.nav == key
     }
 
+    /** 宽屏导航项：复用 dock 的真 NavGlyph 放文字左侧；if 分支承载选中态，保证切页时重新着色。 */
     @Builder
     func navRailItem(label: String, key: String) {
-        Text(label)
-            .fontSize(fsz(12))
-            .fontColor(if (this.navActive(key)) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
-            .width(64)
-            .height(this.navItemHeight())
-            .textAlign(TextAlign.Center)
-            .onClick({ _ => this.selectNav(key) })
+        Row() {
+            if (this.navActive(key)) {
+                this.dockGlyph(key, UI_TOKENS.accent, 18)
+                Text(label)
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.accent)
+                    .margin(left: 6)
+            } else {
+                this.dockGlyph(key, UI_TOKENS.textTertiary, 18)
+                Text(label)
+                    .fontSize(fsz(12))
+                    .fontColor(UI_TOKENS.textTertiary)
+                    .margin(left: 6)
+            }
+        }
+        .width(64)
+        .height(this.navItemHeight())
+        .justifyContent(FlexAlign.Center)
+        .alignItems(VerticalAlign.Center)
+        .onClick({ _ => this.selectNav(key) })
     }
 
     /** 宽屏左侧导航轨：滑动胶囊 + 内置节点按 this.nav 高亮（避免缓存子树 @Prop 快照）。 */
@@ -4997,57 +5606,56 @@ class EntryView {
         .width(100.percent)
         .height(48)
         .padding(left: 12, right: 12)
-        .backgroundColor(UI_TOKENS.bgSurface)
         .alignItems(VerticalAlign.Center)
-        .borderWidth(EdgeWidths(bottom: 1))
-        .borderColor(UI_TOKENS.border)
+    }
+
+    private func dockLabelColor(key: String, kneaded: Bool): Int64 {
+        if (this.dockActive(key)) {
+            return UI_TOKENS.accent
+        }
+        if (kneaded || key == NAV_PUBSUB) {
+            return UI_TOKENS.textSecondary
+        }
+        return UI_TOKENS.textTertiary
     }
 
     @Builder
-    func dockGlyph(key: String, color: Int64) {
+    func dockGlyph(key: String, color: Int64, size: Int64) {
         if (key == NAV_CONN) {
-            NavGlyph(kind: "connect", size: 18, color: color)
+            NavGlyph(kind: "connect", size: size, color: color)
         } else if (key == NAV_CONSOLE) {
-            NavGlyph(kind: "terminal", size: 18, color: color)
+            NavGlyph(kind: "terminal", size: size, color: color)
         } else if (key == NAV_PUBSUB) {
-            NavGlyph(kind: "pubsub", size: 18, color: color)
+            NavGlyph(kind: "pubsub", size: size, color: color)
         } else {
-            NavGlyph(kind: "settings", size: 18, color: color)
+            NavGlyph(kind: "settings", size: size, color: color)
         }
     }
 
+    /**
+     * dock 单项：保持原始尺寸与颜色；放大效果完全由 DockLens 内的 1.3x 镜像承载，
+     * 避免「底层字体变大」这种假放大。if 分支重建保证 Canvas 字形与颜色随 nav 重估。
+     */
     @Builder
     func dockItem(key: String, icon: String, label: String) {
         Column() {
-            // 选中态用 if 分支承载：整页包在按主题建 key 的 ForEach 里，
-            // 直接写 fontColor(if active ...) 是快照、切页不会重算；if 节点才会随 nav 重估。
             if (this.dockActive(key)) {
-                this.dockGlyph(key, UI_TOKENS.accent)
+                this.dockGlyph(key, UI_TOKENS.accent, 18)
                 Text(label)
                     .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.accent)
                     .margin(top: 2)
             } else {
-                this.dockGlyph(key, if (key == NAV_PUBSUB) { UI_TOKENS.textSecondary } else { UI_TOKENS.textTertiary })
+                this.dockGlyph(key, this.dockLabelColor(key, false), 18)
                 Text(label)
                     .fontSize(fsz(10))
-                    .fontColor(if (key == NAV_PUBSUB) { UI_TOKENS.textSecondary } else { UI_TOKENS.textTertiary })
+                    .fontColor(this.dockLabelColor(key, false))
                     .margin(top: 2)
             }
         }
         .layoutWeight(1)
         .height(52)
         .justifyContent(FlexAlign.Center)
-        .scale(x: if (this.pressedDock == key) { 0.94 } else { 1.0 },
-            y: if (this.pressedDock == key) { 0.94 } else { 1.0 })
-        .onTouch({ event =>
-            if (event.eventType == TouchType.Down) {
-                this.pressedDock = key
-            } else if (event.eventType == TouchType.Up || event.eventType == TouchType.Cancel) {
-                this.pressedDock = ""
-            }
-        })
-        .onClick({ _ => this.selectNav(key) })
     }
 
     /** 弹窗字段分发：所有输入框统一写回状态。 */
@@ -5820,22 +6428,212 @@ class EntryView {
         }
     }
 
+    /** dock 胶囊周长参数化：t 递增为视觉顺时针，返回 (x, y, 外法向 nx, ny)，单位 vp。 */
+    private func dockEdgePoint(s: Float64, dockW: Float64, pad: Float64): (Float64, Float64, Float64, Float64) {
+        let r = 30.0
+        let l = dockW - 60.0
+        let arcLen = 3.141592653589793 * r
+        let total = 2.0 * l + 2.0 * arcLen
+        var t = s
+        while (t >= total) { t -= total }
+        while (t < 0.0) { t += total }
+        if (t < l) {
+            return (pad + r + t, pad, 0.0, -1.0)
+        }
+        t -= l
+        if (t < arcLen) {
+            let a = -1.5707963267948966 + t / r
+            return (pad + dockW - r + r * cos(a), pad + r + r * sin(a), cos(a), sin(a))
+        }
+        t -= arcLen
+        if (t < l) {
+            return (pad + dockW - r - t, pad + 60.0, 0.0, 1.0)
+        }
+        t -= l
+        let a = 1.5707963267948966 + t / r
+        return (pad + r + r * cos(a), pad + r + r * sin(a), cos(a), sin(a))
+    }
+
+    private func flowDot(ctx: CanvasRenderingContext2D, x: Float64, y: Float64,
+        r: Float64, color: Int64, alpha: Float64, ratio: Float64,
+        ox: Float64, oy: Float64, clipCx: Float64, clipCy: Float64, clipR: Float64): Unit {
+        if (alpha <= 0.002) {
+            return
+        }
+        let px = ox + x * ratio
+        let py = oy + y * ratio
+        var pr = r * ratio
+        // 镜头内叠加：中心落在镜片内即绘制，半径按到圆边的余量收缩，既扩大可见窗口又不溢出圆外
+        if (clipR > 0.0) {
+            let dx = px - clipCx
+            let dy = py - clipCy
+            let dist = sqrt(dx * dx + dy * dy)
+            if (dist >= clipR) {
+                return
+            }
+            let room = clipR - dist
+            if (pr > room) {
+                pr = room
+            }
+            if (pr <= 0.15 * ratio) {
+                return
+            }
+        }
+        ctx.fillStyle = color
+        ctx.globalAlpha = alpha
+        ctx.beginPath()
+        ctx.arc(px, py, pr, 0.0, 6.283185307179586)
+        ctx.fill()
+    }
+
+    /**
+     * 边缘逆时针流动高光：一小段收窄的明亮彗尾沿胶囊内缘推进。
+     * 同一套绘制可落到胶囊 Canvas（ratio = cw/dockW）或按 1.3x 映射叠加进
+     * 放大镜 Canvas（镜心对准触点），保证镜头里也实时看得见流动的高光。
+     */
+    private func paintFlowOnCanvas(ctx: CanvasRenderingContext2D, dockW: Float64,
+        ratio: Float64, ox: Float64, oy: Float64,
+        clipCx: Float64, clipCy: Float64, clipR: Float64, clear: Bool, boost: Float64): Unit {
+        if (dockW <= 60.0 || ratio <= 0.0) {
+            return
+        }
+        let cw = ctx.width
+        let ch = ctx.height
+        if (clear) {
+            ctx.clearRect(0.0, 0.0, cw, ch)
+        }
+        let r = 30.0
+        let l = dockW - 60.0
+        let perimeter = 2.0 * l + 2.0 * 3.141592653589793 * r
+        // phase 递增时 head 递减，即沿顺时针参数反向移动 = 视觉逆时针
+        let head = (1.0 - this.dockFlowPhase) * perimeter
+        let segLen = perimeter * 0.12
+        let pieces = 18
+        var i = 0
+        while (i < pieces) {
+            let u = Float64(i) / Float64(pieces)
+            let (x, y, nx, ny) = this.dockEdgePoint(head + segLen * u, dockW, 0.0)
+            // 对称钟形：中间最亮最宽，两端自然渐隐（不再头大尾小）
+            let bell = sin(3.141592653589793 * u)
+            let w = bell * bell
+            let b = w * boost
+            this.flowDot(ctx, x - nx * 2.0, y - ny * 2.0, 4.2,
+                UI_TOKENS.lensLume, 0.22 * b, ratio, ox, oy, clipCx, clipCy, clipR)
+            this.flowDot(ctx, x - nx * 0.8, y - ny * 0.8, 2.0,
+                0xFFFFFFFF, 0.34 * b, ratio, ox, oy, clipCx, clipCy, clipR)
+            this.flowDot(ctx, x - nx * 2.2, y - ny * 2.2, 1.9,
+                UI_TOKENS.accent, 0.36 * b, ratio, ox, oy, clipCx, clipCy, clipR)
+            this.flowDot(ctx, x - nx * 0.4, y - ny * 0.4, 0.85,
+                0xFFFFFFFF, 0.85 * b, ratio, ox, oy, clipCx, clipCy, clipR)
+            i += 1
+        }
+        ctx.globalAlpha = 1.0
+    }
+
+    /** 胶囊本体边缘高光。 */
+    private func paintDockFlow(): Unit {
+        let cw = this.dockFlowCtx.width
+        let dockW = this.widthVp * 0.75
+        if (cw <= 0.0) {
+            return
+        }
+        this.paintFlowOnCanvas(this.dockFlowCtx, dockW, cw / dockW,
+            0.0, 0.0, 0.0, 0.0, 0.0, true, 1.0)
+    }
+
+    /** 把同一段实时流动高光按 1.3x 映射叠加进镜片，镜心对准触点。 */
+    private func paintLensFlow(): Unit {
+        if (!this.dockLensActive) {
+            return
+        }
+        let ctx = dockLensRefractCtx
+        let cw = ctx.width
+        let ch = ctx.height
+        let base = cw / DOCK_LENS_CANVAS
+        if (base <= 0.0) {
+            return
+        }
+        let ratio = base * DOCK_LENS_ZOOM
+        let ox = cw / 2.0 - this.dockLensTouchX * ratio
+        let oy = ch / 2.0 - this.dockLensTouchY * ratio
+        this.paintFlowOnCanvas(ctx, this.widthVp * 0.75, ratio, ox, oy,
+            cw / 2.0, ch / 2.0, DOCK_LENS_HALF * base, false, 1.35)
+    }
+
+    /** dock 可见且无输入焦点时，边缘高光才流动；隐藏或键盘弹起即停掉滴答。 */
+    private func dockFlowActive(): Bool {
+        return this.phoneDock && !this.dockHidden && !this.consoleInputFocused
+            && !this.pubInputFocused && !this.pubPickerOpen && !this.dbPickerOpen
+    }
+
     @Builder
     func dockBar() {
         Column() {
-            Row() {
-                this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
-                this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
-                this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
-                this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+            Stack(alignContent: Alignment.Center) {
+                Stack() {
+                    Row() {
+                        this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
+                        this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
+                        this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
+                        this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+                    }
+                    .width(100.percent)
+                    .height(100.percent)
+                    .padding(left: 6, right: 6)
+                    // 边缘流动高光作为胶囊自身图层，受胶囊 clip(true) 裁切
+                    Canvas(this.dockFlowCtx)
+                        .width(100.percent)
+                        .height(100.percent)
+                        .onReady({ => this.paintDockFlow() })
+                }
+                .id("reddy-glass-dock")
+                .width(75.percent)
+                .height(60)
+                .linearGradient(angle: 180.0, colors: dockGlassColors())
+                .backdropBlur(18.0)
+                .border(width: 1, color: UI_TOKENS.dockRim)
+                .borderRadius(30)
+                .shadow(radius: 26.0, color: UI_TOKENS.dockShadow, offsetX: 0.0, offsetY: 10.0)
+                .clip(true)
+                // 放大镜盖在胶囊之上：兄弟浮层，不受胶囊 clip(true) 裁剪，直径可超出 60vp 高度
+                DockLens(
+                    touchX: this.dockLensTouchX,
+                    touchY: this.dockLensTouchY,
+                    dockLeft: this.widthVp * 0.125,
+                    dockWidth: this.widthVp * 0.75,
+                    dockHeight: 60.0,
+                    activeKey: if (this.nav == NAV_KEYS) { NAV_CONN } else { this.nav },
+                    active: this.dockLensActive)
             }
-            .width(75.percent)
+            .width(100.percent)
             .height(60)
-            .padding(left: 6, right: 6)
-            .border(width: 1, color: UI_TOKENS.dockRim)
-            .borderRadius(30)
-            .backgroundColor(dockSurfaceColor())
-            .shadow(radius: 26.0, color: UI_TOKENS.dockShadow, offsetX: 0.0, offsetY: 10.0)
+            // 触摸挂在外层 Stack：放大镜与胶囊都能把 Down/Move/Up 冒泡到这里，不被兄弟层级截断
+            .onTouch({ event =>
+                // Up 时 touches 可能已清空，用 changedTouches 兜底拿抬手坐标。
+                let pts = if (event.touches.size > 0) { event.touches } else { event.changedTouches }
+                if (pts.size == 0) {
+                    return
+                }
+                let t = pts[0]
+                if (event.eventType == TouchType.Down) {
+                    this.captureDockRect()
+                    let dens = Float64(getDefaultDisplaySync().densityPixels)
+                    let d = if (dens > 0.0) { dens } else { 1.0 }
+                    captureDockSnapshot(this.dockScreenX * d, this.dockScreenY * d,
+                        this.dockScreenW * d, this.dockScreenH * d, d)
+                    this.updateDockLens(t.screenX, t.screenY, true)
+                } else if (event.eventType == TouchType.Move) {
+                    this.updateDockLens(t.screenX, t.screenY, false)
+                } else if (event.eventType == TouchType.Up) {
+                    let target = this.dockSlotAt(t.screenX, t.screenY)
+                    this.dismissDockLens()
+                    if (target.size > 0) {
+                        this.selectNav(target)
+                    }
+                } else if (event.eventType == TouchType.Cancel) {
+                    this.dismissDockLens()
+                }
+            })
         }
         .width(100.percent)
         .padding(bottom: 10 + this.insetBottom)
@@ -6497,6 +7295,7 @@ class EntryView {
             }
             .width(100.percent)
             .height(100.percent)
+            .padding(top: currentInsetTop() + 48)
             .onTouch({ event => this.onPageTouch(event) })
 
                 // dock 作为浮层压在内容之上，内容铺满整屏并可从胶囊下方滚过；
@@ -6508,18 +7307,26 @@ class EntryView {
                 }
             }
             .width(100.percent)
-            .layoutWeight(1)
+            .height(100.percent)
+            .backgroundColor(UI_TOKENS.bgPage)
                     }
                     .width(100.percent)
                     .height(100.percent)
-                    .padding(top: currentInsetTop() + 48)
-                    // 顶栏固定层：键盘弹起时只让 body 区域让位，顶栏始终贴住屏幕顶部。
+                    // 顶栏固定层：状态栏与系统栏色严格一致（避免色带断层），
+                    // 仅 48vp 顶栏走玻璃透镜，键盘弹起时顶栏始终贴住屏幕顶部。
                     Column() {
                         Row()
                             .width(100.percent)
                             .height(currentInsetTop())
                             .backgroundColor(UI_TOKENS.bgSurface)
-                        this.topBar()
+                        Column() {
+                            this.topBar()
+                        }
+                        .width(100.percent)
+                        .linearGradient(angle: 180.0, colors: headerGlassColors())
+                        .backdropBlur(14.0)
+                        .borderWidth(EdgeWidths(bottom: 1))
+                        .borderColor(UI_TOKENS.border)
                     }
                     .width(100.percent)
                     Text("")

@@ -178,9 +178,12 @@ public class KeyPane {
     var onRefresh: () -> Unit
     @Prop
     var onSetRefresh: (Int64) -> Unit
-    /** 浮层开关状态：编辑/查看期间外壳暂停自动刷新，避免刷新覆盖草稿。 */
+    /** 浮层开关状态：编辑/查看/刷新菜单任一打开（供外壳做返回逐层关闭与快捷键保护）。 */
     @Prop
     var onOverlayState: (Bool) -> Unit
+    /** 草稿浮层状态：仅编辑/查看打开时为真（供外壳暂停值页自动刷新）。 */
+    @Prop
+    var onDraftState: (Bool) -> Unit
     @Prop
     var onPatternChange: (String) -> Unit
     @Prop
@@ -404,6 +407,8 @@ public class KeyPane {
     /** 编辑/查看/刷新菜单浮层开关：通知外壳暂停或恢复自动刷新，并供系统返回逐层关闭。 */
     func onModalChanged(): Unit {
         this.onOverlayState(this.editOpen || this.inspectOpen || this.refreshMenuOpen)
+        // 刷新菜单不持有草稿，展开时不应把自动刷新标成「暂停」；仅编辑/查看才暂停。
+        this.onDraftState(this.editOpen || this.inspectOpen)
     }
 
     /** 倒计时归零：刷新胶囊箭头顺时针转一圈，提示已发起一次自动刷新。 */
