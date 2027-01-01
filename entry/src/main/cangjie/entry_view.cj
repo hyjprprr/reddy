@@ -6,6 +6,7 @@ import kit.PerformanceAnalysisKit.Hilog
 import ohos.arkui.state_macro_manage.*
 import ohos.arkui.state_management.AppStorage
 import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
+import ohos.arkui.component_utils.ComponentUtils
 import ohos_app_cangjie_entry.ui.ConnPane
 import ohos_app_cangjie_entry.ui.FloatField
 import ohos_app_cangjie_entry.ui.ConnSidebar
@@ -94,9 +95,24 @@ func paneTransition(): TransitionEffect {
     return TransitionEffect.opacity(0.0).animation(AnimateParam(duration: 200, curve: Curve.Friction))
 }
 
-/** dock 背景：参考版为不透明 surface，Cangjie 绑定未暴露 backgroundBlurStyle。 */
-func dockSurfaceColor(): Int64 {
-    return UI_TOKENS.bgSurface
+/** dock 玻璃透镜渐变：上亮下暗模拟玻璃曲面，配合 backdropBlur 透出身后内容。 */
+func dockGlassColors(): Array<(ResourceColor, Float64)> {
+    return [
+        (UI_TOKENS.glassLume, 0.0),
+        (UI_TOKENS.glassBody, 0.28),
+        (UI_TOKENS.glassBody, 0.66),
+        (UI_TOKENS.glassShade, 1.0)
+    ]
+}
+
+/** header 玻璃渐变：从状态栏实色平滑过渡，避免系统状态栏与顶栏出现色带断层。 */
+func headerGlassColors(): Array<(ResourceColor, Float64)> {
+    return [
+        (UI_TOKENS.bgSurface, 0.0),
+        (UI_TOKENS.glassHeader, 0.35),
+        (UI_TOKENS.glassHeader, 0.75),
+        (UI_TOKENS.glassShade, 1.0)
+    ]
 }
 
 func consoleLineColor(line: String): Int64 {
@@ -701,6 +717,16 @@ class EntryView {
     @State
     var pressedDock: String = ""
 
+    /** dock 沉浸光感：触点跟随的径向光斑画布与淡出状态。 */
+    private var dockGlowCtx: CanvasRenderingContext2D =
+        CanvasRenderingContext2D(RenderingContextSettings(antialias: true))
+    private var dockGlowX: Float64 = -999.0
+    private var dockGlowY: Float64 = 30.0
+    private var dockGlowW: Float64 = 300.0
+    private var dockGlowH: Float64 = 60.0
+    private var dockGlowAlpha: Float64 = 0.0
+    private var dockGlowFading: Bool = false
+
     /** dock 是否被上滑手势隐藏；隐藏时内容铺满整屏。 */
     @State
     var dockHidden: Bool = false
@@ -1005,6 +1031,15 @@ class EntryView {
 
     /** 后台任务结果回主线程后的应用（由 vsync 滴答驱动）。 */
     private func drainTasks(): Unit {
+        // dock 光斑抬手后逐帧渐隐；淡出结束即停掉滴答，空闲期零开销。
+        if (this.dockGlowFading && this.dockGlowAlpha > 0.0) {
+            this.dockGlowAlpha = this.dockGlowAlpha - 0.055
+            if (this.dockGlowAlpha <= 0.0) {
+                this.dockGlowAlpha = 0.0
+                this.dockGlowFading = false
+            }
+            this.redrawDockGlow()
+        }
         // 聚焦期间按帧读取键盘高度：窗口回调写不进 @State，只能靠这里搬到 UI 线程。
         if (this.keyboardPollFrames > 0) {
             let inset = currentKeyboardInset()
@@ -1104,7 +1139,7 @@ class EntryView {
             this.autoReconnect()
         }
         if (!this.tasks.isBusy() && this.subscriptions.size() == 0 && this.refreshSeconds == 0 &&
-            this.keyboardPollFrames == 0 && !this.showingOverview()) {
+            this.keyboardPollFrames == 0 && !this.dockGlowFading && !this.showingOverview()) {
             this.stopTick()
         }
     }
@@ -2066,6 +2101,68 @@ class EntryView {
         let pubNext = if (this.pubInputFocused) { lifted } else { dock }
         if (this.pubBottomState != pubNext) {
             this.pubBottomState = pubNext
+        }
+    }
+
+    /**
+     * dock 沉浸光感：在胶囊内按触点绘制径向柔光，由外层 clip(true) 裁在圆角内。
+     * 不用 createRadialGradient 的透明色标：当前仓颉 Canvas 绑定会把 0x00000000
+     * 当不透明黑渲染（实测光斑外圈糊出黑块）；多层同心圆 + globalAlpha 规避该缺陷。
+     */
+    private func redrawDockGlow(): Unit {
+        let ctx = this.dockGlowCtx
+        ctx.clearRect(0.0, 0.0, this.dockGlowW, this.dockGlowH)
+        if (this.dockGlowAlpha <= 0.01) {
+            return
+        }
+        let radii: Array<Float64> = [72.0, 58.0, 45.0, 33.0, 22.0, 12.0]
+        let alphas: Array<Float64> = [0.04, 0.06, 0.09, 0.13, 0.18, 0.24]
+        ctx.save()
+        var i = 0
+        while (i < radii.size) {
+            // 外层白色高光、内层主题蓝核：浅色玻璃上也能看见光感，不会白上叠白。
+            ctx.fillStyle = if (i < 3) { Color.White } else { UI_TOKENS.accent }
+            ctx.globalAlpha = this.dockGlowAlpha * alphas[i]
+            ctx.beginPath()
+            ctx.arc(this.dockGlowX, this.dockGlowY, radii[i], 0.0, 6.283185307179586)
+            ctx.fill()
+            i += 1
+        }
+        ctx.restore()
+    }
+
+    /** px 偏移换算 vp：与 window_avoid.cj 同口径，WindowOffset 给的是 px。 */
+    private func pxOffsetToVp(px: Float64): Float64 {
+        try {
+            let density = Float64(getDefaultDisplaySync().densityPixels)
+            if (density > 0.0) {
+                return px / density
+            }
+        } catch (err: Exception) {
+            ()
+        }
+        return px
+    }
+
+    /** 屏幕坐标 → 胶囊局部坐标：TouchObject.x/y 是命中子控件的相对坐标，必须用 screenX/Y 减胶囊屏幕偏移。 */
+    private func updateDockGlow(screenX: Float64, screenY: Float64): Unit {
+        try {
+            let rect = ComponentUtils.getRectangleById("reddy-glass-dock")
+            let x = screenX - this.pxOffsetToVp(rect.screenOffset.x)
+            let y = screenY - this.pxOffsetToVp(rect.screenOffset.y)
+            this.dockGlowFading = false
+            this.dockGlowAlpha = 1.0
+            if (this.dockGlowX < -500.0) {
+                this.dockGlowX = x
+                this.dockGlowY = y
+            } else {
+                this.dockGlowX = this.dockGlowX * 0.45 + x * 0.55
+                this.dockGlowY = this.dockGlowY * 0.45 + y * 0.55
+            }
+            this.redrawDockGlow()
+            this.ensureTick()
+        } catch (err: Exception) {
+            ()
         }
     }
 
@@ -5075,10 +5172,7 @@ class EntryView {
         .width(100.percent)
         .height(48)
         .padding(left: 12, right: 12)
-        .backgroundColor(UI_TOKENS.bgSurface)
         .alignItems(VerticalAlign.Center)
-        .borderWidth(EdgeWidths(bottom: 1))
-        .borderColor(UI_TOKENS.border)
     }
 
     @Builder
@@ -5901,19 +5995,46 @@ class EntryView {
     @Builder
     func dockBar() {
         Column() {
-            Row() {
-                this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
-                this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
-                this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
-                this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+            Stack(alignContent: Alignment.TopStart) {
+                Canvas(this.dockGlowCtx)
+                    .width(100.percent)
+                    .height(100.percent)
+                    .onReady({ => this.redrawDockGlow() })
+                Row() {
+                    this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
+                    this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
+                    this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
+                    this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+                }
+                .width(100.percent)
+                .height(100.percent)
+                .padding(left: 6, right: 6)
             }
+            .id("reddy-glass-dock")
             .width(75.percent)
             .height(60)
-            .padding(left: 6, right: 6)
+            .linearGradient(angle: 180.0, colors: dockGlassColors())
+            .backdropBlur(18.0)
             .border(width: 1, color: UI_TOKENS.dockRim)
             .borderRadius(30)
-            .backgroundColor(dockSurfaceColor())
             .shadow(radius: 26.0, color: UI_TOKENS.dockShadow, offsetX: 0.0, offsetY: 10.0)
+            .clip(true)
+            .onAreaChange({ oldArea, area =>
+                this.dockGlowW = area.width.value
+                this.dockGlowH = area.height.value
+                this.redrawDockGlow()
+            })
+            .onTouch({ event =>
+                if (event.eventType == TouchType.Down || event.eventType == TouchType.Move) {
+                    if (event.touches.size > 0) {
+                        let t = event.touches[0]
+                        this.updateDockGlow(t.screenX, t.screenY)
+                    }
+                } else {
+                    this.dockGlowFading = true
+                    this.ensureTick()
+                }
+            })
         }
         .width(100.percent)
         .padding(bottom: 10 + this.insetBottom)
@@ -6575,6 +6696,7 @@ class EntryView {
             }
             .width(100.percent)
             .height(100.percent)
+            .padding(top: currentInsetTop() + 48)
             .onTouch({ event => this.onPageTouch(event) })
 
                 // dock 作为浮层压在内容之上，内容铺满整屏并可从胶囊下方滚过；
@@ -6586,18 +6708,26 @@ class EntryView {
                 }
             }
             .width(100.percent)
-            .layoutWeight(1)
+            .height(100.percent)
+            .backgroundColor(UI_TOKENS.bgPage)
                     }
                     .width(100.percent)
                     .height(100.percent)
-                    .padding(top: currentInsetTop() + 48)
-                    // 顶栏固定层：键盘弹起时只让 body 区域让位，顶栏始终贴住屏幕顶部。
+                    // 顶栏固定层：状态栏与系统栏色严格一致（避免色带断层），
+                    // 仅 48vp 顶栏走玻璃透镜，键盘弹起时顶栏始终贴住屏幕顶部。
                     Column() {
                         Row()
                             .width(100.percent)
                             .height(currentInsetTop())
                             .backgroundColor(UI_TOKENS.bgSurface)
-                        this.topBar()
+                        Column() {
+                            this.topBar()
+                        }
+                        .width(100.percent)
+                        .linearGradient(angle: 180.0, colors: headerGlassColors())
+                        .backdropBlur(14.0)
+                        .borderWidth(EdgeWidths(bottom: 1))
+                        .borderColor(UI_TOKENS.border)
                     }
                     .width(100.percent)
                     Text("")

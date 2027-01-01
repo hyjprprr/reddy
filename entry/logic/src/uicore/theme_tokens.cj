@@ -35,13 +35,24 @@ public class ThemeTokens {
     public let dockRim: Int64
     /** dock 投影色（含透明度），制造悬浮层次。 */
     public let dockShadow: Int64
+    /** 玻璃透镜顶部亮面：模拟曲面反光的高光带。 */
+    public let glassLume: Int64
+    /** 玻璃透镜主体：半透明底色，靠 backdropBlur 让身后内容透上来。 */
+    public let glassBody: Int64
+    /** 玻璃透镜底部暗面：与上亮面组成「上亮下暗」透镜渐变。 */
+    public let glassShade: Int64
+    /** 顶栏玻璃底色：比 dock 稍实，保证文字对比度。 */
+    public let glassHeader: Int64
+    /** 激活图标的轮廓辉光色。 */
+    public let glassGlow: Int64
 
     public init(bgPage: Int64, bgRail: Int64, bgSurface: Int64, bgSurfaceTertiary: Int64, border: Int64,
         textPrimary: Int64,
         textSecondary: Int64, textTertiary: Int64, accent: Int64, accentWash: Int64, accentWashSoft: Int64,
         accentSoft: Int64, accentBorder: Int64,
         success: Int64,
-        warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64, dockRim: Int64, dockShadow: Int64) {
+        warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64, dockRim: Int64, dockShadow: Int64,
+        glassLume: Int64, glassBody: Int64, glassShade: Int64, glassHeader: Int64, glassGlow: Int64) {
         this.bgPage = bgPage
         this.bgRail = bgRail
         this.bgSurface = bgSurface
@@ -62,19 +73,26 @@ public class ThemeTokens {
         this.folderInner = folderInner
         this.dockRim = dockRim
         this.dockShadow = dockShadow
+        this.glassLume = glassLume
+        this.glassBody = glassBody
+        this.glassShade = glassShade
+        this.glassHeader = glassHeader
+        this.glassGlow = glassGlow
     }
 }
 
 public func darkTokens(): ThemeTokens {
     return ThemeTokens(0xFF0E1014, 0xFF13161B, 0xFF171A20, 0xFF1E222A, 0xFF282D36, 0xFFE7EAEE, 0xFF8D97A5,
         0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0x146B9BFF, 0xFF1A2333, 0xFF2C3D5C, 0xFF4ADE80, 0xFFF5A623,
-        0xFFF07470, 0xFF6B9BFF, 0xFF3F5B99, 0x40FFFFFF, 0x66000000)
+        0xFFF07470, 0xFF6B9BFF, 0xFF3F5B99, 0x40FFFFFF, 0x66000000,
+        0x30FFFFFF, 0x8A171A20, 0xA814171D, 0xC0171A20, 0x666B9BFF)
 }
 
 public func lightTokens(): ThemeTokens {
     return ThemeTokens(0xFFF4F5F7, 0xFFF0F2F5, 0xFFFFFFFF, 0xFFF0F2F5, 0xFFE3E7ED, 0xFF15181D, 0xFF667085,
         0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0x0A2563EB, 0xFFEAF1FF, 0xFFC7DAFC, 0xFF16A34A, 0xFFD97706,
-        0xFFDC2626, 0xFF2563EB, 0xFF9DBBF5, 0xFFD7DCE4, 0x22000000)
+        0xFFDC2626, 0xFF2563EB, 0xFF9DBBF5, 0xFFD7DCE4, 0x22000000,
+        0xB8FFFFFF, 0xCFFFFFFF, 0xC4E4EAF2, 0xE6EEF4F8, 0x332563EB)
 }
 
 /** 主题模式 + 系统深浅 → 选中的 token 表。 */

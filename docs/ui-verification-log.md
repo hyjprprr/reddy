@@ -1270,3 +1270,21 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - Stream：重新选择 `stream:orders` 后时间线 12 条，最新 `1798790000000-1` 在第一行，其后按 ID 递减；
   - 频道：订阅 `padch` 后宿主连发 3 条，「消息流」第一行为 `third-最新`、第二行 `second-消息`，新消息到达即出现在顶部。
   - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过（补 `import std.convert.Parsable`）。
+
+## 98. dock / header 毛玻璃与 dock 沉浸光感（2027-01-01）
+
+- **探索结论**：官方沉浸光感 `uiMaterial.ImmersiveMaterial` 不适用于自绘 dock/顶栏，仓颉绑定亦无 `systemMaterial`；改用仓颉已有的 `backdropBlur` / `linearGradient` / `Canvas` 自研，参照参考版 `ShellParts.ets` 的透镜配方（上亮下暗渐变 + `backdropBlur(18)` + 描边 + 投影 + `clip(true)`）。
+- **实现**：
+  - `theme_tokens.cj`：新增 `glassLume` / `glassBody` / `glassShade` / `glassHeader` / `glassGlow` 深浅玻璃语义 token。
+  - `entry_view.cj`：
+    - dock 胶囊改透镜渐变 + `backdropBlur(18)` + 描边/投影/`clip(true)`，内容本就延伸到胶囊下方，滚动文字被真实磨糊；
+    - 顶栏 48vp 走 `headerGlassColors()`（从 `bgSurface` 平滑过渡）+ `backdropBlur(14)`；系统状态栏区域保持 `backgroundColor(UI_TOKENS.bgSurface)`，与 `applyStatusBarContent` 严格同色；
+    - dock 沉浸光感：`Canvas` 6 层同心圆 + `globalAlpha`（外层白高光、内层主题蓝核），`TouchObject.screenX/Y` 减 `ComponentUtils.getRectangleById("reddy-glass-dock").screenOffset` 换算胶囊局部坐标，抬手复用 `ensureTick/drainTasks` 逐帧渐隐，空闲停掉 animator。
+- **踩坑与规避**：
+  - 仓颉 Canvas 绑定把 `createRadialGradient` 的透明色标 `0x00000000` 渲染成不透明黑（实测光斑外圈糊出黑块），改用同心圆 + `globalAlpha` 规避；
+  - `CanvasRenderingContext2D(None)` 存在 `None` 歧义，需 `CanvasRenderingContext2D(RenderingContextSettings(antialias: true))`；`ComponentUtils.getRectangleById` 与 `TouchObject.screenX/Y` 为仓颉实际可用名称。
+- **用户反馈闭环**：第一版把玻璃渐变铺到系统状态栏，导致状态栏背景与 app 不一致；改为状态栏保持 `bgSurface` 实色、仅顶栏 48vp 走玻璃并从 `bgSurface` 起步，重测深浅主题均无断层。
+- **真机验证**（`tools/build-abi.ps1 -Abi arm64-v8a` 通过，Pad `192.168.31.50:37655` + 手机 `192.168.31.208:42617`）：
+  - 手机深色/浅色窄屏：dock 胶囊半透玻璃、身后内容透出被磨糊，触按「订阅」出现跟随柔光且裁在圆角内，无黑块；状态栏与顶栏同色无断层；
+  - Pad 深色三栏：顶栏与状态栏过渡连续，dock 隐藏逻辑与三栏布局不受影响。
+- **OpenSpec**：`2027-01-01-dock-header-glass` 已归档，`cangjie-ui-visual` 与 `cangjie-shell-model` 主规格同步，`openspec validate --specs` 13/13 通过。
