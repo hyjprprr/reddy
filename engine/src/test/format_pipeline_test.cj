@@ -425,3 +425,17 @@ func testJson5NumbersNormalize(): Unit {
     @Expect(strict.contains("5.0"), true)
     @Expect(strict.contains("//"), false)
 }
+
+@Test
+func testCommentAnchorsFollowScalarListOccurrence(): Unit {
+    // 标量列表项按「值 + 出现次序」锚定注释：重复值不会把后一条注释堆到第一项上。
+    let yaml = "- a # first\n# before second\n- a\n"
+    let json = yamlTextToJsonPreserving(yaml)
+    @Expect(json.contains("\"a\", // first"), true)
+    @Expect(json.contains("// before second\n  \"a\""), true)
+    // 反向：JSON5 标量数组项的整行/行尾注释也能跟着元素搬到 YAML。
+    let json5 = "[\n  // first item\n  \"a\",\n  \"a\" // second note\n]"
+    let back = json5TextToYamlPreserving(json5)
+    @Expect(back.contains("# first item\n- a"), true)
+    @Expect(back.contains("- a # second note"), true)
+}

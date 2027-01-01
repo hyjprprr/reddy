@@ -1214,3 +1214,59 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
   - 切回「常规」再进「反馈」：约 1 秒内显示列表并出现「缓存」标签（命中缓存）；
   - 点「刷新」：强制走网络，完成后「缓存」标签消失、列表保持。
 - 验证：`tools/cj-test.ps1` 新增序列化往返用例通过（reddy_engine 223 通过 / 5 项既有失败与本次无关；reddy_logic 40/40）；`tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime` 与默认 arm64 构建均通过。
+
+## 93. JSON5 注释锚点按出现次序配对与标量列表项支持（2027-01-01）
+
+- **问题**：`keyOfLine` 的 JSON 分支只认 `"key": value`，数组里的标量项（`"a",` / `42,` / `true,`）取不到锚点，整行/行尾注释会掉到文档开头；`injectKeyComments` 对同锚点会一次吃掉所有未使用注释，重复标量值的前置注释全堆到第一项，导致错位。
+- **修复**（`engine/src/format/json5.cj`）：
+  - `KeyComment` 新增 `occurrence`（同一锚点在源文档中的出现序号，从 0 起）；`collectKeyComments` 按行递增每个锚点的序号并随注释记录，`injectKeyComments` 只在该行序号匹配时才落注释（前置与行尾各至多一条，命中即 `break`）。
+  - `keyOfLine` JSON 分支新增标量数组项锚点：排除 `{}`/`[]` 行后，无键值冒号的行去掉尾逗号、去引号作为锚点（与 YAML `- a` 的元素值锚点互通），前置整行注释与行尾注释都能随标量元素跨格式搬运。
+  - 带注释的 JSON5 仍保持原文不重排（设计取舍，避免注释丢失）；演示临时键确认仓库无引用、非代码待办，已在 tasks.md 标注结论。
+- **测试**：`engine/src/test/format_pipeline_test.cj` 新增 `testCommentAnchorsFollowScalarListOccurrence`，覆盖 YAML→JSON 重复标量 `- a # first` / `# before second` / `- a` 与 JSON5→YAML 重复 `"a"` 的前置/行尾注释往返。
+- **校验说明**：本机 `cjpm.exe` 被运行环境拦截（Permission denied），未能执行 `tools/cj-test.ps1`；已用 `cjc` 直接编译 `engine` 全部子包（core/text/format/ports/shell/root）与测试包检查语法/类型（无错误），并核对新增用例的期望输出。
+
+## 94. 修复三栏布局值页自动刷新恒显示「暂停」（2027-01-01）
+
+- **现象**：Pad（TGR-W10，三栏布局）在键子页打开值页，设置里已配自动刷新且未打开编辑，刷新胶囊仍显示「暂停」；展开刷新菜单标题为「自动刷新（已暂停 5s）」。
+- **根因**：
+  1. `tickValueAutoRefresh` 用 `nav == NAV_KEYS` 判断值页可见；三栏布局连接工作区的「键」子页在 `nav == NAV_CONN` + `threeCol` + `connTab == keys` 下直接展示值页，导致每帧都被判为「不在键页」→ `refreshPaused = true`。
+  2. `KeyPane.onModalChanged` 把 `refreshMenuOpen` 也算作浮层并回报 `valueOverlayOpen`，展开刷新菜单自身就会暂停自动刷新，标题显示「已暂停」。
+- **修复**：
+  - `entry_view.cj`：新增 `showingKeyPane()`（连接且 `connTab == keys`，且 `nav == NAV_KEYS` 或 `nav == NAV_CONN && threeCol`）替代 `nav != NAV_KEYS` 判定；新增 `valueDraftOpen`，自动刷新只受编辑/查看这类持有草稿的浮层暂停。
+  - `key_pane.cj`：`onModalChanged` 拆分两条回报——`onOverlayState` 仍含编辑/查看/刷新菜单（系统返回逐层关闭与快捷键保护不变），新增 `onDraftState` 只回报 `editOpen || inspectOpen`。
+- **设备验证**（Pad `192.168.31.50:37655`，arm64 重新构建安装，连接 `192.168.31.66:6380` TLS）：
+  - 进入「键」子页并停留在值页（刷新间隔 5s）：胶囊显示倒计时 `5s → 4s …`；展开刷新菜单标题为「自动刷新（倒计时 4s）」，不再出现「暂停」；收起菜单后恢复倒计时。
+  - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过；`install -r` 后启动正常。
+
+## 95. XML 与 JWT 值页语法高亮（2027-01-01）
+
+- **问题**：值页里 XML 走 `textRichLines`，整篇单色，仅有行号；JWT 把载荷展平成 `label = value` 的 `previewBody` 纯文本，也没有着色，头段/签名都没有视图。
+- **实现**（新增 `engine/src/format/markup_rich.cj`，均输出 `RichLine + RichSegment`，不改 UI 渲染管线）：
+  - `xmlRichLines`：逐行词法着色——标签名 / 处理指令目标 `R_KEY`，属性名 `R_NUMBER`，属性值（含引号） `R_STRING`，`<`/`>`/`</`/`/>`/`=`/`<?`/`?>`、CDATA 标记 `R_PUNCT`，文本节点 `R_TEXT`，注释 / DOCTYPE `R_COMMENT`；`<!-- -->` 与 `<![CDATA[ ]]>` 用状态机支持跨行。
+  - `jwtRichLines`：Header / Payload / Signature 三段分色（accent / success / warn），Header 与 Payload 分别 base64url 解码后复用 `jsonRichLines` 做 JSON 语法着色（字段名 accent、字符串绿、数字橙、布尔红），路径加 `hdr:` / `pay:` 前缀避免折叠路径冲突；Signature 单独一行展示并标注未校验。
+  - `formatter.cj`：`F_XML` 分支改用 `xmlRichLines`；`F_JWT` 分支在保留 `rows` 的同时填充 `lines = jwtRichLines(...)`。
+- **测试**：新增 `engine/src/test/markup_rich_test.cj`（XML 标签/属性/引号值/注释/CDATA/跨行注释角色断言 + JWT 头载荷 JSON 着色与签名断言）；用 `cjc` 手工编译 engine 各子包与测试包类型检查通过（本机 `cjpm` 仍被环境拦截未跑 `tools/cj-test.ps1`）。
+- **Pad 实测**（`192.168.31.50:37655`，arm64 重新构建安装，TLS 连接 `192.168.31.66:6380`）：
+  - `config:catalog.xml`：默认格式 XML（探测 97%），标签名蓝色、属性名橙色、属性值绿色、注释/文本分层可见；
+  - `token:jwt`：默认格式 JWT（探测 95%），Header 段粉色 + JSON 两行着色、Payload 段绿色 + 嵌套 `roles` 数组/数字着色、Signature 段橙色。
+  - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过。
+
+## 96. 订阅发布 / Stream 追加按钮点击反馈（2027-01-01）
+
+- **现象**：用户反馈 Stream「追加」/频道「发布」点击后"毫无反应"。Pad 复测确认功能链路本身是通的：按钮点击、校验、XADD/PUBLISH 都执行；"无反应"的感知来自两处：
+  1. 校验失败（未填字段 / 未选 key）只把提示写在**值区顶部**的状态行，按钮在页面底部，键盘弹起或滚动时完全看不到；
+  2. 键盘弹起时底部操作行会抬到键盘上方（实测追加按钮从 y1650 抬到 y857），但用户按惯性点原位置那一下落在键盘上，看起来就是没反应。
+- **修复**（`entry_view.cj`）：XADD 与 PUBLISH 全链路补 toast——校验失败、执行失败、成功（「已追加 stream:orders → <id>」「已发布到 <channel>，N 个订阅端」）三路都有即时提示，与连接页操作反馈一致。
+- **Pad 实测**：空字段点「追加」→ 按钮正上方弹出 toast「请填写 stream key」，顶部状态行同步；键盘弹起时操作行正常抬升，点击抬升后的按钮可正常追加（此前已验证时间线 8→9→10 条）。
+- 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过并已覆盖安装到 Pad。
+
+## 97. 订阅消息流与 Stream 时间线倒序展示（2027-01-01）
+
+- **需求**：频道「消息流」与 Stream「时间线」的最新一条要始终在可视范围内；如自动滚动不易做，采用倒序（最新在最上）。
+- **实现**（`entry_view.cj`）：两处列表改为「最新在最上」——
+  - `rebuildSubMessages`：过滤后的 `subLog` 从尾部向前装配 `subMessages/subMessageTitles/subMessageMetas/subMessageBodies`（四组数组同下标，详情浮层不受影响）；
+  - `rebuildStreamLines`：`streamRaw` 按 entry ID（`毫秒-序号` 数值比较）从新到旧排序后输出，`streamEntryNewerFirst/streamIdParts` 为新增文件级辅助；定时跟随追进来的新条目重建时自然落在顶部。
+- **Pad 实测**（`192.168.31.50:37655`，TLS 6380）：
+  - Stream：重新选择 `stream:orders` 后时间线 12 条，最新 `1798790000000-1` 在第一行，其后按 ID 递减；
+  - 频道：订阅 `padch` 后宿主连发 3 条，「消息流」第一行为 `third-最新`、第二行 `second-消息`，新消息到达即出现在顶部。
+  - 构建：`tools/build-abi.ps1 -Abi arm64-v8a` 通过（补 `import std.convert.Parsable`）。

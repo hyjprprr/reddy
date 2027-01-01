@@ -1,6 +1,7 @@
 ﻿package reddy_engine.format
 
 import std.collection.ArrayList
+import std.collection.HashMap
 
 /**
  * JSON5 支持与「注释保真」转换。
@@ -14,16 +15,23 @@ import std.collection.ArrayList
  * 保证注释原样可见；只有跨格式转换才需要搬运注释。
  */
 
-/** 一条注释及其锚定的键。trailing=true 表示行尾注释，否则是键前的整行注释。 */
+/**
+ * 一条注释及其锚定的键。
+ * trailing=true 表示行尾注释，否则是键前的整行注释；
+ * occurrence 是同一锚点在源文档中第几次出现（从 0 起），
+ * 同名键 / 重复标量值按出现次序一一配对，避免重复项错位。
+ */
 public class KeyComment {
     public let key: String
     public let text: String
     public let trailing: Bool
+    public let occurrence: Int64
 
-    public init(key: String, text: String, trailing: Bool) {
+    public init(key: String, text: String, trailing: Bool, occurrence: Int64) {
         this.key = key
         this.text = text
         this.trailing = trailing
+        this.occurrence = occurrence
     }
 }
 
@@ -543,12 +551,22 @@ func keyOfLine(line: String, isYaml: Bool): String {
         return trimYamlQuotes(trimText(runeSubstring(body, 0, colon)))
     }
     let runes = body.toRuneArray()
-    if (runes.size == 0 || runes[0] == r'{' || runes[0] == r'[') {
+    if (runes.size == 0 || runes[0] == r'{' || runes[0] == r'[' || runes[0] == r'}' || runes[0] == r']') {
         return ""
     }
     let colon = yamlKeyColon(body)
     if (colon <= 0) {
-        return ""
+        // 标量数组项没有键（`"a",` / `42,` / `true,`），去掉尾逗号后用值本身当锚点，
+        // 这样数组元素上的整行/行尾注释才能跟着元素走。
+        var end = runes.size
+        while (end > 0 && runes[end - 1] == r',') {
+            end -= 1
+        }
+        let scalar = trimText(runesToText(runes, 0, end))
+        if (runeCount(scalar) == 0) {
+            return ""
+        }
+        return trimYamlQuotes(scalar)
     }
     let keyPart = trimText(runeSubstring(body, 0, colon))
     return trimYamlQuotes(keyPart)
@@ -567,6 +585,7 @@ func indentOf(line: String): String {
 public func collectKeyComments(text: String, isYaml: Bool): ArrayList<KeyComment> {
     let out = ArrayList<KeyComment>()
     let pending = ArrayList<String>()
+    let seen = HashMap<String, Int64>()
     var inBlock = false
     for (line in text.split("\n")) {
         let trimmed = trimText(line)
@@ -598,19 +617,30 @@ public func collectKeyComments(text: String, isYaml: Bool): ArrayList<KeyComment
         let trailing = if (commentAt >= 0) { trimText(runesToText(runes, commentAt, runes.size)) } else { "" }
         let key = keyOfLine(cleanLine, isYaml)
         if (key.size > 0) {
+            let occurrence = nextOccurrence(seen, key)
             if (pending.size > 0) {
-                out.add(KeyComment(key, joinStrings(pending.toArray(), "\n"), false))
+                out.add(KeyComment(key, joinStrings(pending.toArray(), "\n"), false, occurrence))
                 pending.clear()
             }
             if (trailing.size > 0) {
-                out.add(KeyComment(key, trailing, true))
+                out.add(KeyComment(key, trailing, true, occurrence))
             }
         }
     }
     if (pending.size > 0) {
-        out.add(KeyComment("", joinStrings(pending.toArray(), "\n"), false))
+        out.add(KeyComment("", joinStrings(pending.toArray(), "\n"), false, -1))
     }
     return out
+}
+
+/** 取出某锚点当前的出现序号并将其计数加一。 */
+func nextOccurrence(seen: HashMap<String, Int64>, key: String): Int64 {
+    let next = match (seen.get(key)) {
+        case Some(value) => value
+        case None => 0
+    }
+    seen[key] = next + 1
+    return next
 }
 
 func commentLineFor(targetIsYaml: Bool, raw: String): String {
@@ -726,16 +756,21 @@ public func injectKeyComments(targetText: String, targetIsYaml: Bool,
         }
         r += 1
     }
+    let seen = HashMap<String, Int64>()
     for (line in targetText.split("\n")) {
         let key = keyOfLine(line, targetIsYaml)
         if (key.size > 0) {
+            let occurrence = nextOccurrence(seen, key)
             let indent = indentOf(line)
+            // 同一锚点按出现次序一一配对：首个未使用的同序号注释才落在此行，
+            // 重复键/重复标量值不会把第二条注释也堆到第一行上。
             var k: Int64 = 0
             while (k < comments.size) {
                 let c = comments[k]
-                if (!used[k] && !c.trailing && c.key == key) {
+                if (!used[k] && !c.trailing && c.key == key && c.occurrence == occurrence) {
                     appendCommentBlock(out, c.text, targetIsYaml, indent)
                     used[k] = true
+                    break
                 }
                 k += 1
             }
@@ -743,9 +778,10 @@ public func injectKeyComments(targetText: String, targetIsYaml: Bool,
             var t: Int64 = 0
             while (t < comments.size) {
                 let c = comments[t]
-                if (!used[t] && c.trailing && c.key == key) {
+                if (!used[t] && c.trailing && c.key == key && c.occurrence == occurrence) {
                     result = result + " " + commentLineFor(targetIsYaml, c.text)
                     used[t] = true
+                    break
                 }
                 t += 1
             }

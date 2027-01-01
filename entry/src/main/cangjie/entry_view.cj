@@ -37,6 +37,8 @@ import reddy_logic.uicore.TaskToken
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow, buildConnRows, moveToGroup, reorderFolder, reorderProfile}
 import std.collection.ArrayList
 import std.collection.HashMap
+import std.convert.Parsable
+import std.sort.sort
 import std.time.DateTime
 
 /**
@@ -115,6 +117,41 @@ func statusColor(state: String): Int64 {
         return UI_TOKENS.warn
     }
     return UI_TOKENS.textTertiary
+}
+
+/** stream 条目 ID（`毫秒-序号`）拆成可比较的数值对；解析失败按 0 处理。 */
+func streamIdParts(id: String): (Int64, Int64) {
+    let parts = id.split("-")
+    var ms: Int64 = 0
+    var seq: Int64 = 0
+    if (parts.size > 0) {
+        try {
+            ms = Int64.parse(parts[0].trimAscii())
+        } catch (err: Exception) {
+            ms = 0
+        }
+    }
+    if (parts.size > 1) {
+        try {
+            seq = Int64.parse(parts[1].trimAscii())
+        } catch (err: Exception) {
+            seq = 0
+        }
+    }
+    return (ms, seq)
+}
+
+/** stream 条目按 ID 从新到旧排序（时间线最新一条固定在顶部）。 */
+func streamEntryNewerFirst(a: StreamEntry, b: StreamEntry): Ordering {
+    let (ams, aseq) = streamIdParts(a.id)
+    let (bms, bseq) = streamIdParts(b.id)
+    if (ams != bms) {
+        return if (ams > bms) { Ordering.LT } else { Ordering.GT }
+    }
+    if (aseq != bseq) {
+        return if (aseq > bseq) { Ordering.LT } else { Ordering.GT }
+    }
+    return Ordering.EQ
 }
 
 @Entry
@@ -824,6 +861,8 @@ class EntryView {
     private var lastValueTickMs: Int64 = 0
     /** 编辑/查看浮层打开时暂停自动刷新，避免刷新把草稿顶掉。 */
     private var valueOverlayOpen: Bool = false
+    /** 真正持有草稿的浮层（编辑/查看）：仅这类浮层暂停值页自动刷新，刷新菜单本身不暂停。 */
+    private var valueDraftOpen: Bool = false
     /** 自动刷新静默标记：为真时不清空正文，且内容签名未变则跳过重渲染。 */
     private var previewSilent: Bool = false
     /** 当前值内容签名，用于判断自动刷新读回数据是否变化。 */
@@ -2421,8 +2460,27 @@ class EntryView {
     }
 
     /**
+     * 值页是否正在显示：窄屏独立键页，或宽屏三栏连接工作区的「键」子页。
+     * 三栏布局下进入键子页时 nav 仍可能是 NAV_CONN，只看 nav == NAV_KEYS 会把
+     * 正在显示的值页误判成不可见而一直显示「暂停」。
+     */
+    private func showingKeyPane(): Bool {
+        if (!this.conn.connected || this.connTab != "keys") {
+            return false
+        }
+        if (this.nav == NAV_KEYS) {
+            return true
+        }
+        if (this.nav == NAV_CONN && this.threeCol) {
+            return true
+        }
+        return false
+    }
+
+    /**
      * 值页自动刷新节拍：每秒递减倒计时，归零后重读当前键。
-     * 与参考版一致——不在键页、未选中键或未连接时暂停，避免后台空跑。
+     * 与参考版一致——不在键页、未选中键或未连接时暂停，避免后台空跑；
+     * 只有编辑/查看这类持有草稿的浮层才暂停，刷新菜单展开时照常倒计时。
      */
     private func tickValueAutoRefresh(): Unit {
         if (this.refreshSeconds <= 0) {
@@ -2432,8 +2490,7 @@ class EntryView {
             return
         }
         let now = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
-        if (this.nav != NAV_KEYS || this.selectedKey.size == 0 || !this.conn.connected ||
-            this.valueOverlayOpen) {
+        if (!this.showingKeyPane() || this.selectedKey.size == 0 || this.valueDraftOpen) {
             this.refreshPaused = true
             this.lastValueTickMs = now
             return
@@ -2541,7 +2598,10 @@ class EntryView {
         let titles = ArrayList<String>()
         let metas = ArrayList<String>()
         let bodies = ArrayList<String>()
-        for (msg in filtered) {
+        // 倒序展示：最新一条固定在列表顶部，新消息到达时始终在可视范围内。
+        var i: Int64 = filtered.size - 1
+        while (i >= 0) {
+            let msg = filtered[i]
             let prefix = if (msg.isPatternHit()) { "[模式] " } else { "" }
             let payload = if (msg.payload.size > 200) { msg.payload[..200] + "…" } else { msg.payload }
             lines.add(msg.time + "  " + prefix + msg.channel + "  ·  " + payload)
@@ -2549,6 +2609,7 @@ class EntryView {
             metas.add(msg.time + "  ·  " + (if (msg.isPatternHit()) { "模式 " + msg.pattern } else { "精确频道" })
                 + "  ·  " + msg.payload.size.toString() + " 字符")
             bodies.add(msg.payload)
+            i -= 1
         }
         this.subMessages = lines
         this.subMessageTitles = titles
@@ -2739,7 +2800,15 @@ class EntryView {
 
     private func rebuildStreamLines(): Unit {
         let lines = ArrayList<String>()
+        // 倒序展示：时间线按 ID 从新到旧排，最新一条固定在顶部，
+        // 定时跟随追进来的新条目不需要滚动就落在可视范围内。
+        let ordered = ArrayList<StreamEntry>()
         for (entry in this.streamRaw) {
+            ordered.add(entry)
+        }
+        let arr = ordered.toArray()
+        sort(arr, by: streamEntryNewerFirst, stable: true, descending: false)
+        for (entry in arr) {
             var fields = ""
             for (pair in entry.fields) {
                 if (pair.size >= 2) {
@@ -2797,6 +2866,8 @@ class EntryView {
         let problem = validateXadd(key, fieldPairsToArgs(fields))
         if (problem.size > 0) {
             this.streamStatus = problem
+            // 状态行在值区顶部，键盘/滚动时看不到；按钮在底部，必须用 toast 反馈。
+            this.notify(problem)
             return
         }
         let command = xaddCommand(key, fieldPairsToArgs(fields))
@@ -2810,9 +2881,11 @@ class EntryView {
         let reply = this.pendingStreamStatus
         if (reply.startsWith("ERR")) {
             this.streamStatus = reply
+            this.notify(reply)
             return
         }
         this.streamStatus = "已追加 " + reply
+        this.notify("已追加 stream:orders → " + reply)
         this.streamFields = ""
         if (this.streamSelected.size > 0) {
             this.loadStreamPage(false)
@@ -3250,6 +3323,8 @@ class EntryView {
         let problem = validatePublish(channel, payload)
         if (problem.size > 0) {
             this.subStatus = problem
+            // 发布条在页面底部，校验失败只写顶部状态行看不到，toast 同步提示。
+            this.notify(problem)
             return
         }
         this.pendingPublishChannel = channel
@@ -3269,6 +3344,7 @@ class EntryView {
     private func applyPublish(value: String): Unit {
         if (value.startsWith("ERR|")) {
             this.subStatus = value["ERR|".size..]
+            this.notify(this.subStatus)
             return
         }
         let receivers = parseCount(value["OK|".size..])
@@ -3284,6 +3360,7 @@ class EntryView {
         }
         this.pubReceipts = lines
         this.subStatus = "已发布到 " + this.pendingPublishChannel + "，${receivers} 个订阅端"
+        this.notify(this.subStatus)
         this.pubPayload = ""
         this.logEvent("I", "data", this.subStatus)
     }
@@ -4783,6 +4860,7 @@ class EntryView {
             onRefresh: { => this.refreshValueManually() },
             onSetRefresh: { seconds => this.setValueRefreshSeconds(seconds) },
             onOverlayState: { open => this.valueOverlayOpen = open },
+            onDraftState: { open => this.valueDraftOpen = open },
             onPatternChange: { value =>
                 this.scanPattern = value
                 this.rebuildKeyViews()

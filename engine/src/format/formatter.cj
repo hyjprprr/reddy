@@ -566,9 +566,11 @@ public class FormatController {
             let jwt = inspectJwt(utf8Decode(limited))
             if (jwt.valid) {
                 state.rows = jwtRows(jwt.payload)
+                state.lines = jwtRichLines(utf8Decode(limited), jwt, 2000)
                 state.note = appendNote(state.note, "头段：" + oneLineText(jwt.header))
             } else {
                 state.text = utf8Decode(limited)
+                state.lines = textRichLines(state.text, 2000)
                 state.note = appendNote(state.note, "无法按 JWT 展示：不是三段式令牌")
             }
             return state
@@ -576,8 +578,13 @@ public class FormatController {
 
         // 文本 / XML / URL / 时间戳：原样显示，附上识别依据
         state.text = utf8Decode(limited)
-        // 文本视图也给行号，和 JSON/YAML 视图保持同一种阅读节奏。
-        state.lines = textRichLines(state.text, 2000)
+        // 文本视图也给行号，和 JSON/YAML 视图保持同一种阅读节奏；
+        // XML 走标签/属性/字符串/注释着色，其余仍是单色文本。
+        if (state.format == F_XML) {
+            state.lines = xmlRichLines(state.text, 2000)
+        } else {
+            state.lines = textRichLines(state.text, 2000)
+        }
         let best = bestCandidate(state.candidates)
         if (state.format == F_URL) {
             state.note = appendNote(state.note, "单行链接，点击可复制")
