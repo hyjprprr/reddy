@@ -45,6 +45,14 @@ public class ThemeTokens {
     public let glassHeader: Int64
     /** 激活图标的轮廓辉光色。 */
     public let glassGlow: Int64
+    /** dock 触及 tab 放大镜：顶部浅高光。 */
+    public let lensLume: Int64
+    /** dock 触及 tab 放大镜：底部浅洗，避免明显光圈。 */
+    public let lensShade: Int64
+    /** dock 触及 tab 放大镜：细亮描边。 */
+    public let lensRim: Int64
+    /** dock 放大镜边缘羽化色：多层低透明度同心圆柔化边界。 */
+    public let lensHalo: Int64
 
     public init(bgPage: Int64, bgRail: Int64, bgSurface: Int64, bgSurfaceTertiary: Int64, border: Int64,
         textPrimary: Int64,
@@ -52,7 +60,8 @@ public class ThemeTokens {
         accentSoft: Int64, accentBorder: Int64,
         success: Int64,
         warn: Int64, danger: Int64, folderBody: Int64, folderInner: Int64, dockRim: Int64, dockShadow: Int64,
-        glassLume: Int64, glassBody: Int64, glassShade: Int64, glassHeader: Int64, glassGlow: Int64) {
+        glassLume: Int64, glassBody: Int64, glassShade: Int64, glassHeader: Int64, glassGlow: Int64,
+        lensLume: Int64, lensShade: Int64, lensRim: Int64, lensHalo: Int64) {
         this.bgPage = bgPage
         this.bgRail = bgRail
         this.bgSurface = bgSurface
@@ -78,6 +87,10 @@ public class ThemeTokens {
         this.glassShade = glassShade
         this.glassHeader = glassHeader
         this.glassGlow = glassGlow
+        this.lensLume = lensLume
+        this.lensShade = lensShade
+        this.lensRim = lensRim
+        this.lensHalo = lensHalo
     }
 }
 
@@ -85,14 +98,16 @@ public func darkTokens(): ThemeTokens {
     return ThemeTokens(0xFF0E1014, 0xFF13161B, 0xFF171A20, 0xFF1E222A, 0xFF282D36, 0xFFE7EAEE, 0xFF8D97A5,
         0xFF68717E, 0xFF6B9BFF, 0x2E6B9BFF, 0x146B9BFF, 0xFF1A2333, 0xFF2C3D5C, 0xFF4ADE80, 0xFFF5A623,
         0xFFF07470, 0xFF6B9BFF, 0xFF3F5B99, 0x40FFFFFF, 0x66000000,
-        0x30FFFFFF, 0x8A171A20, 0xA814171D, 0xC0171A20, 0x666B9BFF)
+        0x30FFFFFF, 0x8A171A20, 0xA814171D, 0xC0171A20, 0x666B9BFF,
+        0x2EFFFFFF, 0x0AFFFFFF, 0x48FFFFFF, 0x22FFFFFF)
 }
 
 public func lightTokens(): ThemeTokens {
     return ThemeTokens(0xFFF4F5F7, 0xFFF0F2F5, 0xFFFFFFFF, 0xFFF0F2F5, 0xFFE3E7ED, 0xFF15181D, 0xFF667085,
         0xFF98A2B3, 0xFF2563EB, 0x242563EB, 0x0A2563EB, 0xFFEAF1FF, 0xFFC7DAFC, 0xFF16A34A, 0xFFD97706,
         0xFFDC2626, 0xFF2563EB, 0xFF9DBBF5, 0xFFD7DCE4, 0x22000000,
-        0xB8FFFFFF, 0xCFFFFFFF, 0xC4E4EAF2, 0xE6EEF4F8, 0x332563EB)
+        0xB8FFFFFF, 0xCFFFFFFF, 0xC4E4EAF2, 0xE6EEF4F8, 0x332563EB,
+        0x9CC8D6E8, 0x52B8C9DE, 0xA6A8B8CE, 0x42A8B8CE)
 }
 
 /** 主题模式 + 系统深浅 → 选中的 token 表。 */
