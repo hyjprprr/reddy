@@ -1,6 +1,7 @@
 package reddy_engine
 
 import reddy_engine.core.*
+import reddy_engine.i18n.{tr, tf}
 import reddy_engine.format.truncationHint
 import reddy_engine.format.parseJson
 import reddy_engine.format.jsonNodePretty
@@ -76,7 +77,7 @@ public class StringValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_STRING)
         view.label = this.label()
-        view.columns.add("值")
+        view.columns.add("值") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -157,7 +158,7 @@ public class JsonValueHandler <: ValueHandler {
                 let raw = respTextOf(reply)
                 view.text = prettyJson(raw)
                 view.total = raw.size
-                view.note = "RedisJSON 模块键，写入使用 JSON.SET <key> $ <value>"
+                view.note = tr("value.note.redisJson")
             case None => ()
         }
         return view
@@ -224,8 +225,8 @@ public class HashValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_HASH)
         view.label = this.label()
-        view.columns.add("字段")
-        view.columns.add("值")
+        view.columns.add("字段") // i18n-ignore: tech
+        view.columns.add("值") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -250,7 +251,7 @@ public class HashValueHandler <: ValueHandler {
                 view.cursor = cursor
                 view.hasMore = cursor != "0"
                 if (view.hasMore && view.rows.size == 0) {
-                    view.note = "本批无匹配字段，可继续加载"
+                    view.note = tr("value.note.noMatchFields")
                 }
             case None => ()
         }
@@ -305,7 +306,7 @@ public class ListValueHandler <: ValueHandler {
         let view = ValueView.empty(T_LIST)
         view.label = this.label()
         view.columns.add("#")
-        view.columns.add("值")
+        view.columns.add("值") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -331,7 +332,7 @@ public class ListValueHandler <: ValueHandler {
                 view.hasMore = page.offset + items.size < total
                 view.cursor = if (view.hasMore) { (page.offset + items.size).toString() } else { "" }
                 if (page.offset > 0 && view.rows.size == 0) {
-                    view.note = "该区间无元素（可能已被裁剪），总长 " + total.toString()
+                    view.note = tf("value.note.emptyRange", [total.toString()])
                 }
             case None => ()
         }
@@ -399,7 +400,7 @@ public class SetValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_SET)
         view.label = this.label()
-        view.columns.add("成员")
+        view.columns.add("成员") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -498,8 +499,8 @@ public class ZsetValueHandler <: ValueHandler {
         let view = ValueView.empty(T_ZSET)
         view.label = this.label()
         view.columns.add("#")
-        view.columns.add("成员")
-        view.columns.add("分值")
+        view.columns.add("成员") // i18n-ignore: tech
+        view.columns.add("分值") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -523,7 +524,7 @@ public class ZsetValueHandler <: ValueHandler {
                         view.rows.add(ValueRow(member, [(page.offset + i + 1).toString(), member, ""], true))
                         i += 1
                     }
-                    view.note = "按成员字典序；该顺序仅在全部成员分值相同时有定义"
+                    view.note = tr("value.note.zsetByMember")
                 } else {
                     let pairs = withScores(items)
                     var i: Int64 = 0
@@ -535,7 +536,7 @@ public class ZsetValueHandler <: ValueHandler {
                         i += 1
                     }
                     if (page.desc) {
-                        view.note = "按分值倒序"
+                        view.note = tr("value.note.zsetByScoreDesc")
                     }
                 }
                 view.hasMore = page.offset + view.rows.size < total
@@ -590,7 +591,7 @@ public class GeoValueHandler <: ValueHandler {
     }
 
     public func label(): String {
-        return "Geo（底层 zset）"
+        return tr("value.type.geo")
     }
 
     public func sizeKind(): String {
@@ -610,9 +611,9 @@ public class GeoValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_GEO)
         view.label = this.label()
-        view.columns.add("成员")
-        view.columns.add("经度")
-        view.columns.add("纬度")
+        view.columns.add("成员") // i18n-ignore: tech
+        view.columns.add("经度") // i18n-ignore: tech
+        view.columns.add("纬度") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -640,7 +641,7 @@ public class GeoValueHandler <: ValueHandler {
                 }
                 view.hasMore = page.offset + view.rows.size < total
                 view.cursor = if (view.hasMore) { (page.offset + view.rows.size).toString() } else { "" }
-                view.note = "经纬度为服务端 geohash 解码结果，不加载在线底图"
+                view.note = tr("value.note.geoCoords")
             case None => ()
         }
         return view
@@ -677,10 +678,10 @@ public class GeoValueHandler <: ValueHandler {
     /** 解 `GEOSEARCH ... WITHCOORD`：`[[成员, [经度, 纬度]], …]`。 */
     public func decodeSearch(replies: Array<RespValue>): ValueView {
         let view = ValueView.empty(T_GEO)
-        view.label = "Geo 半径查询"
-        view.columns.add("成员")
-        view.columns.add("经度")
-        view.columns.add("纬度")
+        view.label = tr("value.label.geoRadius")
+        view.columns.add("成员") // i18n-ignore: tech
+        view.columns.add("经度") // i18n-ignore: tech
+        view.columns.add("纬度") // i18n-ignore: tech
         match (respAt(replies, 0)) {
             case Some(reply) =>
                 if (respIsError(reply)) {
@@ -701,7 +702,7 @@ public class GeoValueHandler <: ValueHandler {
                         formatCoord(respNumOf(coord[1]))], false))
                 }
                 view.total = view.rows.size
-                view.note = "按距离升序，仅展示坐标，不加载在线底图"
+                view.note = tr("value.note.geoDistance")
             case None => ()
         }
         return view
@@ -742,8 +743,8 @@ public class StreamValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_STREAM)
         view.label = this.label()
-        view.columns.add("消息 ID")
-        view.columns.add("字段")
+        view.columns.add("消息 ID") // i18n-ignore: tech
+        view.columns.add("字段") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -791,7 +792,7 @@ public class StreamValueHandler <: ValueHandler {
         }
         let groups = respItemsOf(reply)
         if (groups.size == 0) {
-            return if (prefix.size > 0) { prefix } else { "无消费组" }
+            return if (prefix.size > 0) { prefix } else { tr("value.groups.none") }
         }
         let lines = ArrayList<String>()
         for (entry in groups) {
@@ -813,10 +814,10 @@ public class StreamValueHandler <: ValueHandler {
                     lag = respIntOf(pair[1])
                 }
             }
-            lines.add(name + "（消费者 " + consumers.toString() + "，pending " + pending.toString() +
-                "，lag " + (if (lag < 0) { "未知" } else { lag.toString() }) + "）")
+            lines.add(tf("value.groups.item", [name, consumers.toString(), pending.toString(),
+                if (lag < 0) { tr("stream.unknown") } else { lag.toString() }]))
         }
-        let summary = "消费组：" + joinText(lines.toArray(), "；")
+        let summary = tf("value.groups.summary", [joinText(lines.toArray(), "；")])
         return if (prefix.size > 0) { prefix + " · " + summary } else { summary }
     }
 
@@ -864,7 +865,7 @@ public class BitmapValueHandler <: ValueHandler {
     }
 
     public func label(): String {
-        return "Bitmap（底层 string）"
+        return tr("value.type.bitmap")
     }
 
     public func sizeKind(): String {
@@ -884,9 +885,9 @@ public class BitmapValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_BITMAP)
         view.label = this.label()
-        view.columns.add("字节偏移")
-        view.columns.add("位（高位在左）")
-        view.columns.add("置位数")
+        view.columns.add("字节偏移") // i18n-ignore: tech
+        view.columns.add("位（高位在左）") // i18n-ignore: tech
+        view.columns.add("置位数") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -929,10 +930,10 @@ public class BitmapValueHandler <: ValueHandler {
             i += 1
         }
         view.truncated = bytes > raw.size
-        view.note = "置位总数 " + (if (setBits >= 0) { setBits.toString() } else { "未知" }) +
-            (if (view.truncated) { "；矩阵仅显示前 " + raw.size.toString() + " 字节，共 " + bytes.toString() + " 字节" } else { "" })
+        view.note = tf("value.note.bitmap", [if (setBits >= 0) { setBits.toString() } else { tr("stream.unknown") }]) +
+            (if (view.truncated) { tf("value.note.bitmapTruncated", [raw.size.toString(), bytes.toString()]) } else { "" })
         if (setBits >= 0 && ones != setBits && bytes == raw.size) {
-            view.note += "（采样计数 " + ones.toString() + "，与服务端不一致）"
+            view.note += tf("value.note.bitmapSampleMismatch", [ones.toString()])
         }
         return view
     }
@@ -984,7 +985,7 @@ public class HllValueHandler <: ValueHandler {
     }
 
     public func label(): String {
-        return "HyperLogLog（底层 string）"
+        return tr("value.type.hll")
     }
 
     public func sizeKind(): String {
@@ -1002,7 +1003,7 @@ public class HllValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_HLL)
         view.label = this.label()
-        view.columns.add("估算基数")
+        view.columns.add("估算基数") // i18n-ignore: tech
         if (replies.size == 0) {
             return view
         }
@@ -1018,10 +1019,10 @@ public class HllValueHandler <: ValueHandler {
         }
         view.text = count.toString()
         view.total = count
-        view.rows.add(ValueRow("card", ["约 " + count.toString()], false))
-        view.note = "PFCOUNT 估算基数，标准误差约 0.81%" +
-            (if (bytes >= 0) { "；占用 " + bytes.toString() + " 字节" } else { "" }) +
-            "。HyperLogLog 不可逐项读取，只能估算去重数量"
+        view.rows.add(ValueRow("card", [tf("value.hll.cardApprox", [count.toString()])], false))
+        view.note = tr("value.note.hll") +
+            (if (bytes >= 0) { tf("value.note.hllBytes", [bytes.toString()]) } else { "" }) +
+            tr("value.note.hllTail")
         return view
     }
 
@@ -1048,7 +1049,7 @@ public class UnknownValueHandler <: ValueHandler {
     }
 
     public func label(): String {
-        return "未知类型"
+        return tr("value.type.unknown")
     }
 
     public func sizeKind(): String {
@@ -1066,7 +1067,7 @@ public class UnknownValueHandler <: ValueHandler {
     public func decode(replies: Array<RespValue>, page: PageRequest): ValueView {
         let view = ValueView.empty(T_UNKNOWN)
         view.label = this.label()
-        view.note = "暂不支持该类型的内容视图，可查看元信息或删除该键"
+        view.note = tr("value.note.unsupportedType")
         return view
     }
 

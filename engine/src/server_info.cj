@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import std.convert.Parsable
 
 /**
@@ -302,10 +303,10 @@ public func parseClusterNodes(text: String): Array<ClusterNodeView> {
 public func infoBlockReason(error: String): String {
     let lower = error.toAsciiLower()
     if (lower.contains("unknown command") || lower.contains("err unknown")) {
-        return "服务端未开放 INFO（可能被 rename-command 禁用）"
+        return tr("err.info.disabled")
     }
     if (lower.contains("noauth") || lower.contains("noperm") || lower.contains("permission")) {
-        return "当前账号无权执行 INFO"
+        return tr("err.info.noPermission")
     }
     return ""
 }

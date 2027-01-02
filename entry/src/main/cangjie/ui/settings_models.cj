@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry.ui
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 
 /** 设置·日志列表行：界面只读，字段由外壳按 LogBuffer 刷新。 */
 public class LogRow {
@@ -8,7 +9,7 @@ public class LogRow {
     public var fullTime: String = ""
     public var level: String = "I"
     public var category: String = "app"
-    public var categoryLabel: String = "应用"
+    public var categoryLabel: String = tr("log.category.app")
     public var message: String = ""
 
     public init() {}

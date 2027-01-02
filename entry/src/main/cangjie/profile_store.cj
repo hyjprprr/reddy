@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import std.convert.*
 import kit.AbilityKit.UIAbilityContext
 import ohos.data.preferences.*
@@ -88,7 +89,7 @@ func readPreference(store: String, key: String): String {
             } catch (err: Exception) {
                 // 文件被截断/写坏时 Preferences 在打开阶段就会抛错；不能吞掉，
                 // 否则界面只会看到「连接凭空消失」而没有任何解释。
-                lastPreferenceProblem = store + " 读取失败：" + err.message
+                lastPreferenceProblem = tf("ui.store.readFailed", [store, err.message])
                 return ""
             }
         case None => return ""
@@ -102,7 +103,7 @@ func brokenStoreBackup(store: String): String {
             let base = ctx.filesDir + "/../preferences/" + store
             try {
                 if (!FileIo.access(base) && FileIo.access(base + ".broken")) {
-                    return "检测到损坏的 " + store + ".broken 备份，本次以默认配置启动（原文件已保留）"
+                    return tf("ui.store.brokenBackup", [store])
                 }
             } catch (err: Exception) {
                 return ""
@@ -339,7 +340,7 @@ func exportProfilesToFile(): String {
             } catch (err: Exception) {
                 return "ERR " + err.message
             }
-        case None => return "ERR 无应用上下文"
+        case None => return "ERR " + tr("ui.store.noContext")
     }
 }
 
@@ -350,15 +351,15 @@ func importProfilesFromFile(): String {
             let path = ctx.filesDir + EXPORT_FILE
             try {
                 if (!FileIo.access(path)) {
-                    return "ERR 未找到导出文件"
+                    return "ERR " + tr("ui.store.exportNotFound")
                 }
                 let raw = FileIo.readText(path)
                 if (raw.trimAscii().size == 0) {
-                    return "ERR 导出文件为空"
+                    return "ERR " + tr("ui.store.exportEmpty")
                 }
                 let parsed = parseProfiles(raw)
                 if (parsed.profiles.size == 0) {
-                    let reason = if (parsed.problem.size > 0) { parsed.problem } else { "无可导入条目" }
+                    let reason = if (parsed.problem.size > 0) { parsed.problem } else { tr("ui.store.noImportable") }
                     return "ERR " + reason
                 }
                 writePreference(V1_STORE_NAME, V1_KEY, raw)
@@ -366,7 +367,7 @@ func importProfilesFromFile(): String {
             } catch (err: Exception) {
                 return "ERR " + err.message
             }
-        case None => return "ERR 无应用上下文"
+        case None => return "ERR " + tr("ui.store.noContext")
     }
 }
 

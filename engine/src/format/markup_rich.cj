@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 
 /*
  * XML / JWT 的语法着色：和 JSON / YAML 一样输出 RichLine + 语义角色，
@@ -267,7 +269,7 @@ public func jwtRichLines(token: String, jwt: JwtParts, maxLines: Int64): Array<R
     let out = ArrayList<RichLine>()
     let segments = trimText(token).split(".")
 
-    appendJwtLabel(out, "Header", R_KEY, "base64url · 已解码")
+    appendJwtLabel(out, "Header", R_KEY, tr("fmt.jwt.decoded"))
     let headerParsed = parseJson(jwt.header)
     if (headerParsed.ok && (headerParsed.top == J_OBJECT || headerParsed.top == J_ARRAY)) {
         appendJsonRich(out, headerParsed.node, "hdr:", maxLines)
@@ -277,7 +279,7 @@ public func jwtRichLines(token: String, jwt: JwtParts, maxLines: Int64): Array<R
     }
 
     appendJwtBlank(out)
-    appendJwtLabel(out, "Payload", R_STRING, "base64url · 已解码")
+    appendJwtLabel(out, "Payload", R_STRING, tr("fmt.jwt.decoded"))
     let payloadParsed = parseJson(jwt.payload)
     if (payloadParsed.ok && (payloadParsed.top == J_OBJECT || payloadParsed.top == J_ARRAY)) {
         appendJsonRich(out, payloadParsed.node, "pay:", maxLines)
@@ -287,7 +289,7 @@ public func jwtRichLines(token: String, jwt: JwtParts, maxLines: Int64): Array<R
     }
 
     appendJwtBlank(out)
-    appendJwtLabel(out, "Signature", R_NUMBER, "base64url · 未校验")
+    appendJwtLabel(out, "Signature", R_NUMBER, tr("fmt.jwt.unverified"))
     if (segments.size == 3) {
         out.add(RichLine(out.size + 1, 0, "$jwt-sig", Array<String>(), false, -1,
             [seg(segments[2], R_NUMBER)]))

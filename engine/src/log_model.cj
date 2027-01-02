@@ -3,6 +3,7 @@ package reddy_engine
 import std.collection.ArrayList
 import std.convert.Parsable
 import reddy_engine.core.trimWhitespace
+import reddy_engine.i18n.tr
 import reddy_engine.format.parseJson
 import reddy_engine.format.JsonNode
 import reddy_engine.format.J_OBJECT
@@ -253,17 +254,18 @@ public func redactLine(text: String): String {
     return redactRedisUrls(redactSensitivePairs(text.toRuneArray()))
 }
 
+/** 分类标签按当前生效语言取文案；历史日志正文仍保持生成时原文。 */
 public func logCategoryLabel(category: String): String {
     if (category == "conn") {
-        return "连接"
+        return tr("log.category.conn")
     }
     if (category == "data") {
-        return "存储"
+        return tr("log.category.data")
     }
     if (category == "ui") {
-        return "界面"
+        return tr("log.category.ui")
     }
-    return "应用"
+    return tr("log.category.app")
 }
 
 public func normalizeLogCategory(category: String): String {

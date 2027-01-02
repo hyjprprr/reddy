@@ -58,13 +58,43 @@ powershell -File tools/build-abi.ps1 -Abi x86_64 -EmulatorRuntime   # 缺系统 
 
 「选择文件」经 `ohos.ark_interop` 调用系统 `file.picker` 的 `DocumentViewPicker`，再按返回 URI 用 `FileIo` 读取；选中后显示张数、DER 大小与 SHA-256 指纹，格式无效会阻止连接。「高级」中也支持粘贴 PEM（单行自动折行）。
 
+## 国际化与文案目录
+
+界面与引擎错误/状态提示支持 **简体中文 / 繁体中文 / 日文 / 韩文 / 英文** 五种语言，默认「跟随系统」，系统语言不在支持范围内时回退英文。语言设置键为 `display.language`（允许值 `system`、`zh-Hans`、`zh-Hant`、`ja`、`ko`、`en`）：
+
+- 仅应用级生效：设置模型对 `KEY_LANGUAGE` 特判，读写都只走 `doc.app`，连接层/会话层的同名覆盖无效；不纳入 `appearanceKeys()`，因此「恢复外观默认」不会重置语言。
+- 宿主入口 `entry/src/main/cangjie/main_ability.cj` 在 `onCreate` / `onForeground` 读取 `resourceManager.getConfiguration().locale`，失败兜底 `System.getAppPreferredLanguage()`，再失败回退英文；结果写入 `AppStorage["systemLocale"]`。仓颉绑定无 `onConfigurationUpdate`，系统语言改变后回到前台即跟随刷新。
+- 切换语言时 `EntryView` 递增 `langVersion` 参与整树重建，清空瞬时提示，按 `stateKind/stateArg` 重渲染持久连接状态；历史日志正文与自检技术明细保留生成时原文，日志分类标签随语言刷新。
+
+文案源与生成物：
+
+| 路径 | 作用 |
+| --- | --- |
+| `i18n/{zh-Hans,zh-Hant,ja,ko,en}.json` | 五语文案唯一真源，按 key 对齐，占位符 `{0}`/`{1}` 一致 |
+| `engine/src/i18n/catalog_*.cj` | 由 `tools/i18n-check.mjs` 生成的纯仓颉文案表，引擎与 UI 共用 `tr()` / `tf()` |
+| `i18n/GLOSSARY.md` | 术语表、键命名约定与保留英文的 Redis 术语清单（繁体以台湾用语为基准） |
+| `i18n/baseline.json` | 仅允许日志/解析器技术明细的存量基线；`entry/src/main/cangjie/**` 基线恒为 0 |
+| `entry/src/main/resources/{zh_CN,zh_TW,ja_JP,ko_KR,en_US}/element/string.json` | `module_desc`、`gesture_reason` 等系统权限与模块描述五语资源；应用名仍为 `Reddy` |
+
+校验与门禁：
+
+```bash
+node tools/i18n-check.mjs                  # 生成五语仓颉文案表
+node tools/i18n-check.mjs --check          # 校验缺键/重复键/占位符/生成物漂移/硬编码中文
+node tools/i18n-check.mjs --update-baseline # 仅收紧基线，不放宽既有条目
+```
+
+- 确需保留原文的 Hilog 日志、协议诊断或解析器明细，在对应行尾标 `// i18n-ignore: log` 或 `// i18n-ignore: tech`（仅此两类原因，不做整文件放行）；界面层禁止新增基线。
+- 翻译审校流程：修改 `i18n/*.json` → 运行生成脚本 → 对照 `GLOSSARY.md` 核对术语与占位符 → 运行 `--check` → 在五语下真机走查长文案、按钮与弹窗。
+
 ## 验证
 
-纯逻辑单测与 lint（Windows 宿主直接运行，无需设备）：
+纯逻辑单测、lint 与文案门禁（Windows 宿主直接运行，无需设备）：
 
 ```bash
 powershell -File tools/cj-test.ps1
 powershell -File tools/cj-lint.ps1
+node tools/i18n-check.mjs --check
 ```
 
 引擎集成测试（真实 Redis，需真机；模拟器镜像不含仓颉系统库，无法加载仓颉模块）：

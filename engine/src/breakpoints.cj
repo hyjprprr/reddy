@@ -1,5 +1,7 @@
 package reddy_engine
 
+import reddy_engine.i18n.tr
+
 /**
  * 断点与布局形态。
  * 只做纯计算：给定窗口宽度与当前处于单栏栈的第几层，返回该显示哪几栏。
@@ -40,12 +42,12 @@ public func breakpointOf(widthVp: Float64): String {
 /** 断点的中文说明，用于自检与调试面板展示。 */
 public func breakpointLabel(breakpoint: String): String {
     if (breakpoint == BP_COMPACT) {
-        return "单栏"
+        return tr("layout.one")
     }
     if (breakpoint == BP_MEDIUM) {
-        return "双栏"
+        return tr("layout.two")
     }
-    return "三栏"
+    return tr("layout.three")
 }
 
 public class LayoutPlan {

@@ -11,6 +11,8 @@ import ohos.arkui.component_utils.ComponentUtils
 import ohos.multimedia.image.{AlphaType, InitializationOptions, PixelMapFormat, PositionArea, Region, createPixelMap}
 import ohos.multimedia.image.Size as ImgSize
 import ohos_app_cangjie_entry.ui.ConnPane
+import ohos_app_cangjie_entry.ui.connStateText
+import ohos_app_cangjie_entry.ui.{KIND_CONN_CONFIG_CORRUPTED, KIND_CONN_CONNECTED, KIND_CONN_CONNECTING, KIND_CONN_DISCONNECTED, KIND_CONN_DISCONNECTED_IDLE, KIND_CONN_FAILED, KIND_CONN_INVALID_DB, KIND_CONN_INVALID_PORT, KIND_CONN_PENDING_CREDENTIALS, KIND_CONN_READONLY, KIND_CONN_RECONNECT_FAILED, KIND_CONN_RECONNECTING, KIND_CONN_SWITCH_FAILED, KIND_CONN_WRITABLE}
 import ohos_app_cangjie_entry.ui.FloatField
 import ohos_app_cangjie_entry.ui.ConnSidebar
 import ohos_app_cangjie_entry.ui.ConsolePane
@@ -33,6 +35,7 @@ import ohos_app_cangjie_entry.ui.connStatusColor
 import ohos_app_cangjie_entry.ui.fsz
 import ohos_app_cangjie_entry.ui.BRAND_MARK_URI
 import reddy_engine.*
+import reddy_engine.i18n.*
 import reddy_engine.format.{formatBytes, F_TEXT, FormatState, RichLine, civilFromDays, padNumber, floorDiv, hexDump, base64Encode}
 import reddy_engine.text.utf8Encode
 import ohos_app_cangjie_entry.ffi.copyPlainText
@@ -66,31 +69,31 @@ let SERVER_REFRESH_MS: Int64 = 3000
 
 func navTitle(nav: String): String {
     if (nav == NAV_CONN || nav == NAV_KEYS) {
-        return "连接"
+        return tr("nav.conn")
     }
     if (nav == NAV_CONSOLE) {
-        return "终端"
+        return tr("nav.console")
     }
     if (nav == NAV_PUBSUB) {
-        return "订阅 / 发布"
+        return tr("nav.pubsubFull")
     }
-    return "设置"
+    return tr("nav.settings")
 }
 
 func navHint(nav: String): String {
     if (nav == NAV_KEYS) {
-        return "连接后用 SCAN 浏览键空间。"
+        return tr("nav.hint.keys")
     }
     if (nav == NAV_CONSOLE) {
-        return "命令行、历史与快捷键。"
+        return tr("nav.hint.console")
     }
     if (nav == NAV_PUBSUB) {
-        return "频道订阅与 Stream 消费组。"
+        return tr("nav.hint.pubsub")
     }
     if (nav == NAV_SETTINGS) {
-        return "主题、显示偏好与握姿开关。"
+        return tr("nav.hint.settings")
     }
-    return "连接列表、库切换与实例概览。"
+    return tr("nav.hint.conn")
 }
 
 /** 主导航切换过渡：200ms 淡入淡出，避免整页硬切白闪。 */
@@ -348,10 +351,10 @@ class DockLens {
                 .backgroundColor(UI_TOKENS.bgPage)
             Stack() {
                 Row() {
-                    this.lensTab(NAV_CONN, "连接", z)
-                    this.lensTab(NAV_CONSOLE, "终端", z)
-                    this.lensTab(NAV_PUBSUB, "订阅", z)
-                    this.lensTab(NAV_SETTINGS, "设置", z)
+                    this.lensTab(NAV_CONN, tr("nav.conn"), z)
+                    this.lensTab(NAV_CONSOLE, tr("nav.console"), z)
+                    this.lensTab(NAV_PUBSUB, tr("nav.pubsub"), z)
+                    this.lensTab(NAV_SETTINGS, tr("nav.settings"), z)
                 }
                 .width(100.percent)
                 .height(100.percent)
@@ -479,16 +482,6 @@ func consoleLineColor(line: String): Int64 {
     return UI_TOKENS.textPrimary
 }
 
-func statusColor(state: String): Int64 {
-    if (state.startsWith("已连接")) {
-        return UI_TOKENS.success
-    }
-    if (state.startsWith("连接失败") || state == "端口无效") {
-        return UI_TOKENS.warn
-    }
-    return UI_TOKENS.textTertiary
-}
-
 /** stream 条目 ID（`毫秒-序号`）拆成可比较的数值对；解析失败按 0 处理。 */
 func streamIdParts(id: String): (Int64, Int64) {
     let parts = id.split("-")
@@ -568,11 +561,19 @@ class EntryView {
     @State
     var caStatus: String = ""
 
+    /** 最近一次 CA 证书解析是否成功（驱动 CA 状态文本颜色，语言切换时随 caStatus 清空）。 */
+    @State
+    var caOk: Bool = false
+
     @State
     var dbText: String = "0"
 
     @State
-    var stateText: String = "未连接"
+    var stateText: String = ""
+
+    /** 连接状态种类（判断用）与参数（重渲染用）；显示文本 stateText 由 connStateText 渲染。 */
+    var stateKind: String = KIND_CONN_DISCONNECTED
+    var stateArg: String = ""
 
     /** 会话是否存活；终端空态与输入条显隐跟随它，不直接读非响应式的 conn。 */
     @State
@@ -1027,6 +1028,18 @@ class EntryView {
     @State
     var themeMode: String = "system"
 
+    /** 语言设置值（system | zh-Hans | zh-Hant | ja | ko | en）。 */
+    @State
+    var languageSetting: String = "system"
+
+    /** 当前生效语言，用于设置卡「跟随系统」提示与切换触发。 */
+    @State
+    var effectiveLanguage: String = "zh-Hans"
+
+    /** 语言版本 key：与主题版本一起参与整树重建。 */
+    @State
+    var langVersion: Int64 = 0
+
     @State
     var monoFont: String = "medium"
 
@@ -1059,6 +1072,11 @@ class EntryView {
     @StorageProp["colorMode"]
     @Watch[onSystemColorChange]
     let systemColorMode: ColorMode = ColorMode.Light
+
+    /** 系统语言（宿主在启动与回到前台时读取并写入 AppStorage）。 */
+    @StorageProp["systemLocale"]
+    @Watch[onSystemLocaleChange]
+    let systemLocale: String = ""
 
     /** 底部手势条高度（vp）：底部胶囊与列表用它让出手势区。 */
     private let insetBottom: Int64 = currentInsetBottom()
@@ -1258,7 +1276,7 @@ class EntryView {
     @State
     var refreshSpinAt: Int64 = 0
     private var pendingDiagLines: ArrayList<String> = ArrayList<String>()
-    private var pendingDiagTitle: String = "自检"
+    private var pendingDiagTitle: String = tr("diag.title.selfCheck")
     private let logBuffer: LogBuffer = LogBuffer()
     private var feedbackAll: ArrayList<IssueItem> = ArrayList<IssueItem>()
     private var pendingFeedbackItems: ArrayList<IssueItem> = ArrayList<IssueItem>()
@@ -1333,14 +1351,17 @@ class EntryView {
         }
         let info = inspectCertificatePem(value)
         if (info.ok) {
-            this.caStatus = "证书已识别（${info.certCount} 张，${info.derBytes} B）· SHA-256 ${info.sha256[0..16]}…"
+            this.caStatus = tf("conn.ca.recognized", [info.certCount.toString(), info.derBytes.toString(), info.sha256[0..16]])
+            this.caOk = true
         } else {
-            this.caStatus = "证书无效：" + info.error
+            this.caStatus = tf("conn.ca.invalid", [info.error])
+            this.caOk = false
         }
     }
 
     private func pickCaFile(): Unit {
-        this.caStatus = "正在打开文件选择器…"
+        this.caStatus = tr("conn.ca.picking")
+        this.caOk = false
         pickCertificateFile(
             { text => this.updateTlsCa(text) },
             { message => this.caStatus = message }
@@ -1350,7 +1371,7 @@ class EntryView {
     private func doConnect(): Unit {
         let port = parsePortText(this.port)
         if (port == 0) {
-            this.stateText = "端口无效"
+            this.setConnState(KIND_CONN_INVALID_PORT, "")
             this.detailText = ""
             return
         }
@@ -1359,13 +1380,14 @@ class EntryView {
         if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
             let info = inspectCertificatePem(this.tlsCa)
             if (!info.ok) {
-                this.caStatus = "证书无效：" + info.error
-                this.stateText = "连接失败：CA 证书格式无效"
+                this.caStatus = tf("conn.ca.invalid", [info.error])
+            this.caOk = false
+                this.setConnState(KIND_CONN_FAILED, tr("conn.state.failedCert"))
                 this.detailText = info.error
                 return
             }
         }
-        this.stateText = "连接中…"
+        this.setConnState(KIND_CONN_CONNECTING, "")
         this.detailText = ""
         this.connAttemptSeq += 1
         let attemptSeq = this.connAttemptSeq
@@ -1421,7 +1443,7 @@ class EntryView {
                 this.applyDeletePrefix(value)
             } else if (token.scope == "keys:preview:save") {
                 if (value == "OK") {
-                    this.previewNote = "已写入 " + this.selectedKey
+                    this.previewNote = tf("ui.note.written", [this.selectedKey])
                     this.selectKey(this.selectedKey)
                 } else {
                     this.previewNote = value
@@ -1429,11 +1451,11 @@ class EntryView {
             } else if (token.scope == "keys:value:write") {
                 if (value.size == 0) {
                     this.selectKey(this.selectedKey)
-                    this.previewNote = "已保存并刷新"
-                    this.notify("已保存")
+                    this.previewNote = tr("ui.note.savedRefreshed")
+                    this.notify(tr("ui.notify.saved"))
                 } else {
-                    this.previewNote = "写入失败：" + value
-                    this.notify("写入失败")
+                    this.previewNote = tf("ui.note.writeFailed", [value])
+                    this.notify(tr("ui.notify.writeFailed"))
                 }
             } else if (token.scope == "console:run") {
                 this.applyConsoleRun()
@@ -1470,7 +1492,7 @@ class EntryView {
                 } else if (value.startsWith("OK|")) {
                     this.applyReconnectResult(value)
                 } else {
-                    this.stateText = "重连失败"
+                    this.setConnState(KIND_CONN_RECONNECT_FAILED, "")
                 }
             } else if (token.scope.startsWith("conn:test")) {
                 if (token.scope == "conn:test:" + this.connTestSeq.toString()) {
@@ -1485,7 +1507,7 @@ class EntryView {
             this.conn.lostConnection = false
             this.conn.connected = false
             this.connAlive = false
-            this.stateText = "连接已断开，正在重连…"
+            this.setConnState(KIND_CONN_RECONNECTING, "")
             this.detailText = ""
             this.autoReconnect()
         }
@@ -1522,7 +1544,7 @@ class EntryView {
         }
         let port = parsePortText(this.port)
         if (port == 0) {
-            this.stateText = "连接已断开"
+            this.setConnState(KIND_CONN_DISCONNECTED_IDLE, "")
             return
         }
         this.reconnectInFlight = true
@@ -1569,7 +1591,7 @@ class EntryView {
             this.connEditingIndex = -1
             this.connectingIndex = -1
             this.connAlive = false
-            this.stateText = "连接失败：${value[4..]}"
+            this.setConnState(KIND_CONN_FAILED, value[4..])
             this.detailText = value[4..]
             this.logEvent("E", "conn", this.stateText)
             return
@@ -1579,11 +1601,11 @@ class EntryView {
             this.connEditingIndex = -1
             this.connectingIndex = -1
             this.connAlive = false
-            this.stateText = "连接失败：结果异常"
+            this.setConnState(KIND_CONN_FAILED, tr("conn.state.failedAnomaly"))
             return
         }
         this.connAlive = true
-        this.stateText = "已连接 ${parts[1]}"
+        this.setConnState(KIND_CONN_CONNECTED, parts[1])
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         this.composingForm = false
         // 切连时旧会话关闭可能残留 lostConnection，成功建连后清掉避免误触发自动重连。
@@ -1635,12 +1657,12 @@ class EntryView {
     private func applyReconnectResult(value: String) {
         let parts = value.split("|")
         if (parts.size < 4) {
-            this.stateText = "重连失败"
+            this.setConnState(KIND_CONN_RECONNECT_FAILED, "")
             return
         }
         this.connAlive = true
         this.conn.lostConnection = false
-        this.stateText = "已连接 ${parts[1]}"
+        this.setConnState(KIND_CONN_CONNECTED, parts[1])
         this.detailText = "${parts[2]} · keys=${parts[3]}"
         if (this.activeProfileIndex >= 0 && this.activeProfileIndex < this.profiles.size) {
             let target = this.profiles[this.activeProfileIndex]
@@ -1661,7 +1683,7 @@ class EntryView {
 
     private func doDisconnect(): Unit {
         if (!this.conn.connected) {
-            this.stateText = "未连接"
+            this.setConnState(KIND_CONN_DISCONNECTED, "")
             this.detailText = ""
             return
         }
@@ -1670,23 +1692,23 @@ class EntryView {
         this.connAlive = false
         this.activeProfileIndex = -1
         this.connectingIndex = -1
-        this.stateText = "未连接"
+        this.setConnState(KIND_CONN_DISCONNECTED, "")
         this.detailText = ""
         this.serverLines = ArrayList<String>()
         this.serverTrend = ""
         this.serverTrendModel.clear()
-        this.logEvent("I", "conn", "已断开连接")
+        this.logEvent("I", "conn", "已断开连接") // i18n-ignore: log
     }
 
     private func doSelectDb(db: Int64): Unit {
         if (db < 0) {
-            this.stateText = "DB 序号无效"
+            this.setConnState(KIND_CONN_INVALID_DB, "")
             return
         }
         let prevDb = parseCount(this.dbText)
         this.dbText = db.toString()
         if (!this.conn.connected) {
-            this.stateText = "未连接"
+            this.setConnState(KIND_CONN_DISCONNECTED, "")
             return
         }
         if (prevDb == db) {
@@ -1705,13 +1727,13 @@ class EntryView {
             if (this.connAlive) {
                 this.conn.setReadOnly(this.readOnly)
             }
-            this.stateText = "切换失败：${failure}"
+            this.setConnState(KIND_CONN_SWITCH_FAILED, failure)
             return
         }
         saveCredential(credentialRef(profile), profile.password)
         this.conn.setReadOnly(this.readOnly)
         this.connAlive = true
-        this.stateText = "已连接 ${profile.label()}"
+        this.setConnState(KIND_CONN_CONNECTED, profile.label())
         this.detailText = "${this.conn.serverSummary()} · keys=${this.conn.dbsize()}"
         this.loadServerInfo()
         this.scanFirst()
@@ -1728,8 +1750,8 @@ class EntryView {
         this.stressActive = false
         this.stressRows = Array<KeyRow>()
         if (!this.conn.connected) {
-            this.stateText = "未连接"
-            this.scanError = "未连接：请先在连接页连上一个实例"
+            this.setConnState(KIND_CONN_DISCONNECTED, "")
+            this.scanError = tr("key.error.notConnected")
             return
         }
         this.scanLoading = true
@@ -1752,8 +1774,8 @@ class EntryView {
             return
         }
         if (!this.conn.connected) {
-            this.stateText = "未连接"
-            this.scanError = "未连接：请先在连接页连上一个实例"
+            this.setConnState(KIND_CONN_DISCONNECTED, "")
+            this.scanError = tr("key.error.notConnected")
             return
         }
         if (this.scanCursor == "0") {
@@ -1937,7 +1959,7 @@ class EntryView {
 
     private func loadServerInfo(): Unit {
         if (!this.conn.connected) {
-            this.srvStatus = "未连接：先连上一个实例再查看概览信息"
+            this.srvStatus = tr("overview.statusNotConnected")
             return
         }
         this.srvLoading = true
@@ -1963,7 +1985,7 @@ class EntryView {
     private func applyServerInfo(value: String): Unit {
         this.srvLoading = false
         if (value.startsWith("ERR|")) {
-            this.srvStatus = "INFO 读取失败：${value[4..]}"
+            this.srvStatus = tf("overview.errInfo", [value[4..]])
             this.srvDbSize = -1
             this.srvNodes = ArrayList<ClusterNodeView>()
             return
@@ -1974,10 +1996,10 @@ class EntryView {
                 let lines = ArrayList<String>()
                 let version = if (snapshot.version.size > 0) { snapshot.version } else { "unknown" }
                 lines.add("Redis ${version} · ${snapshot.mode} · ${snapshot.role}")
-                lines.add("运行 ${snapshot.uptimeSeconds}s · 客户端 ${snapshot.connectedClients} · 副本 ${snapshot.replicas}")
-                lines.add("内存 ${formatBytes(snapshot.usedMemory)} / ${formatBytes(snapshot.maxMemory)} · 碎片率 ${fmtRatio(snapshot.memFragmentation)}")
-                lines.add("命中率 ${fmtPercent(snapshot.hitRate)} · hits ${snapshot.hits} / misses ${snapshot.misses}")
-                lines.add("非空 DB ${visibleKeyspaces(snapshot.keyspaces.toArray()).size} 个")
+                lines.add(tf("overview.lineUptime", [snapshot.uptimeSeconds.toString(), snapshot.connectedClients.toString(), snapshot.replicas.toString()]))
+                lines.add(tf("overview.lineMemory", [formatBytes(snapshot.usedMemory), formatBytes(snapshot.maxMemory), fmtRatio(snapshot.memFragmentation)]))
+                lines.add(tf("overview.lineHitRate", [fmtPercent(snapshot.hitRate), snapshot.hits.toString(), snapshot.misses.toString()]))
+                lines.add(tf("overview.lineKeyspaces", [visibleKeyspaces(snapshot.keyspaces.toArray()).size.toString()]))
                 if (this.pendingClusterNodes.size > 0) {
                     var masters: Int64 = 0
                     for (node in this.pendingClusterNodes) {
@@ -1985,7 +2007,7 @@ class EntryView {
                             masters = masters + 1
                         }
                     }
-                    lines.add("集群节点 ${this.pendingClusterNodes.size} 个（主 $masters）")
+                    lines.add(tf("overview.lineCluster", [this.pendingClusterNodes.size.toString(), masters.toString()]))
                 }
                 this.serverLines = lines
                 // ---- 结构化快照，供概览面板渲染 ----
@@ -2038,7 +2060,7 @@ class EntryView {
     private func buildTrendText(): String {
         let levels = "▁▂▃▄▅▆▇█"
         let runes = levels.toRuneArray()
-        var out = "内存趋势 "
+        var out = tr("overview.trendPrefix")
         var i: Int64 = 0
         while (i < this.serverTrendModel.size()) {
             let ratio = this.serverTrendModel.ratioAt(i, "memory")
@@ -2052,21 +2074,21 @@ class EntryView {
             out = out + runes[index].toString()
             i += 1
         }
-        return out + "  （${this.serverTrendModel.size()} 次采样）"
+        return out + "  " + tf("overview.trendSamples", [this.serverTrendModel.size().toString()])
     }
 
     /** TTL 命令回包转文案：-1 永久、-2 不存在、其余按秒。 */
     private func keyTtlText(ttl: String): String {
         if (ttl == "-1") {
-            return "永久"
+            return tr("value.ttl.permanent")
         }
         if (ttl == "-2") {
-            return "已过期"
+            return tr("value.ttl.expired")
         }
         if (ttl.size == 0 || ttl.startsWith("ERR")) {
             return "—"
         }
-        return "剩余 ${ttl}s"
+        return tf("value.ttl.remaining", [ttl])
     }
 
     private func fmtPercent(value: Float64): String {
@@ -2089,7 +2111,7 @@ class EntryView {
         let parsed = parseSettingsDocument(raw)
         this.settingsDoc = parsed.doc
         this.syncSettingsState()
-        this.settingsStatus = if (parsed.damaged) { "设置文件损坏，已回落默认。" } else { "" }
+        this.settingsStatus = if (parsed.damaged) { tr("settings.status.damaged") } else { "" }
     }
 
     private func settingsValue(key: String): String {
@@ -2103,6 +2125,7 @@ class EntryView {
         this.navPillH = this.navItemHeight()
         // 跟随系统主题：把系统深浅色绑定进 AppStorage，再由 @StorageProp 驱动重绘。
         Environment.envProp<ColorMode>("colorMode", ColorMode.Light)
+        this.applyEffectiveLanguage()
         applyFontScale(this.settingsValue(KEY_MONO_FONT))
         this.refreshTheme()
         // 窄屏 dock 常驻：启动滴答驱动边缘流动高光
@@ -2247,6 +2270,51 @@ class EntryView {
         this.refreshTheme()
     }
 
+    private func onSystemLocaleChange(): Unit {
+        this.applyEffectiveLanguage()
+    }
+
+    /** 按当前语言设置与系统 locale 解析生效语言并更新引擎；变化时触发整树重建。 */
+    private func applyEffectiveLanguage(): Unit {
+        let resolved = resolveLanguage(this.languageSetting, this.systemLocale)
+        let changed = resolved != this.effectiveLanguage
+        setLanguage(resolved)
+        if (changed) {
+            this.effectiveLanguage = resolved
+            this.langVersion = this.langVersion + 1
+            // 语言切换时清空缓存的瞬时提示/错误文本，避免界面残留旧语言。
+            this.clearTransientMessages()
+            // 连接状态按 stateKind + 参数重渲染；CA 状态为瞬时提示，已随 clearTransientMessages 清空。
+            this.stateText = connStateText(this.stateKind, this.stateArg)
+            // 日志分类标签按当前语言重算；日志正文保持生成时原文。
+            this.refreshLogView()
+        }
+    }
+
+    /** 统一写连接状态：种类 + 参数落状态字段，显示文本按当前语言渲染。 */
+    private func setConnState(kind: String, arg: String): Unit {
+        this.stateKind = kind
+        this.stateArg = arg
+        this.stateText = connStateText(kind, arg)
+    }
+
+    /** 语言切换时清空各面板缓存的瞬时提示与错误文本（不含历史日志正文与诊断明细）。 */
+    private func clearTransientMessages(): Unit {
+        this.settingsStatus = ""
+        this.configStatus = ""
+        this.caStatus = ""
+        this.diagStatus = ""
+        this.feedbackError = ""
+        this.scanError = ""
+        this.previewNote = ""
+        this.valueNoteText = ""
+        this.connTestState = ""
+        this.subStatus = ""
+        this.srvStatus = ""
+        this.streamStatus = ""
+        this.streamGroupStatus = ""
+    }
+
     private func refreshTheme(): Unit {
         applyThemeMode(this.themeMode, this.systemDark())
         this.themeVersion = this.themeVersion + 1
@@ -2265,12 +2333,12 @@ class EntryView {
 
     private func themeModeLabel(): String {
         if (this.themeMode == "light") {
-            return "浅色"
+            return tr("theme.mode.light")
         }
         if (this.themeMode == "dark") {
-            return "深色"
+            return tr("theme.mode.dark")
         }
-        return "跟随系统"
+        return tr("theme.mode.system")
     }
 
     /** 全局竖滑：上滑隐藏 dock、下滑显示 dock（阈值判定，忽略纯点击）。 */
@@ -2597,6 +2665,8 @@ class EntryView {
 
     private func syncSettingsState(): Unit {
         this.themeMode = normalizeThemeMode(this.settingsValue(KEY_THEME))
+        this.languageSetting = this.settingsValue(KEY_LANGUAGE)
+        this.applyEffectiveLanguage()
         this.monoFont = this.settingsValue(KEY_MONO_FONT)
         applyFontScale(this.monoFont)
         this.viewer.setLimits(parseCount(this.settingsValue(KEY_PROBE_BYTES)),
@@ -2642,14 +2712,16 @@ class EntryView {
         applySettingUpdate(this.settingsDoc, key, value, "", ArrayList<SettingValue>())
         this.saveSettings()
         this.syncSettingsState()
-        this.settingsStatus = if (key == KEY_REFRESH_INTERVAL) {
-            "刷新间隔：" + refreshLabel(this.refreshSeconds)
+        this.settingsStatus = if (key == KEY_LANGUAGE) {
+            tf("settings.status.languageChanged", [languageName(this.effectiveLanguage)])
+        } else if (key == KEY_REFRESH_INTERVAL) {
+            tf("settings.status.refreshInterval", [refreshLabel(this.refreshSeconds)])
         } else if (key == KEY_CONSOLE_BUFFER) {
-            "终端输出缓冲：" + this.consoleBufferLimit.toString() + " 行"
+            tf("settings.status.consoleBuffer", [this.consoleBufferLimit.toString()])
         } else if (key == KEY_LOG_PERSIST) {
-            if (this.logPersistOn) { "日志持久化：已开启" } else { "日志持久化：已关闭" }
+            if (this.logPersistOn) { tr("diag.logPersistOn") } else { tr("diag.logPersistOff") }
         } else {
-            "已更新 " + key
+            tr("settings.status.updated")
         }
         if (key == KEY_REFRESH_INTERVAL) {
             this.refreshLeft = this.refreshSeconds
@@ -2678,12 +2750,12 @@ class EntryView {
         resetSettingGroup(this.settingsDoc, appearanceKeys())
         this.saveSettings()
         this.syncSettingsState()
-        this.settingsStatus = "已重置外观设置"
+        this.settingsStatus = tr("settings.status.appearanceReset")
     }
 
     private func runSelfCheck(): Unit {
-        this.pendingDiagTitle = "自检"
-        this.diagStatus = "自检执行中…"
+        this.pendingDiagTitle = tr("diag.title.selfCheck")
+        this.diagStatus = tr("diag.status.selfCheck")
         this.submitTask("diag:run", { =>
             this.pendingDiagLines = runSelfChecks(this.conn)
             return "OK"
@@ -2691,8 +2763,8 @@ class EntryView {
     }
 
     private func runDiagProbe(): Unit {
-        this.pendingDiagTitle = "自检命令"
-        this.diagStatus = "自检命令执行中…"
+        this.pendingDiagTitle = tr("diag.probe")
+        this.diagStatus = tr("diag.status.probe")
         this.submitTask("diag:probe", { =>
             this.pendingDiagLines = runProbeChecks(this.conn)
             return "OK"
@@ -2700,8 +2772,8 @@ class EntryView {
     }
 
     private func runDiagData(): Unit {
-        this.pendingDiagTitle = "数据层自检"
-        this.diagStatus = "数据层自检中…"
+        this.pendingDiagTitle = tr("diag.dataCheck")
+        this.diagStatus = tr("diag.status.data")
         this.submitTask("diag:data", { =>
             this.pendingDiagLines = runDataChecks(this.conn)
             return "OK"
@@ -2709,8 +2781,8 @@ class EntryView {
     }
 
     private func runDiagFormat(): Unit {
-        this.pendingDiagTitle = "格式化自检"
-        this.diagStatus = "格式化自检中…"
+        this.pendingDiagTitle = tr("diag.formatCheck")
+        this.diagStatus = tr("diag.status.format")
         this.submitTask("diag:format", { =>
             this.pendingDiagLines = runFormatChecks()
             return "OK"
@@ -2718,8 +2790,8 @@ class EntryView {
     }
 
     private func runDiagSubscribe(): Unit {
-        this.pendingDiagTitle = "订阅测试"
-        this.diagStatus = "订阅测试中…"
+        this.pendingDiagTitle = tr("diag.subscribeTest")
+        this.diagStatus = tr("diag.status.subscribe")
         let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), parseCount(this.dbText),
             this.password)
         this.submitTask("diag:subscribe", { =>
@@ -2727,17 +2799,17 @@ class EntryView {
             let problem = this.pubsub.ensure(profile.host, profile.port, profile.password, this.connMode,
                 this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
             if (problem.size > 0) {
-                lines.add("✗ 订阅连接失败：" + problem)
+                lines.add(tf("diag.sub.connFailed", [problem]))
             } else {
-                lines.add("✓ 订阅连接已建立")
+                lines.add(tr("diag.sub.connected"))
                 let channel = "reddy:demo:" + DateTime.now().toUnixTimeStamp().toNanoseconds().toString()
                 let failed = this.pubsub.subscribe("exact", channel)
                 if (failed.size > 0) {
-                    lines.add("✗ 订阅失败：" + failed)
+                    lines.add(tf("diag.sub.failed", [failed]))
                 } else {
-                    lines.add("✓ 已订阅 " + channel + "（独立连接，主连接可继续执行命令）")
+                    lines.add(tf("diag.sub.subscribed", [channel]))
                     this.pubsub.unsubscribe("exact", channel)
-                    lines.add("✓ 已取消订阅 " + channel)
+                    lines.add(tf("diag.sub.unsubscribed", [channel]))
                 }
             }
             this.pendingDiagLines = lines
@@ -2758,7 +2830,7 @@ class EntryView {
         this.keyTypes = ArrayList<String>()
         this.treeItems = ArrayList<KeyTreeRow>()
         this.loadStressPage()
-        this.diagStatus = "已载入 10 万键演示数据，切到「键」页分页滚动查看"
+        this.diagStatus = tr("diag.stressLoaded")
         this.switchConnTab("keys")
         this.selectNav(NAV_KEYS)
         this.keyMode = "list"
@@ -2811,8 +2883,8 @@ class EntryView {
                 failed = failed + 1
             }
         }
-        this.diagStatus = "${this.pendingDiagTitle}完成 · ${this.diagLines.size} 项，失败 ${failed} 项" +
-            (if (skipped > 0) { "，跳过 ${skipped} 项" } else { "" })
+        this.diagStatus = tf("diag.done", [this.pendingDiagTitle, this.diagLines.size.toString(), failed.toString()]) +
+            (if (skipped > 0) { tf("diag.doneSkipped", [skipped.toString()]) } else { "" })
         this.logEvent("I", "app", this.diagStatus)
     }
 
@@ -2902,7 +2974,7 @@ class EntryView {
             this.feedbackError = this.pendingFeedbackError
             this.feedbackRows = ArrayList<IssueRow>()
             this.feedbackSource = "none"
-            this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError)
+            this.logEvent("E", "app", "反馈加载失败：" + this.pendingFeedbackError) // i18n-ignore: log
             return
         }
         this.feedbackError = ""
@@ -2944,7 +3016,7 @@ class EntryView {
                 try {
                     ctx.startAbility(Want(uri: url, action: "ohos.want.action.viewData"))
                 } catch (err: Exception) {
-                    Hilog.warn(1, "ReddyCJ", "打开外部链接失败: ${err}")
+                    Hilog.warn(1, "ReddyCJ", "打开外部链接失败: ${err}") // i18n-ignore: log
                 }
             case None => ()
         }
@@ -3064,7 +3136,7 @@ class EntryView {
         let problem = this.pubsub.ensure(profile.host, profile.port, profile.password, this.connMode,
             this.masterName, this.tlsEnabled, this.tlsVerifyName, this.tlsCa)
         if (problem.size > 0) {
-            this.pendingSubStatus = "订阅连接失败：" + problem
+            this.pendingSubStatus = tf("pubsub.connFailed", [problem])
             return
         }
         for (item in this.subscriptions.all()) {
@@ -3119,12 +3191,12 @@ class EntryView {
         var i: Int64 = filtered.size - 1
         while (i >= 0) {
             let msg = filtered[i]
-            let prefix = if (msg.isPatternHit()) { "[模式] " } else { "" }
+            let prefix = if (msg.isPatternHit()) { tr("pubsub.patternPrefix") } else { "" }
             let payload = if (msg.payload.size > 200) { msg.payload[..200] + "…" } else { msg.payload }
             lines.add(msg.time + "  " + prefix + msg.channel + "  ·  " + payload)
             titles.add(prefix + msg.channel)
-            metas.add(msg.time + "  ·  " + (if (msg.isPatternHit()) { "模式 " + msg.pattern } else { "精确频道" })
-                + "  ·  " + msg.payload.size.toString() + " 字符")
+            metas.add(msg.time + "  ·  " + (if (msg.isPatternHit()) { tf("pubsub.meta.pattern", [msg.pattern]) } else { tr("pubsub.meta.exact") })
+                + "  ·  " + tf("pubsub.meta.chars", [msg.payload.size.toString()]))
             bodies.add(msg.payload)
             i -= 1
         }
@@ -3138,7 +3210,7 @@ class EntryView {
         if (index < 0 || index >= this.subMessageBodies.size) {
             return
         }
-        this.subDetailTitle = if (index < this.subMessageTitles.size) { this.subMessageTitles[index] } else { "消息详情" }
+        this.subDetailTitle = if (index < this.subMessageTitles.size) { this.subMessageTitles[index] } else { tr("pubsub.detail.title") }
         this.subDetailMeta = if (index < this.subMessageMetas.size) { this.subMessageMetas[index] } else { "" }
         this.subDetailBody = this.subMessageBodies[index]
         this.subDetailView = "text"
@@ -3159,7 +3231,7 @@ class EntryView {
 
     private func copySubDetail(): Unit {
         let failure = copyPlainText(this.subDetailText())
-        this.notify(if (failure.size == 0) { "消息内容已复制" } else { "复制失败：" + failure })
+        this.notify(if (failure.size == 0) { tf("common.copied", [tr("pubsub.copy.label")]) } else { tf("common.copyFailed", [tr("pubsub.copy.label"), failure]) })
     }
 
     private func refreshSubLabels(): Unit {
@@ -3168,7 +3240,7 @@ class EntryView {
         let kinds = ArrayList<String>()
         let names = ArrayList<String>()
         for (item in this.subscriptions.all()) {
-            labels.add(if (item.kind == SUB_PATTERN) { "[模式] " + item.name } else { item.name })
+            labels.add(if (item.kind == SUB_PATTERN) { tr("pubsub.patternPrefix") + item.name } else { item.name })
             keys.add(item.key())
             kinds.add(item.kind)
             names.add(item.name)
@@ -3187,7 +3259,7 @@ class EntryView {
         let kind = if (this.subPatternMode) { SUB_PATTERN } else { SUB_EXACT }
         if (this.subscriptions.add(kind, name)) {
             let problem = this.pubsub.subscribe(kind, name)
-            this.subStatus = if (problem.size > 0) { problem } else { "已订阅 " + name }
+            this.subStatus = if (problem.size > 0) { problem } else { tf("pubsub.subscribed", [name]) }
             saveSubscriptionsForKey(this.subscriptionKey, this.subscriptions.all())
             this.refreshSubLabels()
             this.ensureTick()
@@ -3205,7 +3277,7 @@ class EntryView {
         this.pubsub.unsubscribe(kind, name)
         saveSubscriptionsForKey(this.subscriptionKey, this.subscriptions.all())
         this.refreshSubLabels()
-        this.subStatus = "已取消订阅 " + name
+        this.subStatus = tf("pubsub.unsubscribed", [name])
     }
 
     private func toggleSubPause(): Unit {
@@ -3240,7 +3312,7 @@ class EntryView {
 
     private func loadStreamKeys(): Unit {
         if (!this.conn.connected) {
-            this.streamStatus = "未连接"
+            this.streamStatus = tr("conn.state.disconnected")
             return
         }
         this.submitTask("stream:keys", { =>
@@ -3258,7 +3330,7 @@ class EntryView {
         }
         this.streamKeyLabels = labels
         this.streamNames = names
-        this.streamStatus = "共 ${this.pendingStreamStats.size} 个 stream"
+        this.streamStatus = tf("stream.status.keys", [this.pendingStreamStats.size.toString()])
     }
 
     private func selectStreamAt(index: Int64): Unit {
@@ -3308,8 +3380,7 @@ class EntryView {
         }
         this.streamCanMore = incoming.size >= 50
         this.rebuildStreamLines()
-        this.streamStatus = "已加载 " + this.streamRaw.size.toString() + " 条 · " +
-            this.pendingStreamGroupCount.toString() + " 个消费组"
+        this.streamStatus = tf("stream.status.loaded", [this.streamRaw.size.toString(), this.pendingStreamGroupCount.toString()])
         if (!this.pendingStreamMore && this.streamGroups.size == 0 && this.streamSelected.size > 0) {
             this.refreshStreamGroups()
         }
@@ -3401,8 +3472,8 @@ class EntryView {
             this.notify(reply)
             return
         }
-        this.streamStatus = "已追加 " + reply
-        this.notify("已追加 stream:orders → " + reply)
+        this.streamStatus = tf("stream.status.appended", [reply])
+        this.notify(tf("stream.notify.appended", [reply]))
         this.streamFields = ""
         if (this.streamSelected.size > 0) {
             this.loadStreamPage(false)
@@ -3414,12 +3485,12 @@ class EntryView {
     /** 请求 XINFO GROUPS；action 区分普通刷新与操作后的静默刷新。 */
     private func requestStreamGroups(action: String): Unit {
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         let key = this.streamSelected
         if (key.size == 0) {
-            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            this.streamGroupStatus = tr("stream.group.selectKeyFirst")
             return
         }
         this.submitTask("stream:groups", { =>
@@ -3468,12 +3539,12 @@ class EntryView {
 
     private func loadStreamPendingGroup(group: String): Unit {
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         let key = this.streamSelected
         if (key.size == 0 || group.size == 0) {
-            this.streamGroupStatus = "请先选择 stream key 与消费组"
+            this.streamGroupStatus = tr("stream.group.selectKeyAndGroup")
             return
         }
         this.submitTask("stream:groups", { =>
@@ -3496,32 +3567,32 @@ class EntryView {
         })
     }
 
-    private func groupActionErrorPrefix(action: String): String {
+    private func groupActionErrorKey(action: String): String {
         if (action == "create") {
-            return "创建失败："
+            return "stream.group.err.create"
         }
         if (action == "destroy") {
-            return "删除失败："
+            return "stream.group.err.destroy"
         }
         if (action == "ack") {
-            return "确认失败："
+            return "stream.group.err.ack"
         }
         if (action == "claim") {
-            return "认领失败："
+            return "stream.group.err.claim"
         }
         if (action == "read") {
-            return "读取失败："
+            return "stream.group.err.read"
         }
         if (action == "pending") {
-            return "读取 pending 失败："
+            return "stream.group.err.pending"
         }
-        return "刷新失败："
+        return "stream.group.err.refresh"
     }
 
     private func applyGroupReply(): Unit {
         let action = this.pendingGroupAction
         if (this.pendingGroupErr.size > 0) {
-            this.streamGroupStatus = this.groupActionErrorPrefix(action) + this.pendingGroupErr
+            this.streamGroupStatus = tf(this.groupActionErrorKey(action), [this.pendingGroupErr])
             return
         }
         if (action == "groups" || action == "groups-after") {
@@ -3532,10 +3603,10 @@ class EntryView {
                 this.streamPending = ArrayList<PendingEntry>()
             }
             if (action == "groups") {
-                this.streamGroupStatus = "共 ${this.streamGroups.size} 个消费组"
+                this.streamGroupStatus = tf("stream.group.status.groups", [this.streamGroups.size.toString()])
             }
             if (this.streamSelected.size > 0) {
-                this.streamStatus = "已加载 ${this.streamRaw.size} 条 · ${this.streamGroups.size} 个消费组"
+                this.streamStatus = tf("stream.status.loaded", [this.streamRaw.size.toString(), this.streamGroups.size.toString()])
             }
             if (this.followPendingAfterGroups.size > 0) {
                 let target = this.followPendingAfterGroups
@@ -3555,7 +3626,7 @@ class EntryView {
             this.streamGroupInput = ""
             this.streamSelectedGroup = this.pendingGroupTarget
             this.streamPending = ArrayList<PendingEntry>()
-            this.streamGroupStatus = "已创建消费组 " + this.pendingGroupTarget
+            this.streamGroupStatus = tf("stream.group.created", [this.pendingGroupTarget])
             this.refreshStreamGroupsQuiet()
             return
         }
@@ -3564,9 +3635,9 @@ class EntryView {
             this.streamPending = ArrayList<PendingEntry>()
             this.streamSelectedGroup = ""
             this.streamGroupStatus = if (this.pendingGroupCount > 0) {
-                "已删除消费组 " + name
+                tf("stream.group.deleted", [name])
             } else {
-                "消费组不存在：" + name
+                tf("stream.group.missing", [name])
             }
             this.refreshStreamGroupsQuiet()
             return
@@ -3608,7 +3679,7 @@ class EntryView {
             }
             this.streamGroups = nextGroups
         }
-        this.streamGroupStatus = if (removed > 0) { "已确认 " + id } else { "消息不在 pending 列表：" + id }
+        this.streamGroupStatus = if (removed > 0) { tf("stream.group.acked", [id]) } else { tf("stream.group.notPending", [id]) }
     }
 
     private func applyClaimPending(): Unit {
@@ -3626,11 +3697,11 @@ class EntryView {
         }
         if (this.pendingGroupCount > 0) {
             this.streamPending = next
-            this.streamGroupStatus = "已认领 " + id + " → " + consumer
+            this.streamGroupStatus = tf("stream.group.claimed", [id, consumer])
         } else if (found) {
-            this.streamGroupStatus = "条目空闲不足 10 秒，未认领"
+            this.streamGroupStatus = tr("stream.group.claimIdleShort")
         } else {
-            this.streamGroupStatus = "认领完成，条目已不在 pending 列表"
+            this.streamGroupStatus = tr("stream.group.claimGone")
         }
     }
 
@@ -3645,11 +3716,11 @@ class EntryView {
             }
             this.rebuildStreamLines()
         }
-        let kind = if (this.pendingReadNew) { "新消息" } else { "自身 pending" }
+        let kind = if (this.pendingReadNew) { tr("stream.group.readKindNew") } else { tr("stream.group.readKindPending") }
         this.streamGroupStatus = if (read.size > 0) {
-            "已读取 ${read.size} 条" + kind
+            tf("stream.group.readDone", [read.size.toString(), kind])
         } else {
-            "没有可读取的消息"
+            tr("stream.group.readEmpty")
         }
         this.followPendingAfterGroups = groupName
         this.refreshStreamGroupsQuiet()
@@ -3658,19 +3729,19 @@ class EntryView {
     private func createStreamGroup(): Unit {
         let group = this.streamGroupInput.trimAscii()
         if (group.size == 0) {
-            this.streamGroupStatus = "请填写消费组名称"
+            this.streamGroupStatus = tr("stream.group.needGroupName")
             return
         }
         if (this.streamSelected.size == 0) {
-            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            this.streamGroupStatus = tr("stream.group.selectKeyFirst")
             return
         }
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         if (this.readOnly) {
-            this.streamGroupStatus = "只读模式不可修改消费组"
+            this.streamGroupStatus = tr("stream.group.readOnly")
             return
         }
         let key = this.streamSelected
@@ -3689,15 +3760,15 @@ class EntryView {
             return
         }
         if (this.streamSelected.size == 0) {
-            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            this.streamGroupStatus = tr("stream.group.selectKeyFirst")
             return
         }
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         if (this.readOnly) {
-            this.streamGroupStatus = "只读模式不可修改消费组"
+            this.streamGroupStatus = tr("stream.group.readOnly")
             return
         }
         let key = this.streamSelected
@@ -3719,15 +3790,15 @@ class EntryView {
     private func ackStreamPending(id: String): Unit {
         let group = this.streamSelectedGroup
         if (group.size == 0 || id.size == 0) {
-            this.streamGroupStatus = "请先选择消费组与消息"
+            this.streamGroupStatus = tr("stream.group.needGroupAndMessage")
             return
         }
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         if (this.readOnly) {
-            this.streamGroupStatus = "只读模式不可修改消费组"
+            this.streamGroupStatus = tr("stream.group.readOnly")
             return
         }
         let key = this.streamSelected
@@ -3754,7 +3825,7 @@ class EntryView {
             "default"
         }
         if (group.size == 0 || id.size == 0) {
-            this.streamGroupStatus = "请先选择消费组与消息"
+            this.streamGroupStatus = tr("stream.group.needGroupAndMessage")
             return
         }
         let hint = validateConsumerName(consumer)
@@ -3763,11 +3834,11 @@ class EntryView {
             return
         }
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         if (this.readOnly) {
-            this.streamGroupStatus = "只读模式不可修改消费组"
+            this.streamGroupStatus = tr("stream.group.readOnly")
             return
         }
         let key = this.streamSelected
@@ -3796,7 +3867,7 @@ class EntryView {
             "default"
         }
         if (group.size == 0) {
-            this.streamGroupStatus = "请先选择消费组"
+            this.streamGroupStatus = tr("stream.group.needGroup")
             return
         }
         let hint = validateConsumerName(consumer)
@@ -3805,15 +3876,15 @@ class EntryView {
             return
         }
         if (this.streamSelected.size == 0) {
-            this.streamGroupStatus = "先在时间线里选择一个 stream key"
+            this.streamGroupStatus = tr("stream.group.selectKeyFirst")
             return
         }
         if (!this.conn.connected) {
-            this.streamGroupStatus = "未连接"
+            this.streamGroupStatus = tr("conn.state.disconnected")
             return
         }
         if (this.readOnly) {
-            this.streamGroupStatus = "只读模式不可修改消费组"
+            this.streamGroupStatus = tr("stream.group.readOnly")
             return
         }
         let key = this.streamSelected
@@ -3876,7 +3947,7 @@ class EntryView {
             lines.add(item.summary() + " · " + item.detail())
         }
         this.pubReceipts = lines
-        this.subStatus = "已发布到 " + this.pendingPublishChannel + "，${receivers} 个订阅端"
+        this.subStatus = tf("pubsub.publishedTo", [this.pendingPublishChannel, receivers.toString()])
         this.notify(this.subStatus)
         this.pubPayload = ""
         this.logEvent("I", "data", this.subStatus)
@@ -3895,7 +3966,7 @@ class EntryView {
             if (this.pendingDangerCommand != line) {
                 this.pendingDangerCommand = line
                 this.appendConsole(ConsoleLine("> " + line, "cmd", 0))
-                this.appendConsole(ConsoleLine("危险操作：再次执行同一条命令以确认", "warn", 0))
+                this.appendConsole(ConsoleLine(tr("console.dangerConfirm"), "warn", 0))
                 return
             }
             this.pendingDangerCommand = ""
@@ -3904,7 +3975,7 @@ class EntryView {
         }
         if (!this.conn.connected) {
             this.appendConsole(ConsoleLine("> " + line, "cmd", 0))
-            this.appendConsole(ConsoleLine("未连接", "err", 0))
+            this.appendConsole(ConsoleLine(tr("conn.state.disconnected"), "err", 0))
             return
         }
         this.submitTask("console:run", { =>
@@ -3930,7 +4001,7 @@ class EntryView {
                 for (item in execution.lines) {
                     this.appendConsole(item)
                 }
-                this.appendConsole(ConsoleLine("耗时 ${execution.elapsedMs} ms", "note", 0))
+                this.appendConsole(ConsoleLine(tf("console.elapsed", [execution.elapsedMs.toString()]), "note", 0))
                 if (execution.ok) {
                     this.recordCommand(this.pendingConsoleLine)
                     let split = splitCommand(this.pendingConsoleLine)
@@ -3951,7 +4022,7 @@ class EntryView {
     private func syncConsoleDb(db: Int64): Unit {
         this.dbText = db.toString()
         let profile = ConnProfile("", this.host.trimAscii(), parsePortText(this.port), db, this.password)
-        this.stateText = "已连接 ${profile.label()}"
+        this.setConnState(KIND_CONN_CONNECTED, profile.label())
         this.detailText = "${this.conn.serverSummary()} · keys=${this.conn.dbsize()}"
         this.loadServerInfo()
         this.scanFirst()
@@ -4181,7 +4252,7 @@ class EntryView {
 
     private func applyPreviewState(state: FormatState): Unit {
         this.previewType = valueSummary(state)
-        this.previewSize = "体积 " + formatBytes(state.total)
+        this.previewSize = tf("value.size.bytes", [formatBytes(state.total)])
         this.previewBody = valueBody(state)
         let lineList = ArrayList<RichLine>()
         for (line in state.lines) {
@@ -4232,7 +4303,7 @@ class EntryView {
                         return ""
                     }
                     return outcome.message
-                case None => return "当前类型不支持编辑"
+                case None => return tr("ui.err.editUnsupported")
             }
         })
     }
@@ -4243,7 +4314,7 @@ class EntryView {
             return
         }
         let key = this.selectedKey
-        this.confirmThen("删除键「" + key + "」？", { => this.doDeleteKey(key) })
+        this.confirmThen(tf("key.confirm.delete", [key]), { => this.doDeleteKey(key) })
     }
 
     private func doDeleteKey(key: String): Unit {
@@ -4258,19 +4329,19 @@ class EntryView {
     /** 键列表左滑删除某个具体键（带确认）。 */
     private func deleteKeyAt(key: String): Unit {
         if (this.readOnly) {
-            this.notify("只读模式不可删除")
+            this.notify(tr("ui.notify.readOnlyDelete"))
             return
         }
-        this.confirmThen("删除键「" + key + "」？", { => this.doDeleteKey(key) })
+        this.confirmThen(tf("key.confirm.delete", [key]), { => this.doDeleteKey(key) })
     }
 
     /** 树模式左滑删除文件夹：删除该前缀下所有键（带确认）。 */
     private func deletePrefixAsk(prefix: String): Unit {
         if (this.readOnly) {
-            this.notify("只读模式不可删除")
+            this.notify(tr("ui.notify.readOnlyDelete"))
             return
         }
-        this.confirmThen("删除前缀「" + prefix + "」下的所有键？此操作不可撤销。", { => this.submitTask("keys:deletePrefix", { => this.runDeletePrefix(prefix) }) })
+        this.confirmThen(tf("key.confirm.deletePrefix", [prefix]), { => this.submitTask("keys:deletePrefix", { => this.runDeletePrefix(prefix) }) })
     }
 
     private func runDeletePrefix(prefix: String): String {
@@ -4318,35 +4389,35 @@ class EntryView {
 
     private func applyDeletePrefix(value: String): Unit {
         if (value.startsWith("ERR")) {
-            this.notify("批量删除失败")
+            this.notify(tr("ui.notify.batchDeleteFailed"))
             this.scanFirst()
             return
         }
         let parts = value.split("|")
         let count = if (parts.size >= 2) { parseCount(parts[1]) } else { 0 }
-        this.notify("已删除 " + count.toString() + " 个键")
+        this.notify(tf("key.notify.deleted", [count.toString()]))
         this.clearSelectedKey()
         this.scanFirst()
     }
 
     private func applyDeleteKey(value: String): Unit {
         if (value.startsWith("ERR")) {
-            this.previewNote = "删除失败：" + value
-            this.notify("删除失败")
+            this.previewNote = tf("ui.note.deleteFailed", [value])
+            this.notify(tr("ui.notify.deleteFailed"))
             return
         }
         let removed = value.trimAscii()
         this.viewer.forgetKey(this.pendingDeletedKey)
         this.pendingDeletedKey = ""
-        this.previewNote = if (removed == "1") { "已删除键，正在重扫…" } else { "键已不存在，正在重扫…" }
-        this.notify(if (removed == "1") { "已删除键" } else { "键已不存在" })
+        this.previewNote = if (removed == "1") { tr("key.note.deletedRescan") } else { tr("key.note.missingRescan") }
+        this.notify(if (removed == "1") { tr("key.notify.deletedOne") } else { tr("key.notify.missing") })
         this.clearSelectedKey()
         this.scanFirst()
     }
 
     private func toggleReadOnly(): Unit {
         this.readOnly = !this.readOnly
-        this.stateText = if (this.readOnly) { "只读模式" } else { "可写模式" }
+        this.setConnState(if (this.readOnly) { KIND_CONN_READONLY } else { KIND_CONN_WRITABLE }, "")
         if (this.conn.connected) {
             this.conn.setReadOnly(this.readOnly)
         }
@@ -4412,7 +4483,7 @@ class EntryView {
         this.profiles = next
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
-        this.notify("已删除：" + target.displayName())
+        this.notify(tf("ui.notify.deleted", [target.displayName()]))
     }
 
     /** 把连接档案映射成展示标签，供 ConnPane 子组件按下标回调。 */
@@ -4488,7 +4559,7 @@ class EntryView {
         this.profiles = next
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
-        this.notify("已复制：" + duplicated.displayName())
+        this.notify(tf("ui.notify.copied", [duplicated.displayName()]))
     }
 
     private func folderExists(path: String): Bool {
@@ -4543,7 +4614,7 @@ class EntryView {
         saveFolders(this.folders)
         this.expandFolder(parent)
         this.refreshConnRows()
-        this.notify("已复制文件夹：" + folderPathLeaf(newName))
+        this.notify(tf("ui.notify.folderCopied", [folderPathLeaf(newName)]))
     }
 
     private func openMovePicker(index: Int64): Unit {
@@ -4564,7 +4635,7 @@ class EntryView {
         this.profiles[index].group = target
         saveProfiles(this.profiles)
         this.refreshConnRows()
-        this.notify("已移入：" + (if (target.size > 0) { target } else { "未分组" }))
+        this.notify(tf("ui.notify.moved", [if (target.size > 0) { target } else { tr("conn.group.ungrouped") }]))
     }
 
     private func profileGroups(): ArrayList<String> {
@@ -4642,9 +4713,9 @@ class EntryView {
         this.applyProfileReorderOrder(result.order, result.groups)
         this.commitProfileOrder(oldActive, oldConnecting)
         if (oldGroup != targetGroup) {
-            this.notify("已移入：" + (if (targetGroup.size > 0) { folderPathLeaf(targetGroup) } else { "未分组" }))
+            this.notify(tf("ui.notify.moved", [if (targetGroup.size > 0) { folderPathLeaf(targetGroup) } else { tr("conn.group.ungrouped") }]))
         } else {
-            this.notify("已调整顺序")
+            this.notify(tr("ui.notify.orderChanged"))
         }
     }
 
@@ -4659,7 +4730,7 @@ class EntryView {
             }
         }
         if (!folderExists) {
-            this.notify("移入失败：目标文件夹不存在")
+            this.notify(tr("ui.notify.moveFailedMissing"))
             return
         }
         if (this.profiles[entryIndex].group == folder) {
@@ -4675,7 +4746,7 @@ class EntryView {
         }
         this.expandFolder(folder)
         this.commitProfileOrder(oldActive, oldConnecting)
-        this.notify("已移入：" + folderPathLeaf(folder))
+        this.notify(tf("ui.notify.moved", [folderPathLeaf(folder)]))
     }
 
     /** 拖到列表顶部/底部空白：连接移出文件夹到未分组并置顶/置底。 */
@@ -4694,9 +4765,9 @@ class EntryView {
         this.applyProfileReorderOrder(result.order, result.groups)
         this.commitProfileOrder(oldActive, oldConnecting)
         if (oldGroup.size > 0) {
-            this.notify("已移出到未分组")
+            this.notify(tr("ui.notify.movedToUngrouped"))
         } else {
-            this.notify("已调整顺序")
+            this.notify(tr("ui.notify.orderChanged"))
         }
     }
 
@@ -4722,7 +4793,7 @@ class EntryView {
             return false
         }
         if (this.folderExists(newRoot)) {
-            this.notify("目标文件夹下已有同名分组")
+            this.notify(tr("ui.notify.duplicateGroup"))
             return false
         }
         let next = ArrayList<String>()
@@ -4770,11 +4841,11 @@ class EntryView {
             this.folders = reorderFolder(this.folders, from, target)
             saveFolders(this.folders)
             this.refreshConnRows()
-            this.notify("已调整顺序")
+            this.notify(tr("ui.notify.orderChanged"))
             return
         }
         if (this.moveFolderSubtree(fromName, targetName)) {
-            this.notify("已移入：" + folderPathLeaf(targetName))
+            this.notify(tf("ui.notify.moved", [folderPathLeaf(targetName)]))
         }
     }
 
@@ -4797,7 +4868,7 @@ class EntryView {
             saveFolders(this.folders)
             this.refreshConnRows()
         }
-        this.notify("已移出到顶层")
+        this.notify(tr("ui.notify.movedToTop"))
     }
 
     /** PC hover 概要文本（URL/拓扑/版本/OS/DB）。 */
@@ -4808,8 +4879,8 @@ class EntryView {
         let p = this.profiles[index]
         let scheme = if (p.tlsEnabled) { "rediss" } else { "redis" }
         let tlsSuffix = if (p.tlsEnabled) { " · TLS" } else { "" }
-        var version = "连接后可见"
-        var osText = "连接后可见"
+        var version = tr("overview.visibleAfterConnect")
+        var osText = tr("overview.visibleAfterConnect")
         match (this.infoCache.get(p.label())) {
             case Some(raw) =>
                 let parts = raw.split("\u{1}")
@@ -4824,9 +4895,9 @@ class EntryView {
         let dbShown = if (this.connAlive && this.activeProfileIndex == index) { this.dbText } else { p.db.toString() }
         let topo = if (p.topology.size > 0) { p.topology } else { "standalone" }
         return "URL  " + scheme + "://" + p.host + ":" + p.port.toString() + "/" + p.db.toString()
-            + "\n拓扑  " + topo + tlsSuffix
-            + "\n版本  " + version
-            + "\n系统  " + osText
+            + "\n拓扑  " + topo + tlsSuffix // i18n-ignore: tech
+            + "\n版本  " + version // i18n-ignore: tech
+            + "\n系统  " + osText // i18n-ignore: tech
             + "\nDB    " + dbShown
     }
 
@@ -4856,7 +4927,7 @@ class EntryView {
             return
         }
         if (this.folderExists(newPath)) {
-            this.notify("同名文件夹已存在")
+            this.notify(tr("ui.notify.folderExists"))
             return
         }
         let next = ArrayList<String>()
@@ -4889,7 +4960,7 @@ class EntryView {
         this.collapsedGroups = collapsed
         saveCollapsed(this.collapsedGroups)
         this.refreshConnRows()
-        this.notify("已重命名：" + trimmed)
+        this.notify(tf("ui.notify.renamed", [trimmed]))
     }
 
     private func deleteFolder(name: String): Unit {
@@ -4917,7 +4988,7 @@ class EntryView {
         this.collapsedGroups = cols
         saveCollapsed(this.collapsedGroups)
         this.refreshConnRows()
-        this.notify("已删除文件夹：" + folderPathLeaf(name))
+        this.notify(tf("ui.notify.folderDeleted", [folderPathLeaf(name)]))
     }
 
     private func toggleFolder(name: String): Unit {
@@ -5019,9 +5090,9 @@ class EntryView {
 
     /** 待补全凭据：不发握手，直接引导到编辑弹窗重新填密码。 */
     private func promptPendingCredential(index: Int64): Unit {
-        this.stateText = "待补全凭据"
-        this.detailText = "请在编辑中重新填写密码后保存"
-        this.notify("待补全凭据：请重新填写密码")
+        this.setConnState(KIND_CONN_PENDING_CREDENTIALS, "")
+        this.detailText = tr("conn.cred.pendingDetail")
+        this.notify(tr("conn.cred.pendingNotify"))
         this.openConnEdit(index)
     }
 
@@ -5070,28 +5141,28 @@ class EntryView {
         saveProfiles(this.profiles)
         let result = exportProfilesToFile()
         if (result.startsWith("ERR")) {
-            this.configStatus = "导出失败：" + result[4..]
-            this.notify("导出失败：" + result[4..])
+            this.configStatus = tf("settings.config.exportFailed", [result[4..]])
+            this.notify(tf("settings.config.exportFailed", [result[4..]]))
             return
         }
-        this.configStatus = "已导出配置（不含密码）：" + result
-        this.logEvent("I", "data", "已导出连接配置（不含凭据）：" + result)
-        this.notify("已导出配置（不含密码）：" + result)
+        this.configStatus = tf("conn.export.done", [result])
+        this.logEvent("I", "data", "已导出连接配置（不含凭据）：" + result) // i18n-ignore: log
+        this.notify(tf("conn.export.done", [result]))
     }
 
     /** 粘贴导入：合并新连接并跳过同名同址重复项；导入项标记「待补全凭据」。 */
     private func importConfig(raw: String): Unit {
         let text = raw.trimAscii()
         if (text.size == 0) {
-            this.configStatus = "导入失败：内容为空"
-            this.notify("导入失败：内容为空")
+            this.configStatus = tr("settings.config.importEmpty")
+            this.notify(tr("settings.config.importEmpty"))
             return
         }
         let parsed = parseProfiles(text)
         if (parsed.profiles.size == 0) {
-            let reason = if (parsed.problem.size > 0) { parsed.problem } else { "没有可导入的连接" }
-            this.configStatus = "导入失败：" + reason
-            this.notify("导入失败：" + reason)
+            let reason = if (parsed.problem.size > 0) { parsed.problem } else { tr("settings.config.noImportable") }
+            this.configStatus = tf("settings.config.importFailed", [reason])
+            this.notify(tf("settings.config.importFailed", [reason]))
             return
         }
         let imported = profilesFromRawV1(text)
@@ -5149,21 +5220,21 @@ class EntryView {
         saveProfiles(this.profiles)
         saveFolders(this.folders)
         this.refreshProfileLabels()
-        this.logEvent("I", "data", "导入连接配置：新增 " + added.toString() + " 条，跳过 " + skipped.toString() + " 条")
+        this.logEvent("I", "data", "导入连接配置：新增 " + added.toString() + " 条，跳过 " + skipped.toString() + " 条") // i18n-ignore: log
         if (added == 0) {
-            this.configStatus = "没有新增连接（跳过 " + skipped.toString() + " 条重复项）"
+            this.configStatus = tf("settings.config.noAdded", [skipped.toString()])
             this.notify(this.configStatus)
         } else if (skipped > 0) {
-            this.configStatus = "已导入 " + added.toString() + " 条，跳过 " + skipped.toString() + " 条重复项"
+            this.configStatus = tf("settings.config.importedSkipped", [added.toString(), skipped.toString()])
             this.notify(this.configStatus)
         } else {
-            this.configStatus = "已导入 " + added.toString() + " 条连接"
+            this.configStatus = tf("settings.config.imported", [added.toString()])
             this.notify(this.configStatus)
         }
     }
 
     private func clearAllCredentials(): Unit {
-        this.confirmThen("清除全部凭据？连接保留，但密码会从系统密钥库删除，补全前不会发起连接。此操作不可撤销。",
+        this.confirmThen(tr("conn.cred.clearConfirm"),
             { => this.doClearCredentials() })
     }
 
@@ -5181,8 +5252,8 @@ class EntryView {
         }
         saveProfiles(this.profiles)
         this.refreshProfileLabels()
-        this.configStatus = "已清除 " + cleared.toString() + " 条凭据"
-        this.logEvent("I", "data", "已清除 " + cleared.toString() + " 条凭据")
+        this.configStatus = tf("settings.config.credentialsCleared", [cleared.toString()])
+        this.logEvent("I", "data", "已清除 " + cleared.toString() + " 条凭据") // i18n-ignore: log
         this.notify(this.configStatus)
     }
 
@@ -5312,7 +5383,7 @@ class EntryView {
     /** 主题/字号版本 key：变化时整棵 UI 树按最新 token 重建。 */
     private func themeKeyItems(): ArrayList<Int64> {
         let items = ArrayList<Int64>()
-        items.add(this.themeVersion)
+        items.add(this.themeVersion * 1000000 + this.langVersion)
         return items
     }
 
@@ -5423,30 +5494,30 @@ class EntryView {
 
     /** 顶栏状态：没有连接档案且未连接时显示「无连接」，与 ArkTS 顶栏一致。 */
     private func topStatusText(): String {
-        if (this.stateText == "未连接" && this.connProfileTotal == 0) {
-            return "无连接"
+        if (this.stateKind == KIND_CONN_DISCONNECTED && this.connProfileTotal == 0) {
+            return tr("top.status.none")
         }
         // 参考版顶栏状态胶囊只放连接状态词，不带地址；地址在连接页/概览里看。
-        if (this.stateText.startsWith("已连接")) {
-            return "已连接"
+        if (this.stateKind == KIND_CONN_CONNECTED) {
+            return tr("top.status.connected")
         }
         return this.stateText
     }
 
     private func layoutSuffix(): String {
         if (this.threeCol) {
-            return " · 三栏"
+            return tr("top.layout.three")
         }
         if (this.wideFlag) {
-            return " · 双栏"
+            return tr("top.layout.two")
         }
-        return " · 单栏"
+        return tr("top.layout.one")
     }
 
     private func topCrumb(): String {
         if (this.nav == NAV_KEYS) {
             let addr = this.host.trimAscii()
-            let base = if (addr.size > 0) { addr + ":" + this.port } else { "连接" }
+            let base = if (addr.size > 0) { addr + ":" + this.port } else { tr("nav.conn") }
             return base + this.layoutSuffix()
         }
         return navTitle(this.nav)
@@ -5501,10 +5572,10 @@ class EntryView {
                     .backgroundColor(UI_TOKENS.accentWash)
                     .offset(x: 0.0, y: this.navPillY)
                 Column(space: 4) {
-                    this.navRailItem("连接", NAV_CONN)
-                    this.navRailItem("终端", NAV_CONSOLE)
-                    this.navRailItem("订阅", NAV_PUBSUB)
-                    this.navRailItem("设置", NAV_SETTINGS)
+                    this.navRailItem(tr("nav.conn"), NAV_CONN)
+                    this.navRailItem(tr("nav.console"), NAV_CONSOLE)
+                    this.navRailItem(tr("nav.pubsub"), NAV_PUBSUB)
+                    this.navRailItem(tr("nav.settings"), NAV_SETTINGS)
                 }
             }
         }
@@ -5544,7 +5615,7 @@ class EntryView {
             Row() {
                 if (this.connAlive) {
                     Row(space: 4) {
-                        Text("库")
+                        Text(tr("top.dbLabel"))
                             .fontSize(fsz(10))
                             .fontColor(UI_TOKENS.accent)
                         Text("db" + this.dbText)
@@ -5552,7 +5623,7 @@ class EntryView {
                             .fontColor(UI_TOKENS.accent)
                             .maxLines(1)
                             .textOverflow(TextOverflow.Ellipsis)
-                            .constraintSize(maxWidth: 78)
+                            .constraintSize(maxWidth: 100)
                         ActionGlyph(kind: "chevronDown", size: 10, color: UI_TOKENS.textSecondary)
                     }
                     .height(24)
@@ -5567,10 +5638,10 @@ class EntryView {
                     Circle()
                         .width(6)
                         .height(6)
-                        .fill(connStatusColor(this.topStatusText()))
+                        .fill(connStatusColor(this.stateKind))
                     Text(this.topStatusText())
                         .fontSize(fsz(11))
-                        .fontColor(connStatusColor(this.topStatusText()))
+                        .fontColor(connStatusColor(this.stateKind))
                         .maxLines(1)
                         .textOverflow(TextOverflow.Ellipsis)
                         .margin(left: 4)
@@ -5710,14 +5781,14 @@ class EntryView {
         let port = parsePortText(this.port)
         if (port == 0) {
             this.connTestOk = false
-            this.connTestState = "连接失败：端口无效"
+            this.connTestState = tr("conn.test.invalidPort")
             return
         }
         if (this.tlsEnabled && this.tlsCa.trimAscii().size > 0) {
             let info = inspectCertificatePem(this.tlsCa)
             if (!info.ok) {
                 this.connTestOk = false
-                this.connTestState = "连接失败：CA 证书格式无效 · " + info.error
+                this.connTestState = tf("conn.test.certInvalid", [info.error])
                 return
             }
         }
@@ -5732,7 +5803,7 @@ class EntryView {
         let seq = this.connTestSeq
         this.connTestRunning = true
         this.connTestOk = false
-        this.connTestState = "正在测试连接…"
+        this.connTestState = tr("conn.test.running")
         this.submitTask("conn:test:" + seq.toString(), { =>
             let failure = this.conn.testConnection(profile, mode, master, tlsEn, verifyName, ca)
             if (failure.size == 0) {
@@ -5746,9 +5817,9 @@ class EntryView {
         this.tlsCa = pem
         let info = inspectCertificatePem(pem)
         if (info.ok) {
-            this.caStatus = "证书已识别（自动获取，${info.certCount} 张，${info.derBytes} B）· SHA-256 ${info.sha256[0..16]}…"
+            this.caStatus = tf("ui.ca.recognizedAuto", [info.certCount.toString(), info.derBytes.toString(), info.sha256[0..16]])
         } else {
-            this.caStatus = "已自动获取服务器证书"
+            this.caStatus = tr("ui.ca.fetchedAuto")
         }
     }
 
@@ -5758,24 +5829,24 @@ class EntryView {
             this.connTestOk = true
             if (this.tlsEnabled && this.tlsCa.trimAscii().size == 0 && this.conn.lastFetchedCaPem.size > 0) {
                 this.applyFetchedCaPem(this.conn.lastFetchedCaPem)
-                this.connTestState = "连接成功（已自动获取服务器证书）"
+                this.connTestState = tr("conn.test.okAutoCert")
             } else {
-                this.connTestState = "连接成功"
+                this.connTestState = tr("conn.test.ok")
             }
         } else if (value.startsWith("ERR|")) {
             this.connTestOk = false
             if (this.tlsEnabled && this.tlsCa.trimAscii().size == 0) {
                 if (this.conn.lastFetchedCaPem.size > 0) {
-                    this.connTestState = "连接失败（已自动获取证书，校验证书失败）：" + value[4..]
+                    this.connTestState = tf("conn.test.failedAutoCertVerify", [value[4..]])
                 } else {
-                    this.connTestState = "连接失败（自动获取服务器证书失败）：" + value[4..]
+                    this.connTestState = tf("conn.test.failedAutoCert", [value[4..]])
                 }
             } else {
-                this.connTestState = "连接失败：" + value[4..]
+                this.connTestState = tf("conn.test.failed", [value[4..]])
             }
         } else {
             this.connTestOk = false
-            this.connTestState = "连接失败：结果异常"
+            this.connTestState = tr("conn.test.anomaly")
         }
     }
 
@@ -5850,7 +5921,7 @@ class EntryView {
         if (port == 0) {
             this.connTestRunning = false
             this.connTestOk = false
-            this.connTestState = "连接失败：端口无效"
+            this.connTestState = tr("conn.test.invalidPort")
             return
         }
         let editing = this.connEditingIndex
@@ -5860,25 +5931,25 @@ class EntryView {
         this.connEditingIndex = -1
         this.connectingIndex = savedIndex
         this.activeProfileIndex = savedIndex
-        this.notify("已保存")
+        this.notify(tr("ui.notify.saved"))
         this.doConnect()
     }
 
     private func connDialogTitle(): String {
         if (this.connEditingIndex >= 0) {
-            return "编辑连接"
+            return tr("conn.form.editTitle")
         }
-        return "新建连接"
+        return tr("conn.form.newTitle")
     }
 
     private func folderDialogTitle(): String {
         if (this.folderEditingName.size > 0) {
-            return "重命名文件夹"
+            return tr("conn.folder.titleRename")
         }
         if (this.folderDialogParent.size > 0) {
-            return "新建子分组"
+            return tr("conn.folder.titleSubgroup")
         }
-        return "新建文件夹"
+        return tr("conn.folder.titleNew")
     }
 
     private func submitFolderDialog(): Unit {
@@ -5900,14 +5971,14 @@ class EntryView {
         }
         let path = folderPathJoin(parent, name)
         if (this.folderExists(path)) {
-            this.notify("同名文件夹已存在")
+            this.notify(tr("ui.notify.folderExists"))
             return
         }
         this.folders.add(path)
         saveFolders(this.folders)
         this.expandFolder(parent)
         this.refreshConnRows()
-        this.notify("已创建：" + name)
+        this.notify(tf("ui.notify.created", [name]))
     }
 
     @Builder
@@ -5948,7 +6019,7 @@ class EntryView {
                 .fontColor(UI_TOKENS.textPrimary)
                 .width(100.percent)
             Row(space: 8) {
-                this.topoChip("单机", "standalone")
+                this.topoChip(tr("conn.topo.standalone"), "standalone")
                 this.topoChip("Sentinel", "sentinel")
                 this.topoChip("Cluster", "cluster")
             }
@@ -5956,10 +6027,10 @@ class EntryView {
 
             Row() {
                 Column() {
-                    Text("TLS 加密连接")
+                    Text(tr("conn.form.tlsTitle"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textPrimary)
-                    Text("启用后走 rediss://；CA 留空会自动下载并信任服务器证书。")
+                    Text(tr("conn.form.tlsHint"))
                         .fontSize(fsz(9))
                         .fontColor(UI_TOKENS.textSecondary)
                         .margin(top: 2)
@@ -5982,11 +6053,11 @@ class EntryView {
             if (this.tlsEnabled) {
                 Column(space: 6) {
                     Row() {
-                        Text("自定义 CA（PEM，留空则自动获取服务器证书）")
+                        Text(tr("conn.form.customCa"))
                             .fontSize(fsz(10))
                             .fontColor(UI_TOKENS.textSecondary)
                             .layoutWeight(1)
-                        Text("选择 PEM 文件")
+                        Text(tr("conn.form.pickPem"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
                             .padding(left: 8, right: 8, top: 4, bottom: 4)
@@ -5997,7 +6068,7 @@ class EntryView {
                     .width(100.percent)
                     .alignItems(VerticalAlign.Center)
 
-                    TextArea(placeholder: "-----BEGIN CERTIFICATE-----\n（单行粘贴会自动折行；留空将自动获取服务器证书）",
+                    TextArea(placeholder: tr("conn.form.caPlaceholder"),
                         text: this.tlsCa)
                         .height(84)
                         .width(100.percent)
@@ -6015,7 +6086,7 @@ class EntryView {
                     if (this.caStatus.size > 0) {
                         Text(this.caStatus)
                             .fontSize(fsz(9))
-                            .fontColor(if (this.caStatus.startsWith("证书已识别")) {
+                            .fontColor(if (this.caOk) {
                                 UI_TOKENS.success
                             } else {
                                 UI_TOKENS.danger
@@ -6029,35 +6100,35 @@ class EntryView {
 
             Row(space: 8) {
                 Column() {
-                    this.dialogField("主机", this.host, "host")
+                    this.dialogField(tr("conn.form.host"), this.host, "host")
                 }
                 .layoutWeight(1)
                 Column() {
-                    this.dialogField("端口", this.port, "port")
+                    this.dialogField(tr("conn.form.port"), this.port, "port")
                 }
                 .width(88)
             }
             .width(100.percent)
 
             if (this.connMode == "sentinel") {
-                this.dialogField("master 名称", this.masterName, "master")
+                this.dialogField(tr("conn.form.masterName"), this.masterName, "master")
             }
 
             Row(space: 8) {
                 Column() {
-                    this.dialogField("密码（无密码留空）", this.password, "password")
+                    this.dialogField(tr("conn.form.password"), this.password, "password")
                 }
                 .layoutWeight(1)
                 Column() {
-                    this.dialogField("库", this.dbText, "db")
+                    this.dialogField(tr("conn.form.db"), this.dbText, "db")
                 }
                 .width(88)
             }
             .width(100.percent)
 
-            this.dialogField("名称（默认 主机:端口）", this.connName, "name")
+            this.dialogField(tr("conn.form.name"), this.connName, "name")
 
-            Button(if (this.connTestRunning) { "测试中…" } else { "测试连接" })
+            Button(if (this.connTestRunning) { tr("conn.form.testing") } else { tr("conn.form.test") })
                 .height(38)
                 .width(100.percent)
                 .fontSize(fsz(13))
@@ -6080,7 +6151,7 @@ class EntryView {
             }
 
             Row(space: 8) {
-                Button("取消")
+                Button(tr("conn.form.cancel"))
                     .height(44)
                     .layoutWeight(1)
                     .fontSize(fsz(14))
@@ -6089,9 +6160,9 @@ class EntryView {
                     .borderRadius(22)
                     .onClick({ _ => this.closeConnDialog() })
                 Button(if (this.connEditingIndex >= 0) {
-                    "保存"
+                    tr("conn.form.save")
                 } else {
-                    "保存并连接"
+                    tr("conn.form.saveConnect")
                 })
                     .height(44)
                     .layoutWeight(2)
@@ -6119,9 +6190,9 @@ class EntryView {
                 .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
                 .width(100.percent)
-            this.dialogField("文件夹名称", this.folderDialogName, "folder")
+            this.dialogField(tr("conn.folder.name"), this.folderDialogName, "folder")
             Row(space: 8) {
-                Button("取消")
+                Button(tr("conn.form.cancel"))
                     .height(44)
                     .layoutWeight(1)
                     .fontSize(fsz(14))
@@ -6130,9 +6201,9 @@ class EntryView {
                     .borderRadius(22)
                     .onClick({ _ => this.folderDialogOpen = false })
                 Button(if (this.folderEditingName.size > 0) {
-                    "重命名"
+                    tr("conn.folder.rename")
                 } else {
-                    "创建"
+                    tr("conn.folder.create")
                 })
                     .height(44)
                     .layoutWeight(2)
@@ -6201,12 +6272,12 @@ class EntryView {
             }
             var label = "db${db}"
             if (db == current) {
-                label = label + " · 当前"
+                label = label + tr("conn.db.currentSuffix")
             }
             if (keys >= 0) {
-                label = label + " · ${keys} 键"
+                label = label + tf("conn.db.keysSuffix", [keys.toString()])
             } else if (db > 0 && !cluster) {
-                label = label + " · 空"
+                label = label + tr("conn.db.emptySuffix")
             }
             labels.add(label)
             values.add(db)
@@ -6271,18 +6342,18 @@ class EntryView {
                     .margin(top: 10)
 
                 Row() {
-                    Text("取消")
+                    Text(tr("common.cancel"))
                         .fontSize(fsz(14))
                         .fontColor(UI_TOKENS.textSecondary)
                         .padding(left: 12, right: 12, top: 8, bottom: 8)
                         .onClick({ _ => this.closeDbPicker() })
-                    Text("选择数据库")
+                    Text(tr("ui.dbPicker.title"))
                         .fontSize(fsz(14))
                         .fontWeight(FontWeight.Medium)
                         .fontColor(UI_TOKENS.textPrimary)
                         .layoutWeight(1)
                         .textAlign(TextAlign.Center)
-                    Text("打开")
+                    Text(tr("common.open"))
                         .fontSize(fsz(14))
                         .fontColor(if (this.dbOptionLabels.size > 0) {
                             UI_TOKENS.accent
@@ -6297,7 +6368,7 @@ class EntryView {
                 .alignItems(VerticalAlign.Center)
 
                 if (this.dbOptionLabels.size == 0) {
-                    Text("暂无数据库")
+                    Text(tr("ui.dbPicker.empty"))
                         .fontSize(fsz(13))
                         .fontColor(UI_TOKENS.textTertiary)
                         .width(100.percent)
@@ -6354,7 +6425,7 @@ class EntryView {
                     .backgroundColor(0x66000000)
                     .onClick({ _ => this.closeDbPicker() })
                 Column() {
-                    Text("选择数据库")
+                    Text(tr("ui.dbPicker.title"))
                         .fontSize(fsz(15))
                         .fontWeight(FontWeight.Medium)
                         .fontColor(UI_TOKENS.textPrimary)
@@ -6407,7 +6478,7 @@ class EntryView {
                     .width(100.percent)
                     .constraintSize(maxHeight: 320)
                     .scrollBar(BarState.Auto)
-                    Text("取消")
+                    Text(tr("common.cancel"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                         .width(100.percent)
@@ -6572,10 +6643,10 @@ class EntryView {
             Stack(alignContent: Alignment.Center) {
                 Stack() {
                     Row() {
-                        this.dockItem(NAV_CONN, "⇄\u{FE0E}", "连接")
-                        this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", "终端")
-                        this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", "订阅")
-                        this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", "设置")
+                        this.dockItem(NAV_CONN, "⇄\u{FE0E}", tr("nav.conn"))
+                        this.dockItem(NAV_CONSOLE, "›_\u{FE0E}", tr("nav.console"))
+                        this.dockItem(NAV_PUBSUB, "◎\u{FE0E}", tr("nav.pubsub"))
+                        this.dockItem(NAV_SETTINGS, "⚙\u{FE0E}", tr("nav.settings"))
                     }
                     .width(100.percent)
                     .height(100.percent)
@@ -6721,8 +6792,8 @@ class EntryView {
                     .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.tabPillX, y: 0.0)
                 Row(space: this.connTabSlotGap()) {
-                    this.connSubTab("概览", "server")
-                    this.connSubTab("键", "keys")
+                    this.connSubTab(tr("server.tab.overview"), "server")
+                    this.connSubTab(tr("key.tab"), "keys")
                 }
             }
         }
@@ -6782,13 +6853,13 @@ class EntryView {
                         .textAlign(TextAlign.Center)
                         .maxLines(4)
                     Row(space: 10) {
-                        Button("取消")
+                        Button(tr("common.cancel"))
                             .height(32)
                             .fontSize(fsz(12))
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                             .fontColor(UI_TOKENS.textSecondary)
                             .onClick({ _ => this.resolveConfirm(false) })
-                        Button("确定")
+                        Button(tr("common.ok"))
                             .height(32)
                             .fontSize(fsz(12))
                             .backgroundColor(UI_TOKENS.accent)
@@ -6838,7 +6909,7 @@ class EntryView {
                         .width(100.percent)
                         .maxLines(2)
                     Row(space: 6) {
-                        this.detailViewChip("文本", "text")
+                        this.detailViewChip(tr("value.format.text"), "text")
                         this.detailViewChip("Hex", "hex")
                         this.detailViewChip("Base64", "base64")
                     }
@@ -6858,7 +6929,7 @@ class EntryView {
                     .borderRadius(8)
                     .align(Alignment.TopStart)
                     Row(space: 10) {
-                        Button("复制")
+                        Button(tr("value.copy"))
                             .height(32)
                             .fontSize(fsz(12))
                             .layoutWeight(1)
@@ -6866,7 +6937,7 @@ class EntryView {
                             .fontColor(UI_TOKENS.accent)
                             .borderRadius(8)
                             .onClick({ _ => this.copySubDetail() })
-                        Button("关闭")
+                        Button(tr("ui.action.close"))
                             .height(32)
                             .fontSize(fsz(12))
                             .layoutWeight(1)
@@ -6921,12 +6992,12 @@ class EntryView {
                     .onClick({ _ => this.movePickerOpen = false })
                 Column() {
                     Row() {
-                        Text("取消")
+                        Text(tr("common.cancel"))
                             .fontSize(fsz(14))
                             .fontColor(UI_TOKENS.textSecondary)
                             .padding(left: 14, right: 14, top: 10, bottom: 10)
                             .onClick({ _ => this.movePickerOpen = false })
-                        Text("移入文件夹")
+                        Text(tr("ui.folderMove.title"))
                             .fontSize(fsz(14))
                             .fontWeight(FontWeight.Medium)
                             .fontColor(UI_TOKENS.textPrimary)
@@ -6939,7 +7010,7 @@ class EntryView {
                     .alignItems(VerticalAlign.Center)
                     Scroll() {
                         Column() {
-                            this.moveRow("未分组（顶层）", "")
+                            this.moveRow(tr("ui.folderMove.ungroupedTop"), "")
                             ForEach(this.folders,
                                 itemGenerator: { folder: String, index: Int64 => this.moveRow(folder, folder) },
                                 keyGenerator: { folder: String, index: Int64 => "mv-" + folder })
@@ -6963,7 +7034,7 @@ class EntryView {
     func connPaneView() {
         ConnPane(
             themeVersion: this.themeVersion,
-            stateText: this.stateText,
+            stateKind: this.stateKind,
             notice: this.connNotice,
             detailText: this.detailText,
             rows: this.connRowsList,
@@ -6975,8 +7046,8 @@ class EntryView {
             onCreateSubFolder: { name => this.createFolder(parent: name) },
             onDeleteFolder: { name: String =>
                 let parent = folderPathParent(name)
-                let rescue = if (parent.size > 0) { "父文件夹「" + folderPathLeaf(parent) + "」" } else { "未分组" }
-                this.confirmThen("删除文件夹「" + folderPathLeaf(name) + "」？其中的连接与子分组将移到" + rescue + "。",
+                let rescue = if (parent.size > 0) { tf("conn.rescue.parent", [folderPathLeaf(parent)]) } else { tr("conn.group.ungrouped") }
+                this.confirmThen(tf("conn.confirm.deleteFolder", [folderPathLeaf(name), rescue]),
                     { => this.deleteFolder(name) })
             },
             onCopyFolder: { name: String => this.copyFolder(name) },
@@ -6999,7 +7070,7 @@ class EntryView {
             onDeleteEntry: { index: Int64 =>
                 if (index >= 0 && index < this.profiles.size) {
                     let targetName = this.profiles[index].displayName()
-                    this.confirmThen("删除连接「" + targetName + "」？", { => this.dropProfileAt(index) })
+                    this.confirmThen(tf("conn.confirm.deleteEntry", [targetName]), { => this.dropProfileAt(index) })
                 }
             },
             onCopyEntry: { index: Int64 => this.copyEntry(index) },
@@ -7214,6 +7285,8 @@ class EntryView {
                     SettingsPane(
                         themeVersion: this.themeVersion,
                         themeMode: this.themeMode,
+                        language: this.languageSetting,
+                        effectiveLanguage: this.effectiveLanguage,
                         monoFont: this.monoFont,
                         timeDisplay: this.timeDisplay,
                         binaryDisplay: this.binaryDisplay,
@@ -7387,8 +7460,8 @@ class EntryView {
             this.loadPersistedLog()
             this.refreshLogView()
             if (lastProfileProblem.size > 0) {
-                this.stateText = "连接配置损坏，已使用默认配置"
-                this.connNotice = "连接配置损坏，已使用默认配置 · " + lastProfileProblem
+                this.setConnState(KIND_CONN_CONFIG_CORRUPTED, "")
+                this.connNotice = tf("ui.conn.damaged", [lastProfileProblem])
                 this.logEvent("E", "conn", lastProfileProblem)
             }
             if (this.settingsStatus.size > 0) {

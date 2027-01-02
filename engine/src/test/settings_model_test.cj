@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
 import std.collection.ArrayList
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -12,8 +13,9 @@ func sessionList(): ArrayList<SettingValue> {
 @Test
 func testSettingsDefaultsComplete(): Unit {
     let defs = settingDefs()
-    @Expect(defs.size, 14)
+    @Expect(defs.size, 17)
     @Expect(settingsDefaultValue(KEY_THEME), "system")
+    @Expect(settingsDefaultValue(KEY_LANGUAGE), "system")
     @Expect(settingsDefaultValue(KEY_PROBE_BYTES), "4096")
     @Expect(settingsDefaultValue(KEY_VIEW_BYTES), "65536")
     @Expect(settingsDefaultValue(KEY_HARD_BYTES), "67108864")
@@ -98,9 +100,9 @@ func testRefreshIntervalRules(): Unit {
     @Expect(isRefreshPreset(0), true)
     @Expect(isRefreshPreset(10), true)
     @Expect(isRefreshPreset(45), false)
-    @Expect(countdownText(0, 0, false), "手动")
+    @Expect(countdownText(0, 0, false), tr("settings.countdown.manual"))
     @Expect(countdownText(5, 3, false), "3s")
-    @Expect(countdownText(5, 3, true), "暂停")
+    @Expect(countdownText(5, 3, true), tr("settings.countdown.paused"))
     let doc = emptySettingsDocument()
     let session = sessionList()
     @Expect(applySettingUpdate(doc, KEY_REFRESH_INTERVAL, "45", "", session), true)
@@ -180,4 +182,53 @@ func testLogLimitAndConsoleState(): Unit {
     @Expect(resolveSettingValue(parsed.doc, KEY_CONSOLE_HISTORY, "", sessionList()),
         "PING" + "\n" + "INFO")
     @Expect(resolveSettingValue(parsed.doc, KEY_CONSOLE_SHORTCUTS, "", sessionList()), "v1|PING:2:1")
+}
+
+
+@Test
+func testLanguageSettingIsAppOnly(): Unit {
+    let doc = emptySettingsDocument()
+    let session = sessionList()
+    @Expect(resolveSettingValue(doc, KEY_LANGUAGE, "", session), "system")
+    @Expect(applySettingUpdate(doc, KEY_LANGUAGE, "en", "", session), true)
+    @Expect(resolveSettingValue(doc, KEY_LANGUAGE, "c1", session), "en")
+    // 写入时传入 connId 也只落到 app 层
+    @Expect(applySettingUpdate(doc, KEY_LANGUAGE, "ja", "c1", session), true)
+    @Expect(resolveSettingValue(doc, KEY_LANGUAGE, "", session), "ja")
+    for (conn in doc.connections) {
+        @Expect(conn.values.size, 0)
+    }
+    // 手工注入的连接级/会话级同名覆盖均被忽略
+    let conn = ConnectionSettings("c1")
+    conn.values.add(SettingValue(KEY_LANGUAGE, "ko"))
+    doc.connections.add(conn)
+    let sessionOverride = ArrayList<SettingValue>()
+    sessionOverride.add(SettingValue(KEY_LANGUAGE, "en"))
+    @Expect(resolveSettingValue(doc, KEY_LANGUAGE, "c1", sessionOverride), "ja")
+    // 非法存储值回落默认 system
+    let bad = emptySettingsDocument()
+    bad.app.add(SettingValue(KEY_LANGUAGE, "fr"))
+    @Expect(resolveSettingValue(bad, KEY_LANGUAGE, "", session), "system")
+    // 校验拒绝不在允许范围的值
+    @Expect(applySettingUpdate(doc, KEY_LANGUAGE, "fr", "", session), false)
+}
+
+@Test
+func testResetAppearanceKeepsLanguage(): Unit {
+    let doc = emptySettingsDocument()
+    let session = sessionList()
+    @Expect(appearanceKeys().contains(KEY_LANGUAGE), false)
+    @Expect(applySettingUpdate(doc, KEY_THEME, "dark", "", session), true)
+    @Expect(applySettingUpdate(doc, KEY_LANGUAGE, "zh-Hant", "", session), true)
+    resetSettingGroup(doc, appearanceKeys())
+    @Expect(resolveSettingValue(doc, KEY_THEME, "", session), "system")
+    @Expect(resolveSettingValue(doc, KEY_LANGUAGE, "", session), "zh-Hant")
+}
+
+@Test
+func testLegacySettingsWithoutLanguageDefaultSystem(): Unit {
+    let doc = parseSettingsDocument("{\"schemaVersion\":3,\"app\":[{\"key\":\"theme.mode\",\"value\":\"dark\"}],\"connections\":[]}")
+    @Expect(doc.damaged, false)
+    @Expect(resolveSettingValue(doc.doc, KEY_LANGUAGE, "", sessionList()), "system")
+    @Expect(serializeSettings(doc.doc).contains("display.language"), false)
 }

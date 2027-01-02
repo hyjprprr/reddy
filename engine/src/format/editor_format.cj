@@ -1,6 +1,8 @@
 ﻿package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 
 /**
  * 编辑弹窗里的纯文本格式化：JSON / YAML / 原文互相切换。
@@ -134,21 +136,21 @@ public func serializeForSaveStrict(draft: String, base: String, format: String):
     }
     let trimmed = draft.trimAscii()
     if (runeCount(trimmed) == 0) {
-        return efFail(draft, "内容为空，无法按原格式保存")
+        return efFail(draft, tr("fmt.edit.emptySave"))
     }
     var source = trimmed
     if (format == EF_YAML) {
         source = yamlTextToJson(trimmed)
         if (runeCount(source) == 0) {
-            return efFail(draft, "YAML 格式有误，无法还原为原格式保存")
+            return efFail(draft, tr("fmt.edit.yamlBadSave"))
         }
     }
     let parsed = parseJson(source)
     if (!parsed.ok || (parsed.top != J_OBJECT && parsed.top != J_ARRAY)) {
         return efFail(draft, if (format == EF_YAML) {
-            "YAML 内容不是有效的键值结构，无法还原为原格式保存"
+            tr("fmt.edit.yamlNotKvSave")
         } else {
-            "JSON 格式有误，无法按原格式保存"
+            tr("fmt.edit.jsonBadSave")
         })
     }
     if (base == BASE_COMPACT_JSON) {
@@ -162,7 +164,7 @@ public func serializeForSaveStrict(draft: String, base: String, format: String):
         if (runeCount(yaml) > 0) {
             return efDone(yaml, "")
         }
-        return efFail(draft, "YAML 转换失败")
+        return efFail(draft, tr("fmt.edit.yamlConvertFail"))
     }
     return efDone(draft, "")
 }
@@ -236,19 +238,19 @@ func startsWithAscii(text: String, prefix: String): Bool {
 func toPrettyJson(text: String): EditorFormatResult {
     let trimmed = text.trimAscii()
     if (runeCount(trimmed) == 0) {
-        return efFail(text, "内容为空")
+        return efFail(text, tr("fmt.edit.empty"))
     }
     let strict = parseJson(trimmed)
     if (strict.ok && (strict.top == J_OBJECT || strict.top == J_ARRAY)) {
         // 严格解析树已确认整段是对象/数组，直接按两空格缩进输出，
         // 不走 yamlTextToJson——后者只接受 YAML，喂 JSON 会返回空串。
-        return efDone(jsonNodePretty(strict.node), "已格式化为 JSON")
+        return efDone(jsonNodePretty(strict.node), tr("fmt.edit.formattedJson"))
     }
     let fromYaml = yamlTextToJson(trimmed)
     if (runeCount(fromYaml) > 0) {
-        return efDone(fromYaml, "已按 YAML 转成 JSON")
+        return efDone(fromYaml, tr("fmt.edit.yamlToJson"))
     }
-    return efFail(text, "不是合法的 JSON 或 YAML")
+    return efFail(text, tr("fmt.edit.notJsonOrYaml"))
 }
 
 /** 按目标格式转换文本；raw 不需要校验，切回原文永远成功。 */
@@ -261,9 +263,9 @@ public func formatForEdit(text: String, target: String): EditorFormatResult {
     if (j5.ok && (j5.top == J_OBJECT || j5.top == J_ARRAY)) {
         if (target == EF_JSON) {
             if (json5HasComments(text)) {
-                return efDone(text, "已保留 JSON5 注释")
+                return efDone(text, tr("fmt.edit.json5CommentsKept"))
             }
-            return efDone(jsonNodePretty(j5.node), "已格式化为 JSON")
+            return efDone(jsonNodePretty(j5.node), tr("fmt.edit.formattedJson"))
         }
         if (target == EF_YAML) {
             let withComments = if (json5HasComments(text)) {
@@ -272,9 +274,9 @@ public func formatForEdit(text: String, target: String): EditorFormatResult {
                 jsonNodeToYaml(j5.node)
             }
             if (runeCount(withComments) == 0) {
-                return efFail(text, "YAML 转换失败")
+                return efFail(text, tr("fmt.edit.yamlConvertFail"))
             }
-            return efDone(withComments, "已格式化为 YAML")
+            return efDone(withComments, tr("fmt.edit.formattedYaml"))
         }
     }
     let json = toPrettyJson(text)
@@ -286,7 +288,7 @@ public func formatForEdit(text: String, target: String): EditorFormatResult {
         if (yamlHasComments(text) && !json5HasComments(text)) {
             let preserved = yamlTextToJsonPreserving(text)
             if (runeCount(preserved) > 0) {
-                return efDone(preserved, "已按 YAML 转成 JSON（保留注释）")
+                return efDone(preserved, tr("fmt.edit.yamlToJsonComments"))
             }
         }
         return json
@@ -294,19 +296,19 @@ public func formatForEdit(text: String, target: String): EditorFormatResult {
     if (target == EF_YAML) {
         // 原文本来就是 YAML 且带注释：保持原样，不再经 JSON 中转丢注释。
         if (yamlHasComments(text)) {
-            return efDone(text, "已是 YAML（保留注释）")
+            return efDone(text, tr("fmt.edit.alreadyYamlComments"))
         }
         let parsed = parseJson(json.text)
         if (!parsed.ok) {
-            return efFail(text, "JSON 转换失败：" + parsed.error)
+            return efFail(text, tf("fmt.edit.jsonConvertFail", [parsed.error]))
         }
         let yaml = jsonNodeToYaml(parsed.node)
         if (runeCount(yaml) == 0) {
-            return efFail(text, "YAML 转换失败")
+            return efFail(text, tr("fmt.edit.yamlConvertFail"))
         }
-        return efDone(yaml, "已格式化为 YAML")
+        return efDone(yaml, tr("fmt.edit.formattedYaml"))
     }
-    return efFail(text, "未知格式")
+    return efFail(text, tr("fmt.edit.unknownFormat"))
 }
 
 

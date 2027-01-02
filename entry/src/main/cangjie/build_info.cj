@@ -16,7 +16,7 @@ func loadBuildInfo(): BuildInfo {
                 let raw = utf8Decode(ctx.resourceManager.getRawFileContent("build_info.json"))
                 return parseBuildInfo(raw)
             } catch (err: Exception) {
-                Hilog.warn(1, "ReddyCJ", "build_info.json 读取失败: ${err}")
+                Hilog.warn(1, "ReddyCJ", "build_info.json 读取失败: ${err}") // i18n-ignore: log
                 return fallbackBuildInfo()
             }
         case None => return fallbackBuildInfo()

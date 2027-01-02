@@ -1,6 +1,8 @@
 package reddy_engine
 
 import reddy_engine.core.*
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import std.collection.ArrayList
 
 /**
@@ -62,9 +64,9 @@ public class DataCheckReport {
     }
 
     public func summary(): String {
-        var text = "数据自检 " + this.passed().toString() + " 通过 / " + this.failed().toString() + " 失败"
+        var text = tf("check.data.summary", [this.passed().toString(), this.failed().toString()])
         if (this.skipped() > 0) {
-            text = text + " / " + this.skipped().toString() + " 跳过"
+            text = text + tf("check.data.summary.skipped", [this.skipped().toString()])
         }
         return text
     }
@@ -105,22 +107,22 @@ public class DataSelfCheck {
         let report = DataCheckReport()
         let ping = this.executor.execute(["PING"])
         let connected = !respIsError(ping)
-        this.record(report, "连接 PING", connected,
+        this.record(report, tr("check.data.item.ping"), connected,
             if (connected) { respTextOf(ping) } else { respErrorText(ping) },
             if (connected) { "" } else { classifyCheckFailure(respErrorText(ping)) })
 
         if (!connected) {
-            this.record(report, "键扫描", false, "连接不可达，已跳过", "skipped")
-            this.record(report, "类型判定", false, "连接不可达，已跳过", "skipped")
-            this.record(report, "值读取", false, "连接不可达，已跳过", "skipped")
-            this.record(report, "只读拦截", true, "本地检查，不依赖连接", "")
-            this.record(report, "超时分类", true, classifyCheckFailure("connect timeout"), "")
+            this.record(report, tr("check.data.item.scanShort"), false, tr("check.data.unreachable"), "skipped")
+            this.record(report, tr("check.data.item.typeShort"), false, tr("check.data.unreachable"), "skipped")
+            this.record(report, tr("check.data.item.readShort"), false, tr("check.data.unreachable"), "skipped")
+            this.record(report, tr("check.data.item.readonlyShort"), true, tr("check.data.localOnly"), "")
+            this.record(report, tr("check.data.item.timeoutShort"), true, classifyCheckFailure("connect timeout"), "")
             return report
         }
 
         let dbsize = this.executor.execute(["DBSIZE"])
-        this.record(report, "键总数 DBSIZE", !respIsError(dbsize),
-            if (respIsError(dbsize)) { respErrorText(dbsize) } else { "共 " + respTextOf(dbsize) + " 个键" },
+        this.record(report, tr("check.data.item.dbsize"), !respIsError(dbsize),
+            if (respIsError(dbsize)) { respErrorText(dbsize) } else { tf("check.data.dbsizeKeys", [respTextOf(dbsize)]) },
             if (respIsError(dbsize)) { classifyCheckFailure(respErrorText(dbsize)) } else { "" })
 
         // SCAN 单页可能合法地返回 0 个键（大 keyspace 下 cursor 未必归零），
@@ -140,7 +142,7 @@ public class DataSelfCheck {
             let parts = respItemsOf(scan)
             if (parts.size < 2) {
                 scanOk = false
-                scanDetail = "SCAN 回包结构异常"
+                scanDetail = tr("check.data.scanBadReply")
                 break
             }
             for (key in respItemsOf(parts[1])) {
@@ -159,18 +161,18 @@ public class DataSelfCheck {
                 break
             }
         }
-        this.record(report, "键扫描 SCAN", scanOk,
-            if (!scanOk) { scanDetail } else if (sampleKey.size > 0) { "样本键 " + sampleKey } else { "空库" },
+        this.record(report, tr("check.data.item.scan"), scanOk,
+            if (!scanOk) { scanDetail } else if (sampleKey.size > 0) { tf("check.data.sampleKey", [sampleKey]) } else { tr("check.data.emptyDb") },
             if (scanOk) { "" } else { classifyCheckFailure(scanDetail) })
 
         if (sampleKey.size == 0) {
-            this.record(report, "类型判定", false, "没有可判定的样本键", "skipped")
-            this.record(report, "值读取", false, "没有可读取的样本键", "skipped")
+            this.record(report, tr("check.data.item.typeShort"), false, tr("check.data.noSampleType"), "skipped")
+            this.record(report, tr("check.data.item.readShort"), false, tr("check.data.noSampleRead"), "skipped")
         } else {
             let typeReply = this.executor.execute(["TYPE", sampleKey])
             let typeOk = !respIsError(typeReply)
             let rawType = if (typeOk) { asciiLower(respTextOf(typeReply)) } else { T_UNKNOWN }
-            this.record(report, "类型判定 TYPE", typeOk,
+            this.record(report, tr("check.data.item.type"), typeOk,
                 if (typeOk) { rawType } else { respErrorText(typeReply) },
                 if (typeOk) { "" } else { classifyCheckFailure(respErrorText(typeReply)) }
             )
@@ -183,10 +185,11 @@ public class DataSelfCheck {
             let view = reader.read(meta, PageRequest.first(64), "")
             // 截断是分页读的正常结果（大值本来就只加载前一段），不算读取失败；
             // 只有解码/探测链真的报错时才判失败。
-            let truncated = view.note.size > 0 && view.note.contains("已截断")
+            let truncatedWord = tr("fmt.truncated")
+            let truncated = view.note.size > 0 && view.note.contains(truncatedWord)
             let viewOk = view.typeId.size > 0 && (view.note.size == 0 || truncated)
-            this.record(report, "值读取", viewOk,
-                view.typeId + (if (view.note.size > 0) { "：" + view.note } else { "" }),
+            this.record(report, tr("check.data.item.readShort"), viewOk,
+                view.typeId + (if (view.note.size > 0) { tr("check.data.detailSep") + view.note } else { "" }),
                 if (viewOk) { "" } else { "decode_failed" })
         }
 
@@ -197,10 +200,10 @@ public class DataSelfCheck {
         let outcome = ValueWriter(true).apply(StringValueHandler(), writeOp, counter)
         let guard = guardWrite(true, T_STRING, writeOp)
         let readOnlyOk = outcome.blocked && !outcome.ok && counter.count == 0 && guard.size > 0
-        this.record(report, "只读拦截", readOnlyOk,
-            if (readOnlyOk) { "未发送任何命令" } else { "拦截行为异常" }, "")
+        this.record(report, tr("check.data.item.readonlyShort"), readOnlyOk,
+            if (readOnlyOk) { tr("check.data.noCommandSent") } else { tr("check.data.readonlyBad") }, "")
 
-        this.record(report, "超时分类", classifyCheckFailure("connect timeout") == "timeout",
+        this.record(report, tr("check.data.item.timeoutShort"), classifyCheckFailure("connect timeout") == "timeout",
             classifyCheckFailure("connect timeout"), "")
         return report
     }

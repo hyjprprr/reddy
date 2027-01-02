@@ -1,6 +1,8 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import std.collection.HashMap
 import std.convert.Parsable
 import reddy_engine.core.trimWhitespace
@@ -167,27 +169,26 @@ public func importProfiles(raw: String, nowMs: Int64): ImportResult {
     let result = ImportResult()
     let trimmed = trimWhitespace(raw)
     if (trimmed.size == 0) {
-        result.reason = "导入内容为空"
+        result.reason = tr("profile.import.empty")
         return result
     }
     let parsed = parseJson(trimmed)
     if (!parsed.ok || parsed.top != J_OBJECT) {
-        result.reason = "不是合法的 JSON，请确认复制的是完整的导出文件"
+        result.reason = tr("profile.import.notJson")
         return result
     }
     let doc = parsed.node
     if (textOfNode(fieldOf(doc, "schema")) != EXPORT_SCHEMA) {
-        result.reason = "文件不是 Reddy 连接配置（缺少 schema 标记）"
+        result.reason = tr("profile.import.noSchema")
         return result
     }
     let version = transferIntOf(doc, "schemaVersion", 0)
     if (version <= 0) {
-        result.reason = "导出文件缺少格式版本，无法安全导入"
+        result.reason = tr("profile.import.noVersion")
         return result
     }
     if (version > EXPORT_VERSION) {
-        result.reason = "该文件使用格式 v" + version.toString() + "，当前应用最高支持 v" +
-            EXPORT_VERSION.toString() + "，请升级应用后再导入"
+        result.reason = tf("profile.import.versionNew", [version.toString(), EXPORT_VERSION.toString()])
         return result
     }
     for (entry in transferArray(fieldOf(doc, "profiles"))) {
@@ -259,5 +260,5 @@ public func importProfiles(raw: String, nowMs: Int64): ImportResult {
 
 /** 导出条数摘要，供界面提示使用。 */
 public func exportSummary(profileCount: Int64, folderCount: Int64): String {
-    return profileCount.toString() + " 条连接 / " + folderCount.toString() + " 个文件夹"
+    return tf("profile.import.summary", [profileCount.toString(), folderCount.toString()])
 }

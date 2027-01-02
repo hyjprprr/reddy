@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
 import reddy_engine.core.*
 import std.collection.ArrayList
 import std.unittest.*
@@ -73,7 +74,7 @@ func testSuccessfulWriteReturnsEffect(): Unit {
     op.value = "v"
     let outcome = writer.apply(HashValueHandler(), op, executor)
     @Expect(outcome.ok, true)
-    @Expect(outcome.effect, "已新增")
+    @Expect(outcome.effect, tr("err.write.effect.add"))
     @Expect(executor.commands.size, 1)
     @Expect(hCmd(executor.commands[0]), "HSET k f v")
     @Expect(replyProblem(RespSimple("OK")), "")
@@ -84,7 +85,7 @@ func testSuccessfulWriteReturnsEffect(): Unit {
 func testWriteGuards(): Unit {
     @Expect(guardWrite(true, T_STRING, hWrite(W_SET, "k")).contains("只读"), true)
     @Expect(guardWrite(false, T_STRING, hWrite(W_SET, "k")), "")
-    @Expect(guardWrite(false, T_UNKNOWN, hWrite(W_ADD, "k")).contains("未知类型"), true)
+    @Expect(guardWrite(false, T_UNKNOWN, hWrite(W_ADD, "k")), tr("err.write.unknownType"))
     @Expect(guardWrite(false, T_UNKNOWN, hWrite(W_TTL, "k")), "")
     let ttl = hWrite(W_TTL, "k")
     ttl.ttlSeconds = 60

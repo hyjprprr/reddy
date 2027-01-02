@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Reddy · HarmonyOS Redis client"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Reddy main ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Reddy"
+    },
+    {
+      "name": "gesture_reason",
+      "value": "Smart grip detects which hand holds the device so settings columns shift to the opposite side"
+    }
+  ]
+}

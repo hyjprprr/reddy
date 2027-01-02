@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -11,7 +12,7 @@ func testBreakpointsAndPlans(): Unit {
     @Expect(breakpointOf(839.0), BP_MEDIUM)
     @Expect(breakpointOf(840.0), BP_EXPANDED)
     @Expect(breakpointOf(0.0), BP_COMPACT)
-    @Expect(breakpointLabel(BP_EXPANDED), "三栏")
+    @Expect(breakpointLabel(BP_EXPANDED), tr("layout.three"))
 
     let phone = planFor(430.0, SCREEN_VALUE)
     @Expect(phone.columns, 1)

@@ -2,6 +2,7 @@
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
+import reddy_engine.i18n.tr
 
 /**
  * 左侧导航轨：Logo + 四入口（连接/终端/订阅/设置）。
@@ -36,21 +37,21 @@ public class NavRail {
                 .margin(bottom: 20)
 
             Column() {
-                NavItem(themeVersion: this.themeVersion, label: "连接", active: this.connActive(), onSelect: { => this.onSelect("conn") })
+                NavItem(themeVersion: this.themeVersion, label: tr("nav.conn"), active: this.connActive(), onSelect: { => this.onSelect("conn") })
             }
             .width(64)
             Column() {
-                NavItem(themeVersion: this.themeVersion, label: "终端", active: this.navKey == "console", onSelect: { => this.onSelect("console") })
-            }
-            .width(64)
-            .margin(top: 6)
-            Column() {
-                NavItem(themeVersion: this.themeVersion, label: "订阅", active: this.navKey == "pubsub", onSelect: { => this.onSelect("pubsub") })
+                NavItem(themeVersion: this.themeVersion, label: tr("nav.console"), active: this.navKey == "console", onSelect: { => this.onSelect("console") })
             }
             .width(64)
             .margin(top: 6)
             Column() {
-                NavItem(themeVersion: this.themeVersion, label: "设置", active: this.navKey == "settings", onSelect: { => this.onSelect("settings") })
+                NavItem(themeVersion: this.themeVersion, label: tr("nav.pubsub"), active: this.navKey == "pubsub", onSelect: { => this.onSelect("pubsub") })
+            }
+            .width(64)
+            .margin(top: 6)
+            Column() {
+                NavItem(themeVersion: this.themeVersion, label: tr("nav.settings"), active: this.navKey == "settings", onSelect: { => this.onSelect("settings") })
             }
             .width(64)
             .margin(top: 6)

@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import std.time.DateTime
 import ohos.data.preferences.*
 import ohos.net.http.*
@@ -122,7 +123,7 @@ func fetchIssues(force: Bool): FeedbackFetch {
         waited += 100
     }
     if (!state.done) {
-        result.error = "请求超时，请检查网络后重试"
+        result.error = tr("feedback.err.timeout")
         return result
     }
     if (state.error.size > 0) {
@@ -135,7 +136,7 @@ func fetchIssues(force: Bool): FeedbackFetch {
     }
     let items = parseIssues(state.body)
     if (items.size == 0) {
-        result.error = "暂无 issue，或响应无法解析"
+        result.error = tr("feedback.err.noIssue")
         return result
     }
     for (item in items) {

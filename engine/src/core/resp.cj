@@ -79,10 +79,10 @@ public func respText(value: RespValue): String {
         case RespBulk(bytes) => return truncateText(utf8Decode(bytes), 120, bytes.size)
         case RespInteger(_, raw) => return raw
         case RespNull => return "(nil)"
-        case RespArray(items) => return "数组[${items.size}]"
-        case RespSet(items) => return "集合[${items.size}]"
-        case RespMap(entries) => return "映射[${entries.size}]"
-        case RespPush(items) => return "推送[${items.size}]"
+        case RespArray(items) => return "数组[${items.size}]" // i18n-ignore: tech
+        case RespSet(items) => return "集合[${items.size}]" // i18n-ignore: tech
+        case RespMap(entries) => return "映射[${entries.size}]" // i18n-ignore: tech
+        case RespPush(items) => return "推送[${items.size}]" // i18n-ignore: tech
         case RespBool(flag) =>
             if (flag) {
                 return "true"
@@ -104,7 +104,7 @@ func truncateText(text: String, limit: Int64, byteLength: Int64): String {
     var count: Int64 = 0
     for (rune in text.runes()) {
         if (count >= limit) {
-            return out + "…（共 ${byteLength} 字节）"
+            return out + "…（共 ${byteLength} 字节）" // i18n-ignore: tech
         }
         let runes: Array<Rune> = [rune]
         out = out + String(runes)

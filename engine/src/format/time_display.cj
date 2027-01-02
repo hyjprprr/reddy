@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.convert.Parsable
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 
 /**
  * 显示偏好中的时间格式（纯逻辑，不依赖系统 API）。
@@ -61,7 +63,7 @@ public func formatTimestamp(epochMs: Int64, mode: String, localOffsetMinutes: In
         2) + (if (mode == TIME_UTC) {
         " UTC"
     } else {
-        " 本地"
+        tr("fmt.time.local")
     })
 }
 
@@ -126,30 +128,29 @@ func relativeText(deltaMs: Int64): String {
     } else {
         deltaMs
     }
-    let prefix = if (deltaMs < 0) {
-        "还有 "
-    } else {
-        ""
-    }
-    let suffix = if (deltaMs < 0) {
-        ""
-    } else {
-        "前"
-    }
     if (abs < 60 * 1000) {
         return if (deltaMs < 0) {
-            "即将"
+            tr("fmt.time.soon")
         } else {
-            "刚刚"
+            tr("fmt.time.justNow")
         }
     }
+    let n: Int64
+    let unit: String
     if (abs < 3600 * 1000) {
-        return prefix + (abs / 60000).toString() + " 分钟" + suffix
+        n = abs / 60000
+        unit = tr("fmt.time.minutes")
+    } else if (abs < 86400 * 1000) {
+        n = abs / 3600000
+        unit = tr("fmt.time.hours")
+    } else {
+        n = abs / 86400000
+        unit = tr("fmt.time.days")
     }
-    if (abs < 86400 * 1000) {
-        return prefix + (abs / 3600000).toString() + " 小时" + suffix
+    if (deltaMs < 0) {
+        return tf("fmt.time.in", [n.toString(), unit])
     }
-    return prefix + (abs / 86400000).toString() + " 天" + suffix
+    return tf("fmt.time.ago", [n.toString(), unit])
 }
 
 /**
@@ -177,13 +178,13 @@ public func describeEpoch(raw: String, mode: String, offsetMinutes: Int64, nowMs
 /** TTL 展示：相对时间保留秒数，绝对时间换算成到期时刻。 */
 public func formatTtl(ttl: Int64, nowMs: Int64, mode: String, offsetMinutes: Int64): String {
     if (ttl == -1) {
-        return "永久"
+        return tr("value.ttl.permanent")
     }
     if (ttl <= 0) {
-        return "已过期"
+        return tr("value.ttl.expired")
     }
     if (mode == TIME_RELATIVE) {
         return "TTL " + ttl.toString() + "s"
     }
-    return "到期 " + formatTimestamp(nowMs + ttl * 1000, mode, offsetMinutes)
+    return tf("fmt.ttl.expires", [formatTimestamp(nowMs + ttl * 1000, mode, offsetMinutes)])
 }

@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Reddy · HarmonyOS Redis 클라이언트"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Reddy 메인 Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Reddy"
+    },
+    {
+      "name": "gesture_reason",
+      "value": "스마트 그립은 잡는 손을 감지해 설정 화면의 열을 좌우로 배치하기 위해 필요합니다"
+    }
+  ]
+}

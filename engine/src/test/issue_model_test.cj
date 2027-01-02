@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.{tr, tf}
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -114,8 +115,8 @@ func testIssueTimeAndFailureReason(): Unit {
     @Expect(formatted, "12-05 04:05")
     @Expect(formatIssueTime("2026-12-05T04:05:00Z", -480), "12-05 12:05")
     @Expect(formatIssueTime("nope", 0), "")
-    @Expect(failureReason(403).contains("限额"), true)
-    @Expect(failureReason(429).contains("限额"), true)
-    @Expect(failureReason(0).contains("网络"), true)
-    @Expect(failureReason(500).contains("500"), true)
+    @Expect(failureReason(403), tr("feedback.err.rateLimit"))
+    @Expect(failureReason(429), tr("feedback.err.rateLimit"))
+    @Expect(failureReason(0), tr("feedback.err.network"))
+    @Expect(failureReason(500), tf("feedback.err.http", ["500"]))
 }

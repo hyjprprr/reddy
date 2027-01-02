@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import kit.AbilityKit.UIAbilityContext
+import reddy_engine.i18n.{tr, tf}
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.app.ability.ui_ability.*
 import ohos.ark_interop.*
@@ -92,7 +93,7 @@ func pickerJsErrorText(value: JSValue): String {
         }
         return value.toString()
     } catch (_: Exception) {
-        return "执行失败"
+        return tr("ui.picker.execFailed")
     }
 }
 
@@ -125,7 +126,7 @@ public func pickCertificateFile(onPicked: (String) -> Unit, onError: (String) ->
                 let options = context.object()
                 options["maxSelectNumber"] = context.number(1.0).toJSValue()
                 options["fileSuffixFilters"] = context.array([
-                    context.string("证书(.pem,.crt,.cer)|.pem,.crt,.cer").toJSValue()
+                    context.string("证书(.pem,.crt,.cer)|.pem,.crt,.cer").toJSValue() // i18n-ignore: tech
                 ]).toJSValue()
                 let result = viewPicker.callMethod("select", [options.toJSValue()])
                 if (result.isPromise()) {
@@ -134,28 +135,28 @@ public func pickCertificateFile(onPicked: (String) -> Unit, onError: (String) ->
                             try {
                                 let uris = callInfo[0].asArray()
                                 if (uris.size == 0) {
-                                    onError("未选择文件")
+                                    onError(tr("ui.picker.noFile"))
                                 } else {
                                     let uri = uris[0].toString()
                                     let text = readTextFromUri(uri)
                                     onPicked(text)
                                 }
                             } catch (error: Exception) {
-                                onError("读取失败：" + error.toString())
+                                onError(tf("ui.picker.readFailed", [error.toString()]))
                             }
                             ctx.undefined().toJSValue()
                         },
                         onRejected: context.function { ctx: JSContext, callInfo: JSCallInfo =>
-                            onError("选择失败：" + pickerJsErrorText(callInfo[0]))
+                            onError(tf("ui.picker.selectFailed", [pickerJsErrorText(callInfo[0])]))
                             ctx.undefined().toJSValue()
                         }
                     )
                 } else {
-                    onError("选择器未返回 Promise")
+                    onError(tr("ui.picker.noPromise"))
                 }
             } catch (error: Exception) {
-                onError("选择器调用失败：" + error.toString())
+                onError(tf("ui.picker.callFailed", [error.toString()]))
             }
-        case None => onError("文件选择器模块加载失败")
+        case None => onError(tr("ui.picker.moduleUnavailable"))
     }
 }

@@ -8,6 +8,7 @@ import reddy_engine.{actionsForType, canInspectCell, canAdd, addLabel, allowedVi
 import reddy_engine.{REFRESH_PRESETS, refreshLabel, countdownText, parseRefreshSeconds}
 import reddy_engine.format.{CELL_VIEWS, cellViewLabel, cellHasStructure, cellSummary, renderCellValue, profileValue, ValueProfile, FormatState, ChainStep, RichLine, RichSegment, EF_RAW, EF_JSON, EF_YAML, BASE_RAW, BASE_COMPACT_JSON, BASE_PRETTY_JSON, BASE_YAML, detectBaseFormat, formatForEdit, serializeForSaveStrict, editorHighlightSegments, EditorFormatResult, R_KEY, R_STRING, R_NUMBER, R_BOOL, R_NULL, R_PUNCT, R_INDEX, R_COMMENT, R_BRACE, R_TEXT}
 import ohos_app_cangjie_entry.ffi.copyPlainText
+import reddy_engine.i18n.{tr, tf}
 
 
 /**
@@ -395,7 +396,7 @@ public class KeyPane {
             out = out + " · TTL " + this.previewTtl
         }
         if (this.previewEncoding.size > 0) {
-            out = out + " · 编码 " + this.previewEncoding
+            out = out + " · " + tf("value.meta.encoding", [this.previewEncoding])
         }
         return out
     }
@@ -424,7 +425,7 @@ public class KeyPane {
             return
         }
         let failure = copyPlainText(text)
-        let message = if (failure.size == 0) { label + "已复制" } else { label + "复制失败：" + failure }
+        let message = if (failure.size == 0) { tf("common.copied", [label]) } else { tf("common.copyFailed", [label, failure]) }
         getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
     }
 
@@ -511,7 +512,7 @@ public class KeyPane {
     @Builder
     func keyHeader() {
         Row(space: 6) {
-            Text("键")
+            Text(tr("key.tab"))
                 .fontSize(fsz(12.5))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
@@ -519,12 +520,12 @@ public class KeyPane {
                 .fontSize(fsz(10.5))
                 .fontColor(UI_TOKENS.textTertiary)
             Blank()
-            Text(if (this.keyMode == "tree") { "树" } else { "列表" })
+            Text(if (this.keyMode == "tree") { tr("key.mode.tree") } else { tr("key.mode.list") })
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
                 .padding(left: 6, right: 6, top: 3, bottom: 3)
                 .onClick({ _ => this.onToggleMode() })
-            Text(if (this.loading) { "扫描中…" } else { "刷新" })
+            Text(if (this.loading) { tr("key.scanning") } else { tr("key.refresh") })
                 .fontSize(fsz(11))
                 .fontColor(if (this.loading) { UI_TOKENS.textTertiary } else { UI_TOKENS.accent })
                 .onClick({ _ =>
@@ -542,7 +543,7 @@ public class KeyPane {
     @Builder
     func keyToolbar() {
         Row(space: 8) {
-            TextInput(placeholder: "过滤键名（含 * ? 走服务端 MATCH）", text: this.scanPattern)
+            TextInput(placeholder: tr("key.filter.placeholder"), text: this.scanPattern)
                 .fontSize(fsz(11))
                 .placeholderFont(size: fsz(10), weight: FontWeight.Normal)
                 .placeholderColor(UI_TOKENS.textTertiary)
@@ -554,7 +555,7 @@ public class KeyPane {
                 .onChange({ value => this.onPatternChange(value) })
                 .onSubmit({ _ => this.onScan() })
             if (this.scanPattern.size > 0) {
-                Text("清除")
+                Text(tr("key.filter.clear"))
                     .fontSize(fsz(10.5))
                     .fontColor(UI_TOKENS.accent)
                     .onClick({ _ => this.onClearPattern() })
@@ -586,7 +587,7 @@ public class KeyPane {
                     .margin(top: 8)
             }
             if (showRetry) {
-                Button("重试")
+                Button(tr("key.retry"))
                     .fontSize(fsz(12))
                     .height(32)
                     .margin(top: 12)
@@ -713,7 +714,7 @@ public class KeyPane {
     @Builder
     func keyDeleteBtn(action: () -> Unit) {
         Column() {
-            Text("删除")
+            Text(tr("key.row.delete"))
                 .fontSize(fsz(11))
                 .fontColor(0xFFFFFFFF)
         }
@@ -981,7 +982,7 @@ public class KeyPane {
     @Builder
     func listFooter() {
         Row() {
-            Text(if (!this.hasMore) { "已到底" } else if (this.loading) { "加载中…" } else { "继续加载" })
+            Text(if (!this.hasMore) { tr("key.end") } else if (this.loading) { tr("key.loadingMore") } else { tr("key.loadMore") })
                 .fontSize(fsz(10.5))
                 .fontColor(UI_TOKENS.textTertiary)
         }
@@ -1004,23 +1005,23 @@ public class KeyPane {
 
         if (this.keys.size == 0) {
             if (this.error.size > 0 && !this.loading) {
-                this.keyEmptyState("⚠", "键列表没加载出来", this.error, true)
+                this.keyEmptyState("⚠", tr("key.empty.errorTitle"), this.error, true)
             } else {
-                this.keyEmptyState("⌘", if (this.loading) { "正在扫描键…" } else { "这里还没有键" },
-                    if (this.loading) { "正在向服务端分页拉取键名，请稍候…" } else {
-                        "换一个过滤条件，或连上实例后点「刷新」重新扫描。"
+                this.keyEmptyState("⌘", if (this.loading) { tr("key.empty.scanningTitle") } else { tr("key.empty.title") },
+                    if (this.loading) { tr("key.empty.scanningHint") } else {
+                        tr("key.empty.hint")
                     }, false)
             }
         } else {
             if (this.error.size > 0) {
                 Row() {
-                    Text("扫描中断：${this.error}")
+                    Text(tf("key.error.scanInterrupted", [this.error]))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.danger)
                         .layoutWeight(1)
                         .maxLines(2)
                         .textOverflow(TextOverflow.Ellipsis)
-                    Text("重试")
+                    Text(tr("key.retry"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
                         .margin(left: 8)
@@ -1052,21 +1053,33 @@ public class KeyPane {
         return if (cells.size > 0) { cells[cells.size - 1] } else { "" }
     }
 
+    /** 引擎 addLabel() 返回内部中文标签，弹窗标题在展示层映射为当前语言。 */
+    private func addLabelText(t: String): String {
+        let label = addLabel(t)
+        if (label == "字段") { return tr("value.add.field") } // i18n-ignore: tech
+        if (label == "元素") { return tr("value.add.element") } // i18n-ignore: tech
+        if (label == "成员") { return tr("value.add.member") } // i18n-ignore: tech
+        if (label == "消息") { return tr("value.add.message") } // i18n-ignore: tech
+        if (label == "位置") { return tr("value.add.position") } // i18n-ignore: tech
+        if (label == "位") { return tr("value.add.bit") } // i18n-ignore: tech
+        return label
+    }
+
     private func editHintFor(t: String, kind: String): String {
         if (t == T_ZSET) {
-            return "分值：ZADD 使用字符串原样提交，避免浮点精度改写。"
+            return tr("value.hint.zset")
         }
         if (t == T_GEO) {
-            return "经纬度：GEOADD 依次为 经度、纬度、成员；成员用 geohash 存储。"
+            return tr("value.hint.geo")
         }
         if (t == T_BITMAP) {
-            return "位偏移与值（0/1）：SETBIT 写入单个位，位偏移从 0 起。"
+            return tr("value.hint.bitmap")
         }
         if (t == T_SET && kind == W_UPDATE) {
-            return "新成员：保存时先 SREM 旧成员再 SADD 新成员。"
+            return tr("value.hint.setUpdate")
         }
         if (t == T_STREAM && kind == W_ADD) {
-            return "消息字段名与值：消息 ID 由服务端生成。"
+            return tr("value.hint.streamAdd")
         }
         return ""
     }
@@ -1076,7 +1089,7 @@ public class KeyPane {
         this.editWhole = true
         this.editOpen = true
         this.editKind = ""
-        this.editTitleText = "编辑键值"
+        this.editTitleText = tr("value.edit.title.whole")
         this.editRemove = false
         this.editRowId = ""
         this.editFieldText = ""
@@ -1100,7 +1113,7 @@ public class KeyPane {
         let t = this.valueTypeId
         this.editWhole = false
         this.editKind = W_ADD
-        this.editTitleText = "新增" + addLabel(t)
+        this.editTitleText = tf("value.edit.title.add", [this.addLabelText(t)])
         this.editFieldText = ""
         this.editValueDraft = ""
         this.editLatText = ""
@@ -1140,7 +1153,7 @@ public class KeyPane {
         let t = this.valueTypeId
         this.editWhole = false
         this.editKind = W_UPDATE
-        this.editTitleText = "编辑 " + rowId
+        this.editTitleText = tf("value.edit.title.row", [rowId])
         this.editRemove = false
         this.editRowId = rowId
         this.editLatText = ""
@@ -1199,7 +1212,7 @@ public class KeyPane {
         let t = this.valueTypeId
         this.editWhole = false
         this.editKind = W_REMOVE
-        this.editTitleText = "删除"
+        this.editTitleText = tr("key.row.delete")
         this.editRemove = true
         this.editRowId = rowId
         this.editNeedsField = false
@@ -1308,7 +1321,7 @@ public class KeyPane {
         let seconds = parseRefreshSeconds(this.refreshCustomText)
         let trimmed = this.refreshCustomText.trimAscii()
         if (trimmed.size == 0 || seconds <= 0 || trimmed != seconds.toString()) {
-            this.refreshCustomHint = "请输入 1-3600 的整数秒"
+            this.refreshCustomHint = tr("key.autorefresh.customHint")
             return
         }
         this.chooseRefresh(seconds)
@@ -1437,13 +1450,13 @@ public class KeyPane {
         var parts = ArrayList<String>()
         if (this.valueStructured) {
             if (this.valueTotal >= 0) {
-                parts.add("体积 " + this.valueTotal.toString() + " 项")
+                parts.add(tf("value.size.items", [this.valueTotal.toString()]))
             }
         } else if (this.previewSize.size > 0) {
             parts.add(this.previewSize)
         }
         if (this.previewEncoding.size > 0) {
-            parts.add("编码 " + this.previewEncoding)
+            parts.add(tf("value.meta.encoding", [this.previewEncoding]))
         }
         var out = ""
         for (part in parts) {
@@ -1462,15 +1475,15 @@ public class KeyPane {
 
     private func sortLabel(): String {
         if (this.sortBy == "field") {
-            return "排序：字段"
+            return tf("value.sort.label", [tr("value.sort.field")])
         }
         if (this.sortBy == "value") {
-            return "排序：值"
+            return tf("value.sort.label", [tr("value.sort.value")])
         }
         if (this.sortBy == "index") {
-            return "排序：索引"
+            return tf("value.sort.label", [tr("value.sort.index")])
         }
-        return "排序"
+        return tr("value.sort")
     }
 
     /** 循环维度与参考版一致：list 在索引/值间切换，hash 在字段/值间切换。 */
@@ -1546,9 +1559,9 @@ public class KeyPane {
         if (this.valueSortable()) {
             Row(space: 8) {
                 TextInput(placeholder: if (this.valueTypeId == T_HASH) {
-                    "搜索字段名（* ? 通配）"
+                    tr("value.search.field")
                 } else {
-                    "搜索元素（* ? 通配）"
+                    tr("value.search.element")
                 }, text: this.valueQuery)
                     .fontSize(fsz(10))
                     .placeholderFont(size: fsz(10), weight: FontWeight.Normal)
@@ -1584,7 +1597,7 @@ public class KeyPane {
                         this.onValuePage(this.valuePageOffset - VALUE_PAGE_LIMIT)
                     }
                 })
-            Text("第 " + (this.valuePageOffset / VALUE_PAGE_LIMIT + 1).toString() + " 页")
+            Text(tf("value.page", [(this.valuePageOffset / VALUE_PAGE_LIMIT + 1).toString()]))
                 .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textSecondary)
             if (this.valueHasMore) {
@@ -1670,12 +1683,12 @@ public class KeyPane {
                 .onClick({ _ => this.openAdd() })
             }
             if (this.previewBody.size > 0) {
-                Text("复制")
+                Text(tr("value.copy"))
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
                     .padding(left: 4)
                     .onClick({ _ =>
-                        this.doCopy(if (this.editText.size > 0) { this.editText } else { this.previewBody }, "值")
+                        this.doCopy(if (this.editText.size > 0) { this.editText } else { this.previewBody }, tr("value.copy.label"))
                     })
             }
             if (!this.readOnly) {
@@ -1702,6 +1715,22 @@ public class KeyPane {
     }
 
     /** 集合类型的表格：列头 + 每行单元格，行尾「操作」列与可查看单元格的「查看」入口�?*/
+    /** 引擎 ValueView.columns 保留内部中文标签，展示层按当前语言映射。 */
+    private func valueColumnText(column: String): String {
+        if (column == "值") { return tr("value.col.value") } // i18n-ignore: tech
+        if (column == "字段") { return tr("value.col.field") } // i18n-ignore: tech
+        if (column == "成员") { return tr("value.col.member") } // i18n-ignore: tech
+        if (column == "分值") { return tr("value.col.score") } // i18n-ignore: tech
+        if (column == "经度") { return tr("value.col.longitude") } // i18n-ignore: tech
+        if (column == "纬度") { return tr("value.col.latitude") } // i18n-ignore: tech
+        if (column == "消息 ID") { return tr("value.col.messageId") } // i18n-ignore: tech
+        if (column == "字节偏移") { return tr("value.col.byteOffset") } // i18n-ignore: tech
+        if (column == "位（高位在左）") { return tr("value.col.bits") } // i18n-ignore: tech
+        if (column == "置位数") { return tr("value.col.bitCount") } // i18n-ignore: tech
+        if (column == "估算基数") { return tr("value.col.cardinality") } // i18n-ignore: tech
+        return column
+    }
+
     @Builder
     func valueTable() {
         Scroll() {
@@ -1710,7 +1739,7 @@ public class KeyPane {
                 Row(space: 4) {
                     ForEach(this.valueColumns,
                         itemGenerator: { column: String, index: Int64 =>
-                            Text(column)
+                            Text(this.valueColumnText(column))
                                 .fontSize(fsz(10))
                                 .fontWeight(FontWeight.Medium)
                                 .fontColor(UI_TOKENS.textSecondary)
@@ -1720,7 +1749,7 @@ public class KeyPane {
                         },
                         keyGenerator: { column: String, index: Int64 => "h" + column + index.toString() })
                     if (!this.readOnly && (this.capsRowEdit() || this.capsRowRemove())) {
-                        Text("操作")
+                        Text(tr("value.col.actions"))
                             .fontSize(fsz(10))
                             .fontColor(UI_TOKENS.textTertiary)
                             .width(56)
@@ -1759,9 +1788,9 @@ public class KeyPane {
                                                     ""
                                                 }
                                                 let label = if (index < this.valueColumns.size) {
-                                                    this.valueColumns[index]
+                                                    this.valueColumnText(this.valueColumns[index])
                                                 } else {
-                                                    "值"
+                                                    tr("value.col.value")
                                                 }
                                                 this.openInspect(label + " · " + rowId, cell)
                                             })
@@ -1807,7 +1836,7 @@ public class KeyPane {
                     this.valuePager()
                 }
                 if (this.valueTotal >= 0) {
-                    Text("共 " + this.valueTotal.toString() + " 项")
+                    Text(tf("value.total", [this.valueTotal.toString()]))
                         .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.textTertiary)
                         .width(100.percent)
@@ -1869,18 +1898,18 @@ public class KeyPane {
                                 .width(100.percent)
                         }
                         if (this.editNeedsField) {
-                            FloatField(label: "成员 / 字段名", initial: this.editFieldText,
+                            FloatField(label: tr("value.edit.field"), initial: this.editFieldText,
                                 onValue: { v => this.editFieldText = v })
                         }
                         if (this.editNeedsLat) {
                             Row(space: 8) {
                                 Column() {
-                                    FloatField(label: "经度", initial: this.editValueDraft,
+                                    FloatField(label: tr("value.col.longitude"), initial: this.editValueDraft,
                                         onValue: { v => this.editValueDraft = v })
                                 }
                                 .layoutWeight(1)
                                 Column() {
-                                    FloatField(label: "纬度", initial: this.editLatText,
+                                    FloatField(label: tr("value.col.latitude"), initial: this.editLatText,
                                         onValue: { v => this.editLatText = v })
                                 }
                                 .layoutWeight(1)
@@ -1888,8 +1917,9 @@ public class KeyPane {
                             .width(100.percent)
                         }
                         if (this.editRemove) {
-                            Text("将删除：" +
-                                (if (this.editFieldText.size > 0) { this.editFieldText } else { this.editValueDraft }))
+                            Text(tf("value.edit.deleteTarget", [
+                                (if (this.editFieldText.size > 0) { this.editFieldText } else { this.editValueDraft })
+                            ]))
                                 .fontSize(fsz(11))
                                 .fontColor(UI_TOKENS.textPrimary)
                                 .width(100.percent)
@@ -1901,7 +1931,7 @@ public class KeyPane {
                         } else if (this.editStructured) {
                             // 原文 / JSON / YAML 三个格式页签：只影响编辑视图，保存仍按基线还原。
                             Row(space: 6) {
-                                Text("原文")
+                                Text(tr("value.edit.formatRaw"))
                                     .fontSize(fsz(11))
                                     .height(28)
                                     .padding(left: 10, right: 10)
@@ -1943,21 +1973,21 @@ public class KeyPane {
                                     .fontColor(UI_TOKENS.danger)
                                     .width(100.percent)
                             }
-                            Text("直接在上方编辑；保存只提交纯文本，并自动还原为原结构写回 Redis。")
+                            Text(tr("value.edit.note"))
                                 .fontSize(fsz(10))
                                 .fontColor(UI_TOKENS.textTertiary)
                                 .width(100.percent)
                         } else if (this.editNeedsValue) {
                             FloatField(label: if (this.valueTypeId == T_ZSET) {
-                                "分值"
+                                tr("value.col.score")
                             } else if (this.valueTypeId == T_BITMAP) {
-                                "位(0/1)"
+                                tr("value.edit.bitValue")
                             } else {
-                                "值"
+                                tr("value.col.value")
                             }, initial: this.editValueDraft, onValue: { v => this.editValueDraft = v })
                         }
                         if (this.editNeedsIndex) {
-                            FloatField(label: "序号 / 位偏移", initial: this.editIndexText,
+                            FloatField(label: tr("value.edit.index"), initial: this.editIndexText,
                                 onValue: { v => this.editIndexText = v })
                         }
                     }
@@ -1969,7 +1999,7 @@ public class KeyPane {
                 .scrollBar(BarState.Auto)
                 Row() {
                     Row(space: 6) {
-                        Button("取消")
+                        Button(tr("common.cancel"))
                             .fontSize(fsz(11.5))
                             .height(30)
                             .layoutWeight(10)
@@ -1977,7 +2007,7 @@ public class KeyPane {
                             .fontColor(UI_TOKENS.textPrimary)
                             .borderRadius(8)
                             .onClick({ _ => this.editOpen = false })
-                        Button(if (this.editRemove) { "删除" } else { "保存" })
+                        Button(if (this.editRemove) { tr("key.row.delete") } else { tr("common.save") })
                             .fontSize(fsz(11.5))
                             .height(30)
                             .layoutWeight(16)
@@ -2079,11 +2109,11 @@ public class KeyPane {
                         .layoutWeight(1)
                         .maxLines(1)
                         .textOverflow(TextOverflow.Ellipsis)
-                    Text("复制")
+                    Text(tr("value.copy"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
                         .padding(left: 4, right: 4)
-                        .onClick({ _ => this.doCopy(this.inspectRaw, "内容") })
+                        .onClick({ _ => this.doCopy(this.inspectRaw, tr("value.copy.label.content")) })
                     Row() {
                         ActionGlyph(kind: "xmark", size: 16, color: UI_TOKENS.textSecondary)
                     }
@@ -2212,11 +2242,11 @@ public class KeyPane {
     func refreshMenuPanel() {
         Column(space: 0) {
             Text(if (this.refreshSeconds <= 0) {
-                "自动刷新（当前关闭）"
+                tr("key.autorefresh.off")
             } else if (this.refreshPaused) {
-                "自动刷新（已暂停 " + refreshLabel(this.refreshSeconds) + "）"
+                tf("key.autorefresh.paused", [refreshLabel(this.refreshSeconds)])
             } else {
-                "自动刷新（倒计时 " + this.refreshLeft.toString() + "s）"
+                tf("key.autorefresh.countdown", [this.refreshLeft.toString()])
             })
                 .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textSecondary)
@@ -2229,7 +2259,7 @@ public class KeyPane {
                 Text("↻")
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
-                Text("立即刷新")
+                Text(tr("key.autorefresh.now"))
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
                     .layoutWeight(1)
@@ -2254,11 +2284,11 @@ public class KeyPane {
                             this.refreshCustomText = v
                             this.refreshCustomHint = ""
                         })
-                    Text("确定")
+                    Text(tr("common.ok"))
                         .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.accent)
                         .onClick({ _ => this.commitCustomRefresh() })
-                    Text("取消")
+                    Text(tr("common.cancel"))
                         .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.textSecondary)
                         .onClick({ _ =>
@@ -2296,9 +2326,9 @@ public class KeyPane {
                     keyGenerator: { seconds: Int64, presetIndex: Int64 => "refresh-preset-" + seconds.toString() })
                 Row() {
                     Text(if (this.refreshSeconds > 0 && !refreshIsPreset(this.refreshSeconds)) {
-                        "自定义 " + refreshLabel(this.refreshSeconds)
+                        tf("key.autorefresh.custom", [refreshLabel(this.refreshSeconds)])
                     } else {
-                        "自定义…"
+                        tr("key.autorefresh.customPrompt")
                     })
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textPrimary)
@@ -2463,7 +2493,7 @@ public class KeyPane {
                 .margin(top: 8)
             }
             if (this.previewCanLoadAll) {
-                Button("加载全部")
+                Button(tr("value.loadAll"))
                     .fontSize(fsz(11))
                     .height(28)
                     .margin(top: 6)
@@ -2488,7 +2518,7 @@ public class KeyPane {
                     .align(Alignment.TopStart)
                     .margin(top: 8)
                 } else {
-                    Text("该类型暂无内容视图")
+                    Text(tr("value.noView"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .margin(top: 12)
@@ -2544,7 +2574,7 @@ public class KeyPane {
 
                     Column() {
                         if (this.selectedKey.size == 0) {
-                            this.keyEmptyState("⌘", "选择一个键", "在左侧键列表中选择一个键，这里会显示它的类型、TTL 与内容。", false)
+                            this.keyEmptyState("⌘", tr("value.empty.title"), tr("value.empty.detail"), false)
                         } else {
                             this.keyPreviewBody()
                         }

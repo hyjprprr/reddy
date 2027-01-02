@@ -1,5 +1,7 @@
 package reddy_engine
 
+import reddy_engine.i18n.{tr, tf}
+
 /**
  * 写命令与高危命令的内置分类表。
  * 与 ArkTS 侧 `domain/policy/CommandPolicy.ets` 保持逐项一致；W1 期间两侧共存，
@@ -251,15 +253,15 @@ public func needsConfirm(args: Array<String>, strategy: String, sessionExempt: B
 public func confirmScope(args: Array<String>, db: Int64, keyCount: Int64): String {
     let name = commandName(args)
     if (name == "FLUSHALL") {
-        return "全部逻辑库，共 ${keyCount} 个键"
+        return tf("cmd.scope.allDbs", [keyCount.toString()])
     }
     if (name == "FLUSHDB") {
-        return "当前库 db${db}，共 ${keyCount} 个键"
+        return tf("cmd.scope.currentDb", [db.toString(), keyCount.toString()])
     }
     if (name == "CONFIG" || name == "SHUTDOWN" || name == "DEBUG" || name == "SCRIPT") {
-        return "实例全局状态，可能影响其他使用者或导致服务不可用"
+        return tr("cmd.scope.global")
     }
-    return "当前连接与当前库"
+    return tr("cmd.scope.connection")
 }
 
 public func nextListCursor(offset: Int64, batch: Int64, returned: Int64): String {

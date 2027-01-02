@@ -7,6 +7,7 @@ import std.collection.ArrayList
 import std.collection.HashMap
 import std.time.DateTime
 import reddy_logic.uicore.{CONN_UNGROUPED, ConnRow}
+import reddy_engine.i18n.{tr, tf}
 
 func optLenValue(v: ?Length): Float64 {
     match (v) {
@@ -47,12 +48,72 @@ func clampFloat(v: Float64, lo: Float64, hi: Float64): Float64 {
  *   - GlassTokens 的 washSoft/rim 等毛玻璃色在本套 token 中退化为 accentWash/border。
  */
 
-/** 连接状态着色：已连接绿、失败黄、其余灰（对应 ConnEntry.isOk/isFailed/statusLabel）。 */
-public func connStatusColor(state: String): Int64 {
-    if (state.startsWith("已连接")) {
+/** 连接状态种类：显示文本与语义判断共用的基准（渲染见 connStateText）。 */
+public let KIND_CONN_DISCONNECTED: String = "disconnected"
+public let KIND_CONN_INVALID_PORT: String = "invalidPort"
+public let KIND_CONN_CONNECTING: String = "connecting"
+public let KIND_CONN_CONNECTED: String = "connected"
+public let KIND_CONN_FAILED: String = "failed"
+public let KIND_CONN_RECONNECTING: String = "reconnecting"
+public let KIND_CONN_RECONNECT_FAILED: String = "reconnectFailed"
+public let KIND_CONN_DISCONNECTED_IDLE: String = "disconnectedIdle"
+public let KIND_CONN_INVALID_DB: String = "invalidDb"
+public let KIND_CONN_SWITCH_FAILED: String = "switchFailed"
+public let KIND_CONN_READONLY: String = "readOnly"
+public let KIND_CONN_WRITABLE: String = "writable"
+public let KIND_CONN_PENDING_CREDENTIALS: String = "pendingCredentials"
+public let KIND_CONN_CONFIG_CORRUPTED: String = "configCorrupted"
+
+/** 由状态种类渲染显示文本；connected/failed/switchFailed 用 arg 补参数，语言切换后可整体重渲染。 */
+public func connStateText(kind: String, arg: String): String {
+    if (kind == KIND_CONN_CONNECTED) {
+        return tf("conn.state.connected", [arg])
+    }
+    if (kind == KIND_CONN_FAILED) {
+        return tf("conn.state.failed", [arg])
+    }
+    if (kind == KIND_CONN_SWITCH_FAILED) {
+        return tf("conn.state.switchFailed", [arg])
+    }
+    if (kind == KIND_CONN_INVALID_PORT) {
+        return tr("conn.state.invalidPort")
+    }
+    if (kind == KIND_CONN_CONNECTING) {
+        return tr("conn.state.connecting")
+    }
+    if (kind == KIND_CONN_RECONNECTING) {
+        return tr("conn.state.reconnecting")
+    }
+    if (kind == KIND_CONN_RECONNECT_FAILED) {
+        return tr("conn.state.reconnectFailed")
+    }
+    if (kind == KIND_CONN_DISCONNECTED_IDLE) {
+        return tr("conn.state.disconnectedIdle")
+    }
+    if (kind == KIND_CONN_INVALID_DB) {
+        return tr("conn.state.invalidDb")
+    }
+    if (kind == KIND_CONN_READONLY) {
+        return tr("conn.state.readOnly")
+    }
+    if (kind == KIND_CONN_WRITABLE) {
+        return tr("conn.state.writable")
+    }
+    if (kind == KIND_CONN_PENDING_CREDENTIALS) {
+        return tr("conn.state.pendingCredentials")
+    }
+    if (kind == KIND_CONN_CONFIG_CORRUPTED) {
+        return tr("conn.state.configCorrupted")
+    }
+    return tr("conn.state.disconnected")
+}
+
+/** 连接状态着色（顶栏圆点，按状态种类）：connected 绿、失败系黄、其余灰。 */
+public func connStatusColor(kind: String): Int64 {
+    if (kind == KIND_CONN_CONNECTED) {
         return UI_TOKENS.success
     }
-    if (state.startsWith("连接失败") || state == "端口无效") {
+    if (kind == KIND_CONN_FAILED || kind == KIND_CONN_INVALID_PORT) {
         return UI_TOKENS.warn
     }
     return UI_TOKENS.textTertiary
@@ -63,10 +124,10 @@ func connTopoLabel(topology: String): String {
         return "Sentinel"
     }
     if (topology == "cluster") {
-        return "集群"
+        return tr("conn.topo.cluster")
     }
     if (topology == "standalone") {
-        return "单机"
+        return tr("conn.topo.standalone")
     }
     return ""
 }
@@ -82,30 +143,31 @@ func connTopoColor(topology: String): Int64 {
 }
 
 /** 参考版 statusLabel()：只有当前承载会话的行才有运行态。 */
-public func connRowState(stateText: String): String {    if (stateText.startsWith("已连接")) {
-        return "已连接"
+public func connRowState(kind: String): String {
+    if (kind == KIND_CONN_CONNECTED) {
+        return "connected"
     }
-    if (stateText.startsWith("连接中")) {
-        return "连接中"
+    if (kind == KIND_CONN_CONNECTING) {
+        return "connecting"
     }
-    if (stateText.startsWith("连接已断开") || stateText.startsWith("重连")) {
-        return "重连中"
+    if (kind == KIND_CONN_RECONNECTING || kind == KIND_CONN_RECONNECT_FAILED || kind == KIND_CONN_DISCONNECTED_IDLE) {
+        return "reconnecting"
     }
-    if (stateText.startsWith("连接失败") || stateText == "端口无效") {
-        return "连接失败"
+    if (kind == KIND_CONN_FAILED || kind == KIND_CONN_INVALID_PORT) {
+        return "failed"
     }
     return ""
 }
 
 /** 参考版状态点配色：ok=success / reconnecting=warning / failed=danger / 其它=tertiary。 */
 public func connRowStateColor(state: String): Int64 {
-    if (state == "已连接") {
+    if (state == "connected") {
         return UI_TOKENS.success
     }
-    if (state == "连接中" || state == "重连中") {
+    if (state == "connecting" || state == "reconnecting") {
         return UI_TOKENS.warn
     }
-    if (state == "连接失败") {
+    if (state == "failed") {
         return UI_TOKENS.danger
     }
     return UI_TOKENS.textTertiary
@@ -116,7 +178,7 @@ public class ConnPane {
     @Prop
     var themeVersion: Int64
     @Prop
-    var stateText: String
+    var stateKind: String
     @Prop
     var detailText: String
     @Prop
@@ -814,40 +876,40 @@ public class ConnPane {
     func actionBar(kind: String, index: Int64, group: String) {
         Row(space: 12) {
             if (kind == "entry") {
-                this.barBtn("连接", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.connect"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onConnectEntry(index)
                 })
-                this.barBtn("编辑", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.edit"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onEditEntry(index)
                 })
-                this.barBtn("复制", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.copy"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onCopyEntry(index)
                 })
-                this.barBtn("移入", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.moveTo"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onMoveEntry(index)
                 })
-                this.barBtn("删除", UI_TOKENS.danger, { =>
+                this.barBtn(tr("conn.action.delete"), UI_TOKENS.danger, { =>
                     this.closeMenu()
                     this.onDeleteEntry(index)
                 })
             } else {
-                this.barBtn("展开/折叠", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.toggle"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onToggleFolder(group)
                 })
-                this.barBtn("重命名", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.rename"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onBeginRename(group)
                 })
-                this.barBtn("复制", UI_TOKENS.accent, { =>
+                this.barBtn(tr("conn.action.copy"), UI_TOKENS.accent, { =>
                     this.closeMenu()
                     this.onCopyFolder(group)
                 })
-                this.barBtn("删除", UI_TOKENS.danger, { =>
+                this.barBtn(tr("conn.action.delete"), UI_TOKENS.danger, { =>
                     this.closeMenu()
                     this.onDeleteFolder(group)
                 })
@@ -876,53 +938,53 @@ public class ConnPane {
     func ctxMenuCard() {
         Column(space: 0) {
             if (this.ctxKind == "entry") {
-                this.ctxMenuItem("连接", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.connect"), UI_TOKENS.textPrimary, { =>
                     let index = this.ctxIndex
                     this.closeCtxMenu()
                     this.onConnectEntry(index)
                 })
-                this.ctxMenuItem("编辑连接", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.editEntry"), UI_TOKENS.textPrimary, { =>
                     let index = this.ctxIndex
                     this.closeCtxMenu()
                     this.onEditEntry(index)
                 })
-                this.ctxMenuItem("复制连接", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.copyEntry"), UI_TOKENS.textPrimary, { =>
                     let index = this.ctxIndex
                     this.closeCtxMenu()
                     this.onCopyEntry(index)
                 })
-                this.ctxMenuItem("移入文件夹", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.moveToFolder"), UI_TOKENS.textPrimary, { =>
                     let index = this.ctxIndex
                     this.closeCtxMenu()
                     this.onMoveEntry(index)
                 })
-                this.ctxMenuItem("删除连接", UI_TOKENS.danger, { =>
+                this.ctxMenuItem(tr("conn.action.deleteEntry"), UI_TOKENS.danger, { =>
                     let index = this.ctxIndex
                     this.closeCtxMenu()
                     this.onDeleteEntry(index)
                 })
             } else {
-                this.ctxMenuItem("展开/折叠", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.toggle"), UI_TOKENS.textPrimary, { =>
                     let group = this.ctxGroup
                     this.closeCtxMenu()
                     this.onToggleFolder(group)
                 })
-                this.ctxMenuItem("新建子分组", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.newSubgroup"), UI_TOKENS.textPrimary, { =>
                     let group = this.ctxGroup
                     this.closeCtxMenu()
                     this.onCreateSubFolder(group)
                 })
-                this.ctxMenuItem("重命名", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.rename"), UI_TOKENS.textPrimary, { =>
                     let group = this.ctxGroup
                     this.closeCtxMenu()
                     this.onBeginRename(group)
                 })
-                this.ctxMenuItem("复制文件夹", UI_TOKENS.textPrimary, { =>
+                this.ctxMenuItem(tr("conn.action.copyFolder"), UI_TOKENS.textPrimary, { =>
                     let group = this.ctxGroup
                     this.closeCtxMenu()
                     this.onCopyFolder(group)
                 })
-                this.ctxMenuItem("删除文件夹", UI_TOKENS.danger, { =>
+                this.ctxMenuItem(tr("conn.action.deleteFolder"), UI_TOKENS.danger, { =>
                     let group = this.ctxGroup
                     this.closeCtxMenu()
                     this.onDeleteFolder(group)
@@ -1075,7 +1137,16 @@ public class ConnPane {
         if (this.activeIndex < 0 || item.entryIndex != this.activeIndex) {
             return ""
         }
-        return connRowState(this.stateText)
+        return connRowState(this.stateKind)
+    }
+
+    /** 行状态显示词：按行状态词取当前语言文案（空状态返回空串）。 */
+    private func rowStateText(item: ConnRow): String {
+        let state = this.rowState(item)
+        if (state.size == 0) {
+            return ""
+        }
+        return tr("conn.row." + state)
     }
 
     /** EmptyState（ShellParts.ets:1072）：space 8 / glyph 28 / title 14 Medium / detail 11.5 lh18。 */
@@ -1085,12 +1156,12 @@ public class ConnPane {
             Text("⇄")
                 .fontSize(fsz(28))
                 .fontColor(UI_TOKENS.textTertiary)
-            Text("还没有任何连接")
+            Text(tr("conn.list.emptyTitle"))
                 .fontSize(fsz(14))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
                 .textAlign(TextAlign.Center)
-            Text("添加一个 Redis 连接后即可浏览键与值。地址支持单机、Sentinel 与 Cluster 三种拓扑。")
+            Text(tr("conn.list.emptyHint"))
                 .fontSize(fsz(11.5))
                 .fontColor(UI_TOKENS.textSecondary)
                 .textAlign(TextAlign.Center)
@@ -1098,7 +1169,7 @@ public class ConnPane {
                 .lineHeight(18)
                 .constraintSize(maxWidth: 360)
             Row(space: 8) {
-                Button("新建连接")
+                Button(tr("conn.list.create"))
                     .height(32)
                     .fontSize(fsz(12))
                     .backgroundColor(UI_TOKENS.accent)
@@ -1118,7 +1189,7 @@ public class ConnPane {
     @Builder
     func header() {
         Row(space: 6) {
-            Text("连接")
+            Text(tr("conn.list.title"))
                 .fontSize(fsz(12.5))
                 .fontWeight(FontWeight.Medium)
                 .fontColor(UI_TOKENS.textPrimary)
@@ -1126,12 +1197,12 @@ public class ConnPane {
                 .fontSize(fsz(10.5))
                 .fontColor(UI_TOKENS.textTertiary)
             Blank()
-            Text("+ 连接")
+            Text(tr("conn.list.addConn"))
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
                 .padding(left: 6, right: 6, top: 3, bottom: 3)
                 .onClick({ _ => this.onCompose() })
-            Text("+ 文件夹")
+            Text(tr("conn.list.addFolder"))
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
                 .padding(left: 6, right: 6, top: 3, bottom: 3)
@@ -1289,15 +1360,15 @@ public class ConnPane {
                                             }
                                         })
                                         Row(space: 0) {
-                                            this.swipeBtn("重命名", UI_TOKENS.accent, { =>
+                                            this.swipeBtn(tr("conn.action.rename"), UI_TOKENS.accent, { =>
                                                 this.closeSwipeNow()
                                                 this.onBeginRename(item.group)
                                             })
-                                            this.swipeBtn("复制", UI_TOKENS.success, { =>
+                                            this.swipeBtn(tr("conn.action.copy"), UI_TOKENS.success, { =>
                                                 this.closeSwipeNow()
                                                 this.onCopyFolder(item.group)
                                             })
-                                            this.swipeBtn("删除", UI_TOKENS.danger, { =>
+                                            this.swipeBtn(tr("conn.action.delete"), UI_TOKENS.danger, { =>
                                                 this.closeSwipeNow()
                                                 this.onDeleteFolder(item.group)
                                             })
@@ -1317,21 +1388,21 @@ public class ConnPane {
                                         // folderMenu（ConnPane.ets:684）：⋯ 展开的内联操作条
                                         if (this.menuFor == item.group) {
                                             Row(space: 14) {
-                                                Text("新建子分组")
+                                                Text(tr("conn.action.newSubgroup"))
                                                     .fontSize(fsz(10.5))
                                                     .fontColor(UI_TOKENS.accent)
                                                     .onClick({ _ =>
                                                         this.menuFor = ""
                                                         this.onCreateSubFolder(item.group)
                                                     })
-                                                Text("重命名")
+                                                Text(tr("conn.action.rename"))
                                                     .fontSize(fsz(10.5))
                                                     .fontColor(UI_TOKENS.accent)
                                                     .onClick({ _ =>
                                                         this.menuFor = ""
                                                         this.onBeginRename(item.group)
                                                     })
-                                                Text("删除文件夹")
+                                                Text(tr("conn.action.deleteFolder"))
                                                     .fontSize(fsz(10.5))
                                                     .fontColor(UI_TOKENS.danger)
                                                     .onClick({ _ =>
@@ -1385,7 +1456,7 @@ public class ConnPane {
                                                             .margin(left: 2)
                                                     }
                                                     if (item.pending) {
-                                                        Text("待补全")
+                                                        Text(tr("conn.list.pending"))
                                                             .fontSize(fsz(9))
                                                             .fontColor(UI_TOKENS.warn)
                                                             .padding(left: 4, right: 4, top: 1, bottom: 1)
@@ -1398,7 +1469,7 @@ public class ConnPane {
                                                             .width(6)
                                                             .height(6)
                                                             .fill(connRowStateColor(this.rowState(item)))
-                                                        Text(this.rowState(item))
+                                                        Text(this.rowStateText(item))
                                                             .fontSize(fsz(10))
                                                             .fontColor(connRowStateColor(this.rowState(item)))
                                                     }
@@ -1414,7 +1485,7 @@ public class ConnPane {
                                                     .textOverflow(TextOverflow.Ellipsis)
                                                     .width(100.percent)
 
-                                                if (this.rowState(item) == "连接失败" && this.detailText.size > 0) {
+                                                if (this.rowState(item) == "failed" && this.detailText.size > 0) {
                                                     Row(space: 6) {
                                                         Text(this.detailText)
                                                             .fontSize(fsz(10))
@@ -1422,7 +1493,7 @@ public class ConnPane {
                                                             .layoutWeight(1)
                                                             .maxLines(2)
                                                             .textOverflow(TextOverflow.Ellipsis)
-                                                        Text("重试")
+                                                        Text(tr("conn.list.retry"))
                                                             .fontSize(fsz(10))
                                                             .fontWeight(FontWeight.Medium)
                                                             .fontColor(UI_TOKENS.accent)
@@ -1467,15 +1538,15 @@ public class ConnPane {
                                         .alignItems(VerticalAlign.Center)
                                         .backgroundColor(UI_TOKENS.bgSurface)
                                         Row(space: 0) {
-                                            this.swipeBtn("编辑", UI_TOKENS.accent, { =>
+                                            this.swipeBtn(tr("conn.action.edit"), UI_TOKENS.accent, { =>
                                                 this.closeSwipeNow()
                                                 this.onEditEntry(item.entryIndex)
                                             })
-                                            this.swipeBtn("复制", UI_TOKENS.success, { =>
+                                            this.swipeBtn(tr("conn.action.copy"), UI_TOKENS.success, { =>
                                                 this.closeSwipeNow()
                                                 this.onCopyEntry(item.entryIndex)
                                             })
-                                            this.swipeBtn("删除", UI_TOKENS.danger, { =>
+                                            this.swipeBtn(tr("conn.action.delete"), UI_TOKENS.danger, { =>
                                                 this.closeSwipeNow()
                                                 this.onDeleteEntry(item.entryIndex)
                                             })

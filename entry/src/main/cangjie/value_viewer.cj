@@ -1,10 +1,12 @@
 ﻿package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tf
 import reddy_engine.*
 import reddy_engine.format.*
 import reddy_engine.core.*
 import reddy_engine.text.utf8Encode
+import reddy_engine.i18n.tr
 
 /*
  * 值查看适配层：把宿主层会话的 STRLEN / GETRANGE 原始字节接到
@@ -26,11 +28,11 @@ class SessionFormatSource <: FormatSource {
             case Some(target) =>
                 let total = target.valueLength(key)
                 if (total < 0) {
-                    chunk.error = "读取值长度失败（键可能已删除）"
+                    chunk.error = tr("ui.err.readValueLengthFailed")
                 } else {
                     chunk.total = total
                 }
-            case None => chunk.error = "未连接"
+            case None => chunk.error = tr("conn.state.disconnected")
         }
         return chunk
     }
@@ -50,7 +52,7 @@ class SessionFormatSource <: FormatSource {
                     chunk.bytes = bytes
                     chunk.total = bytes.size
                 }
-            case None => chunk.error = "未连接"
+            case None => chunk.error = tr("conn.state.disconnected")
         }
         return chunk
     }
@@ -200,7 +202,7 @@ public func valueSummary(state: FormatState): String {
     let kind = if (state.detectedType.size > 0) { state.detectedType } else { state.format }
     var summary = kind + " · " + formatBytes(state.total)
     if (state.truncated) {
-        summary = summary + " · 已截断 · 已载 " + formatBytes(state.loaded) + " / 共 " + formatBytes(state.total)
+        summary = summary + tf("value.prefix.truncated", [formatBytes(state.loaded), formatBytes(state.total)])
     }
     return summary
 }
@@ -244,7 +246,7 @@ public func valueFormatLabels(state: FormatState): ArrayList<String> {
         } else if (id == F_HEX) {
             labels.add("HEX")
         } else if (id == F_TEXT) {
-            labels.add("文本")
+            labels.add(tr("value.format.text"))
         } else {
             var label = id
             for (candidate in state.viewCandidates) {
@@ -268,7 +270,7 @@ class ConnCommandExecutor <: CommandExecutor {
 
     public func execute(command: Array<String>): RespValue {
         if (command.size == 0) {
-            return RespError("空命令")
+            return RespError(tr("ui.err.emptyCommand"))
         }
         let args = ArrayList<String>()
         var i: Int64 = 1
@@ -303,7 +305,7 @@ func writeStringValue(conn: RedisConn, key: String, value: String, readOnly: Boo
                 return ""
             }
             return outcome.message
-        case None => return "字符串处理器不可用"
+        case None => return tr("ui.err.stringHandlerUnavailable")
     }
 }
 

@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import std.collection.HashMap
 import std.convert.Parsable
 import reddy_engine.core.*
@@ -60,7 +61,7 @@ public func splitCommand(line: String): SplitResult {
     }
     if (quoted) {
         result.args = Array<String>()
-        result.error = "引号未闭合"
+        result.error = tr("console.err.unclosedQuote")
         return result
     }
     if (started || current.size > 0) {
@@ -185,15 +186,15 @@ public func replyLines(reply: RespValue, indent: Int64): Array<ConsoleLine> {
         case RespNull =>
             out.add(ConsoleLine("(nil)", "nil", indent))
             return out.toArray()
-        case RespArray(items) => return collectionLines(items, "数组", indent)
-        case RespSet(items) => return collectionLines(items, "数组", indent)
-        case RespPush(items) => return collectionLines(items, "数组", indent)
+        case RespArray(items) => return collectionLines(items, tr("console.collection.array"), indent)
+        case RespSet(items) => return collectionLines(items, tr("console.collection.array"), indent)
+        case RespPush(items) => return collectionLines(items, tr("console.collection.array"), indent)
         case RespMap(entries) =>
             if (entries.size == 0) {
-                out.add(ConsoleLine("空映射", "empty", indent))
+                out.add(ConsoleLine(tr("console.collection.emptyMap"), "empty", indent))
                 return out.toArray()
             }
-            out.add(ConsoleLine("映射[" + entries.size.toString() + "]", "meta", indent))
+            out.add(ConsoleLine(tf("console.collection.map", [entries.size.toString()]), "meta", indent))
             let limit = if (entries.size < MAX_CONSOLE_CHILDREN) { entries.size } else { MAX_CONSOLE_CHILDREN }
             var i: Int64 = 0
             while (i < limit) {
@@ -208,7 +209,7 @@ public func replyLines(reply: RespValue, indent: Int64): Array<ConsoleLine> {
                 i += 1
             }
             if (entries.size > limit) {
-                out.add(ConsoleLine("… 已省略 " + (entries.size - limit).toString() + " 项",
+                out.add(ConsoleLine(tf("console.omitted", [(entries.size - limit).toString()]),
                     "note", indent + 1))
             }
             return out.toArray()
@@ -266,7 +267,7 @@ func collectionLines(items: Array<RespValue>, label: String, indent: Int64): Arr
             i += 1
         }
         if (items.size > limit) {
-            out.add(ConsoleLine("… 已省略 " + (items.size - limit).toString() + " 项", "note", indent))
+            out.add(ConsoleLine(tf("console.omitted", [(items.size - limit).toString()]), "note", indent))
         }
         return out.toArray()
     }
@@ -283,7 +284,7 @@ func collectionLines(items: Array<RespValue>, label: String, indent: Int64): Arr
         i += 1
     }
     if (items.size > limit) {
-        out.add(ConsoleLine("… 已省略 " + (items.size - limit).toString() + " 项",
+        out.add(ConsoleLine(tf("console.omitted", [(items.size - limit).toString()]),
             "note", indent + 1))
     }
     return out.toArray()

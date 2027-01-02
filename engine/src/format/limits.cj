@@ -1,4 +1,6 @@
 package reddy_engine.format
+import reddy_engine.i18n.tf
+import reddy_engine.i18n.tr
 
 /**
  * 三级阈值与截断策略。
@@ -25,7 +27,7 @@ func unitsText(value: Float64): String {
 
 public func formatBytes(size: Int64): String {
     if (size < 0) {
-        return "未知"
+        return tr("common.unknown")
     }
     if (size < 1024) {
         return size.toString() + " B"
@@ -70,16 +72,15 @@ public class LoadPolicy {
 
 /** 规格要求的提示语：`已截断，仅加载前 64 KB，共 460 KB`。 */
 public func truncationHint(loaded: Int64, total: Int64): String {
-    return "已截断，仅加载前 " + formatBytes(loaded) + "，共 " + formatBytes(total)
+    return tf("fmt.truncation.hint", [formatBytes(loaded), formatBytes(total)])
 }
 
 public func planLoad(total: Int64, limits: FormatLimits): LoadPolicy {
     let policy = LoadPolicy()
     if (total > limits.hardBytes) {
         policy.allowAll = false
-        policy.reason = "值体积 " + formatBytes(total) + " 超过安全上限 " +
-            formatBytes(limits.hardBytes) + "，已拒绝全量加载"
-        policy.hint = truncationHint(limits.viewBytes, total) + "（超过全量加载上限，只能分段查看）"
+        policy.reason = tf("fmt.limit.reason", [formatBytes(total), formatBytes(limits.hardBytes)])
+        policy.hint = truncationHint(limits.viewBytes, total) + tr("fmt.limit.hintSuffix")
         return policy
     }
     if (total > limits.viewBytes) {
@@ -90,5 +91,5 @@ public func planLoad(total: Int64, limits: FormatLimits): LoadPolicy {
 
 /** 解码层数上限的提示语。 */
 public func depthHint(maxDepth: Int64): String {
-    return "已达到解码层数上限（" + maxDepth.toString() + " 层），更内层的内容不再自动展开"
+    return tf("fmt.depth.hint", [maxDepth.toString()])
 }

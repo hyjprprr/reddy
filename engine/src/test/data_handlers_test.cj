@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.{tr, tf}
 import reddy_engine.core.*
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -250,7 +251,7 @@ func testStreamHandlerPagingAndGroups(): Unit {
     let v3 = handler.decode([hI(0), hA(Array<RespValue>()), hA([mapGroups])], hPage(10))
     @Expect(v3.note.contains("g2") && v3.note.contains("lag 7"), true)
     let noGroup = handler.decode([hI(0), hA(Array<RespValue>()), hA(Array<RespValue>())], hPage(10))
-    @Expect(noGroup.note, "无消费组")
+    @Expect(noGroup.note, tr("value.groups.none"))
     let add = hWrite(W_ADD, "st")
     add.field = "f"
     add.value = "v"
@@ -268,7 +269,7 @@ func testBitmapHandler(): Unit {
     @Expect(view.rows.size, 2)
     @Expect(view.rows[0].cells[1], "00000001")
     @Expect(view.rows[1].cells[1], "10100000")
-    @Expect(view.note.contains("置位总数 3"), true)
+    @Expect(view.note.contains(tf("value.note.bitmap", ["3"])), true)
     let update = hWrite(W_UPDATE, "b")
     update.index = 5
     update.value = "1"

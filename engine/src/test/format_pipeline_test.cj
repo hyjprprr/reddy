@@ -1,6 +1,8 @@
 package reddy_engine.test
 
 import reddy_engine.core.utf8Encode
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.format.*
 import std.collection.ArrayList
 import std.collection.HashMap
@@ -175,7 +177,7 @@ func testCellAsciiHexUnicodeBinary(): Unit {
     let binary = renderCellValue("A", F_BINARY, -1)
     @Expect(containsAsciiText(binary.lines[0].text(), "01000001"), true)
     @Expect(CELL_VIEWS.size, 8)
-    @Expect(cellViewLabel(F_TEXT), "文本")
+    @Expect(cellViewLabel(F_TEXT), tr("value.format.text"))
 }
 
 @Test
@@ -292,7 +294,7 @@ func testFormatterCompressedChain(): Unit {
     let controller = FormatController(source, FormatLimits.defaults(), ViewPreferences())
     let state = controller.open("chain", "")
     @Expect(state.steps.size, 3)
-    @Expect(state.chainText, "文本 → base64 → gzip → JSON")
+    @Expect(state.chainText, tr("value.format.text") + " → base64 → gzip → JSON")
     @Expect(state.format, F_JSON)
     @Expect(controller.selectLayer(2).rows.size, 7)
 }

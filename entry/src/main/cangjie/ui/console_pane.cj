@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
+import reddy_engine.i18n.{tr, tf}
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 import reddy_engine.ConsoleLine
@@ -151,7 +152,7 @@ public class ConsolePane {
             return
         }
         let failure = copyPlainText(text)
-        let message = if (failure.size == 0) { "输出已复制" } else { "复制失败：" + failure }
+        let message = if (failure.size == 0) { tr("console.copyDone") } else { tf("console.copyFailed", [failure]) }
         getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
     }
 
@@ -161,11 +162,11 @@ public class ConsolePane {
             Text(">_")
                 .fontSize(fsz(28))
                 .fontColor(UI_TOKENS.textTertiary)
-            Text("未连接")
+            Text(tr("conn.state.disconnected"))
                 .fontSize(fsz(14))
                 .fontColor(UI_TOKENS.textPrimary)
                 .margin(top: 8)
-            Text("终端会把命令发到当前连接。先在左侧连接列表里连上一个实例。")
+            Text(tr("console.emptyHint"))
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textSecondary)
                 .textAlign(TextAlign.Center)
@@ -183,11 +184,11 @@ public class ConsolePane {
     @Builder
     func outputArea() {
         Row() {
-            Text("输出")
+            Text(tr("console.output"))
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textTertiary)
             Blank()
-            Text("复制全部")
+            Text(tr("console.copyAll"))
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.accent)
                 .onClick({ _ => this.copyAllOutput() })
@@ -209,7 +210,7 @@ public class ConsolePane {
                     },
                     keyGenerator: { item: ConsoleLine, index: Int64 => "${index}-${item.kind}-${item.text}" })
                 if (this.lines.size == 0) {
-                    Text("输入任意命令开始，比如 PING / INFO / SCAN 0 COUNT 20")
+                    Text(tr("console.startHint"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .textAlign(TextAlign.Center)
@@ -277,7 +278,7 @@ public class ConsolePane {
                 .backgroundColor(UI_TOKENS.accentWash)
                 .margin(right: 8)
                 .onClick({ _ => this.onToggleDbPicker() })
-            TextInput(placeholder: "输入命令，↑↓ 历史，Tab 补全", text: this.cmdText)
+            TextInput(placeholder: tr("console.inputPlaceholder"), text: this.cmdText)
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textPrimary)
                 .placeholderColor(UI_TOKENS.textTertiary)

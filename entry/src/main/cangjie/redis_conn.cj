@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import stdx.net.tls.TlsClientConfig
 import ohos_app_cangjie_entry.host.*
 import reddy_engine.StreamEntry
@@ -161,7 +162,7 @@ class RedisConn {
         let keys = ArrayList<String>()
         this.lastScanError = ""
         if (!this.connected) {
-            this.lastScanError = "未连接"
+            this.lastScanError = tr("conn.state.disconnected")
             return ("", keys)
         }
         try {
@@ -248,7 +249,7 @@ class RedisConn {
     }
 
     func executeArrayCommand(command: Array<String>): String {        if (command.size == 0) {
-            return "ERR 空命令"
+            return "ERR " + tr("ui.err.emptyCommand")
         }
         let args = ArrayList<String>()
         var i: Int64 = 1
@@ -313,7 +314,7 @@ class RedisConn {
     /** GETRANGE 原始字节（左闭右闭）。 */
     func readRange(key: String, start: Int64, end: Int64): (Array<UInt8>, String) {
         if (!this.connected) {
-            return (Array<UInt8>(), "未连接")
+            return (Array<UInt8>(), tr("conn.state.disconnected"))
         }
         try {
             let read = readRangeOnSession(this.sessionId, key, start, end, this.timeoutMs)

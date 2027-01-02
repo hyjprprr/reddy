@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tf
 import reddy_engine.core.*
 import std.collection.ArrayList
 import std.collection.HashMap
@@ -178,7 +179,7 @@ func testHandshakeAuthFailures(): Unit {
     let result = performHandshake(options, session)
     @Expect(result.ok(), false)
     @Expect(result.errorCode, ERR_AUTH_FAILED)
-    @Expect(result.errorMessage.contains("认证失败"), true)
+    @Expect(result.errorMessage, tf("err.auth.failed", ["WRONGPASS invalid username-password pair"]))
 
     let noPassword = ConnectionOptions("h", 6379)
     noPassword.password = "x"

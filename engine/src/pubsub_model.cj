@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import reddy_engine.core.trimWhitespace
 
 /**
@@ -166,10 +167,10 @@ public func isAcknowledgement(items: Array<String>): Bool {
 /** 待发布内容校验：返回空串表示合法。 */
 public func validatePublish(channel: String, payload: String): String {
     if (trimWhitespace(channel).size == 0) {
-        return "请填写目标频道"
+        return tr("pubsub.err.channelRequired")
     }
     if (payload.size == 0) {
-        return "请填写消息内容"
+        return tr("pubsub.err.payloadRequired")
     }
     return ""
 }
@@ -194,7 +195,7 @@ public class PublishReceipt {
     }
 
     public func detail(): String {
-        return "已送达 " + this.receivers.toString() + " 个订阅端 · " + this.time
+        return tf("pubsub.receipt.summary", [this.receivers.toString(), this.time])
     }
 }
 
@@ -229,7 +230,7 @@ public func shouldCountUnread(columns: Int64, channelPane: String, mode: String)
 
 /** 「消息」分段文案：未读大于零才带数字。 */
 public func unreadTabLabel(unread: Int64): String {
-    return if (unread > 0) { "消息 (" + unread.toString() + ")" } else { "消息" }
+    return if (unread > 0) { tf("pubsub.unread.tabCount", [unread.toString()]) } else { tr("pubsub.unread.tab") }
 }
 
 /** 抽屉浮层顶部留白。 */

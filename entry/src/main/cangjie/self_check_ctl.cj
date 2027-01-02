@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import std.time.DateTime
 import reddy_engine.*
 import reddy_engine.core.*
@@ -16,7 +17,7 @@ class ConnSelfCheckExecutor <: SelfCheckExecutor {
 
     public func execute(command: Array<String>): RespValue {
         if (command.size == 0) {
-            return RespError("空命令")
+            return RespError(tr("diag.cmd.empty"))
         }
         let args = ArrayList<String>()
         var i: Int64 = 1
@@ -85,7 +86,7 @@ func runSelfChecks(conn: RedisConn): ArrayList<String> {
 func runFormatChecks(): ArrayList<String> {
     let lines = ArrayList<String>()
     for (item in runFormatSelfCheck()) {
-        lines.add((if (item.ok) { "✓ " } else { "✗ " }) + "格式 · " + item.name + " · " + item.detail)
+        lines.add((if (item.ok) { "✓ " } else { "✗ " }) + tr("diag.cmd.format") + item.name + " · " + item.detail)
     }
     return lines
 }
@@ -98,7 +99,7 @@ func runDataChecks(conn: RedisConn): ArrayList<String> {
     for (item in report.items) {
         let mark = if (item.ok) { "✓ " } else { "✗ " }
         let suffix = if (item.category.size > 0) { " [" + item.category + "]" } else { "" }
-        lines.add(mark + "数据 · " + item.name + " · " + item.detail + suffix)
+        lines.add(mark + tr("diag.cmd.data") + item.name + " · " + item.detail + suffix)
     }
     return lines
 }
@@ -115,7 +116,7 @@ func probeArgs(parts: Array<String>): ArrayList<String> {
 func runProbeChecks(conn: RedisConn): ArrayList<String> {
     let lines = ArrayList<String>()
     if (!conn.connected) {
-        lines.add("✗ 未连接，无法执行自检命令")
+        lines.add(tr("diag.cmd.notConnected"))
         return lines
     }
     let ping = conn.run("PING", ArrayList<String>())
@@ -127,7 +128,7 @@ func runProbeChecks(conn: RedisConn): ArrayList<String> {
     let getReply = conn.run("GET", probeArgs([key]))
     lines.add((if (getReply == "hello") { "✓ " } else { "✗ " }) + "GET → " + getReply)
     let delReply = conn.run("DEL", probeArgs([key]))
-    lines.add((if (delReply.startsWith("ERR")) { "✗ " } else { "✓ " }) + "DEL → " + delReply + "（探针键已清理）")
+    lines.add((if (delReply.startsWith("ERR")) { "✗ " } else { "✓ " }) + "DEL → " + delReply + tr("diag.cmd.probeCleaned"))
     let dbsize = conn.run("DBSIZE", ArrayList<String>())
     lines.add("· DBSIZE → " + dbsize)
     let startedAt = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000
@@ -143,7 +144,7 @@ func runProbeChecks(conn: RedisConn): ArrayList<String> {
     }
     let elapsed = DateTime.now().toUnixTimeStamp().toNanoseconds() / 1000000 - startedAt
     let ok = ordered == 100
-    lines.add((if (ok) { "✓ " } else { "✗ " }) + "100×ECHO → " + ordered.toString() + "/100 顺序一致，" +
+    lines.add((if (ok) { "✓ " } else { "✗ " }) + "100×ECHO → " + ordered.toString() + tr("diag.cmd.echoOrdered") +
         elapsed.toString() + " ms")
     return lines
 }

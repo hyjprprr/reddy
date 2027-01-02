@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tf
+import reddy_engine.i18n.tr
 
 /**
  * 富文本行模型：给值查看浮层提供带行号、语义高亮与折叠信息的行。
@@ -49,7 +51,7 @@ func numberLines(lines: ArrayList<RichLine>, maxLines: Int64): Array<RichLine> {
         i += 1
     }
     kept.add(RichLine(kept.size + 1, 0, "$more", Array<String>(), false, -1,
-        [seg("… 已达到 " + maxLines.toString() + " 行上限", R_COMMENT)]))
+        [seg(tf("fmt.rich.maxLines", [maxLines.toString()]), R_COMMENT)]))
     return kept.toArray()
 }
 

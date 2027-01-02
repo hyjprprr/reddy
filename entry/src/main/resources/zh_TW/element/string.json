@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Reddy · HarmonyOS Redis 用戶端"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Reddy 主入口 Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Reddy"
+    },
+    {
+      "name": "gesture_reason",
+      "value": "智感握姿需要感知握持手狀態，讓設定頁欄位跟隨握姿調整左右方向"
+    }
+  ]
+}

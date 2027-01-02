@@ -1447,3 +1447,260 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - **编译踩坑**：仓颉 `@Component` 宏在 `@Entry` 的 `@Builder` 内不接受 `NavGlyph(kind: <函数返回值>, ...)`（报 expected 5 arguments, found 3）；直接复用已有的字面量分支 `dockGlyph` 规避，无需复制图标映射。
 - **真机验证**：arm64 构建通过；Pad `192.168.31.50:37655` 截图确认四项图标均在文字左侧、与 dock 同源且对齐；点击「订阅」后滑动胶囊与蓝色高亮同步切到该图标与文字，其余三项回落灰色。最新包已装 Pad 与手机。
 - **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 112. 多语言系统语言读取与前台刷新真机验证（2027-01-01）
+
+- **改动**（`main_ability.cj` / `entry_view.cj`）：`onCreate` 与 `onForeground` 读取 `resourceManager.getConfiguration().locale`（失败先兜底 `i18n.System.getAppPreferredLanguage()`，再空串交引擎解析英文），写入 AppStorage `systemLocale`；新增 Hilog `systemLocale=...` 与 `onForeground systemLocale=...`。`EntryView` 用 `@StorageProp["systemLocale"] + @Watch` 驱动 `applyEffectiveLanguage()`，生效语言变化时递增 `langVersion` 并触发整树重建；设置页语言卡展示当前生效语言。
+- **构建**：使用剥离调试节的 `cjpm`（`~/.cangjie-sdk/26.0/overlay`）绕过本机 Cangjie 1.2.1 静态包节数超 32 导致的启动失败；补 DevEco `jbr` Java PATH 后 `tools/dev-run.sh build` 成功，`CompileCangjie` 通过。
+- **真机验证（Mate 80 Pro Max `192.168.31.208:42617`）**：
+  1. 安装最新包冷启动日志：`systemLocale=zh_Hans_CN`；
+  2. 用户把系统语言切到 English 后重启/回前台日志：`onForeground systemLocale=en_Latn_CN`，确认前台刷新链路生效；
+  3. 设置页语言卡截图确认显示 `Language`、`Follow system · English`，语言选项以母语自称（简体中文 / 繁體中文 / 日本語 / 한국어 / English）；截图存于 `.tmp-artifacts/mate80pro-settings-en2.jpeg`。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 113. 语言切换缓存状态审计与日志标签本地化（2027-01-01）
+
+- **审计范围**（`entry_view.cj`）：列出全部 `@State String` 缓存字段，区分瞬时提示/错误文本与内容/状态数据。
+- **改动**：
+  1. `applyEffectiveLanguage()` 在生效语言变化时调用新增 `clearTransientMessages()`，清空 `settingsStatus / configStatus / caStatus / diagStatus / feedbackError / scanError / previewNote / valueNoteText / connTestState / subStatus / srvStatus / streamStatus / streamGroupStatus`，避免界面残留旧语言提示；
+  2. 同步调用 `refreshLogView()`，日志分类标签通过 `logCategoryLabel()` 按当前语言重算（新增 `log.category.*` 五语键），历史日志正文保持生成时原文；
+  3. `applySettingValue()` 对 `KEY_LANGUAGE` 特判使用 `tf("settings.status.languageChanged", ...)`，状态提示不会出现原始键名。
+- **验证**：`node tools/i18n-check.mjs --check` 通过；引擎测试经剥离调试节后运行，新增 `testLogCategoryLabelFollowsLanguage` 与语言/设置相关用例全部通过（233 PASSED，另有其它模块既有失败）；HAP 构建成功并安装到 Mate 80 Pro Max。真机在语言卡上先切简体中文再切 English，布局树确认状态提示无 `display.language` 等原始键名，语言卡随语言刷新。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 114. 外壳/导航/dock/顶栏文案迁移与三语真机验证（2027-01-01）
+
+- **文案迁移**（3.2）：`entry_view.cj` 的 `navTitle`/`navHint`（导航标题与占位描述）、dock 镜像 `lensTab`×4、`dockItem`×4、导航轨 `navRailItem`×4、顶栏面包屑 fallback 与布局后缀（三/双/单栏）、`topStatusText`（无连接/已连接）、`themeModeLabel`（浅色/深色/跟随系统）、顶栏「库」标签全部改为 `tr()`；死代码 `ui/nav_rail.cj` 同步迁移。新增 18 个键 ×5 语（`nav.*`、`top.*`、`theme.mode.*`），顶栏 DB 胶囊 `constraintSize` 78→100 适配繁体「資料庫」。`topStatusText` 中与 `stateText` 比较的两处中文基准词（未连接/已连接）保留，注释标注随 3.3 stateText 迁键后替换。
+- **扫描**：`node tools/i18n-check.mjs --check` 通过；基线 61 文件 1093 条（entry_view 287→256，nav_rail/log_model 清零移出）；`i18n/GLOSSARY.md` 补布局后缀、握姿、库标签词条。
+- **构建**：HAP `BUILD SUCCESSFUL`，安装 Mate 80 Pro Max。
+- **真机三语验证**（dock 每项约 100vp 宽，实测无截断）：
+  1. 英文（系统语言 en）：dock `Connection/Console/Pub/Sub/Settings`，面包屑 `Connection`；
+  2. 日文（应用内语言卡切）：dock `接続/ターミナル/購読/設定`，面包屑 `ターミナル`；
+  3. 韩文：dock `연결/터미널/구독/설정`，面包屑 `연결`；连接 192.168.31.66:6379 后顶栏库胶囊 `DB db0`、状态胶囊 `연결됨`。
+  状态胶囊「未连接」与连接页/概览中文属 3.3/3.7 待迁移范围。验证后语言卡恢复「跟随系统 · English」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 115. 连接页/连接表单/stateText 状态机制迁移与英文真机验证（2027-01-02）
+
+- **stateText 机制迁键**：`conn_pane.cj` 新增 14 个 `KIND_CONN_*` 状态种类常量与 `connStateText(kind, arg)` 渲染函数；`connStatusColor`/`connRowState`/`connRowStateColor` 改为按状态种类/行状态词（`connected/connecting/reconnecting/failed`）判断，不再依赖中文前缀匹配。`entry_view.cj` 增加 `stateKind`/`stateArg` 字段与 `setConnState()` 辅助函数，22 处 `stateText` 直接赋值全部迁移；`topStatusText` 改按 `stateKind` 判断（消除 3.2 遗留的两处中文基准词）；顶栏圆点着色改传 `stateKind`；语言切换时 `applyEffectiveLanguage` 按 kind+参数重渲染 `stateText`（持久状态不清空）。CA 状态颜色判断从中文前缀改为 `caOk` 布尔。
+- **文案迁移**：`conn_pane.cj` 全部 52 条（动作条/右键菜单/滑动按钮/空态/页头/拓扑徽章/待补全/重试）、`conn_sidebar.cj` 标题、连接表单弹窗（拓扑/TLS/CA/主机/端口/master/密码/库/名称/测试/取消/保存）、文件夹弹窗、连接测试状态 9 处、CA 状态 3 处、待补全凭据引导、导出配置提示、删除文件夹/删除连接/清除凭据确认弹窗、切库列表后缀（当前/键数/空）。新增 91 键 ×5 语（`conn.state/row/topo/action/list/form/test/ca/cred/export/confirm/folder/db.*`）。日志正文（logEvent）按约定保留原文。
+- **扫描**：`node tools/i18n-check.mjs --check` 通过；基线 59 文件 963 条（entry_view 256→179，conn_pane/conn_sidebar 清零移出）。
+- **构建**：HAP `BUILD SUCCESSFUL`（首次编译缺 `KIND_CONN_CONNECTING` import，补齐后通过）。
+- **真机英文验证**（Mate 80 Pro Max，系统语言 English）：顶栏状态 `Not connected`→连接后 `Connected`；连接页页头 `Connections 2 / + Connection / + Folder`、徽章 `Standalone`、文件夹名「本地」为用户数据正确保留；新建连接弹窗全英文（`New connection / Standalone / Sentinel / Cluster / TLS encrypted connection / Host / Port / DB / Password / Name / Test connection / Cancel / Save & connect`）；Test connection 失败提示 `Connection failed: ...`（前缀翻译、协议错误原文保留）。
+- **语言切换重渲染**：连接保持时切简体中文，顶栏状态即时变为「已连接」无需重连，验证 kind+参数重渲染机制。
+- **遗留**：概览页「db0 / 2 个非空库」等 keyspace 文案属 3.7 范围。验证后语言卡恢复「跟随系统 · English」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 116. 键浏览列表/过滤/分页/批量操作迁移与英文真机验证（2027-01-02）
+
+- **文案迁移**（3.4）：`key_pane.cj` 键页头（键/树/列表/扫描中/刷新）、过滤条（placeholder/清除）、空态与错误（键列表没加载出来/正在扫描键/这里还没有键/两条 hint/扫描中断/重试×2）、分页加载条（已到底/加载中/继续加载）、行删除按钮、复制句式（`common.copied/copyFailed` 参数化）、自动刷新菜单（关闭/暂停/倒计时/立即刷新/自定义/确定/取消/输入提示）；`entry_view.cj` 键未连接错误×2、删除键确认×2、删除前缀确认、删除结果通知与重扫提示、连接工作区子标签（概览/键）；`engine/settings_model.cj` 的 `refreshLabel` "关闭"迁键。新增 39 键 ×5 语（`key.*`、`common.*`、`server.tab.overview`、`settings.refresh.off`）。复制句式 label 参数（"值/内容"）属 3.5。
+- **行状态词修复**：真机发现连接行 `Text(this.rowState(item))` 直接显示 kind 词（小写 connected），补 `rowStateText()` 按 `conn.row.*` 取翻译后重建验证显示 `Connected`。
+- **扫描**：`i18n-check --check` 通过；基线 963→928 条（key_pane 部分、entry_view 键操作迁出）。
+- **构建**：HAP `BUILD SUCCESSFUL`。
+- **真机英文验证**（Mate 80 Pro Max）：键页 `Overview/Keys` 子标签、页头 `Keys 17 / Tree / Refresh`、过滤 placeholder `Filter key names (* ? use server-side MATCH)`、键树（demo/stream/greeting 分组为数据）、底部 `End of list`、顶栏 `192.168.31.66:… · DB db0 · Connected`；连接行状态词 `Connected`。过滤输入框的输入交互因 uitest inputText 无法聚焦未走查（Clear 按钮逻辑经代码与编译验证），留 5.1 全语走查覆盖。
+- **其他**：验证过程误触系统手电筒（系统功能，与应用无关），未能通过点击通知关闭，请手动关闭。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 117. 值视图文案迁移与英文/日文真机验证（2027-01-02）
+
+- **文案迁移**（3.5 值视图部分）：`key_pane.cj` 值页元信息（编码）、体积/编码行、排序维度与标签、工具栏搜索 placeholder、list 分页页码、复制按钮与复制标签、表格操作列与单元格查看标签、总数行、加载全部、无内容视图提示、值页空态，共 19 条字面量迁 `tr/tf`；`entry_view.cj` 值页 `previewSize`（「体积 2 B」）与 `keyTtlText`（永久/已过期/剩余 Ns）迁键；`value_viewer.cj` 格式页签「文本」迁键。新增 24 键 ×5 语（`value.meta.encoding`、`value.size.*`、`value.sort.*`、`value.search.*`、`value.page`、`value.copy*`、`value.col.*`、`value.total`、`value.loadAll`、`value.noView`、`value.empty.*`、`value.ttl.*`、`value.format.text`）。
+- **引擎列头映射**：`engine/src/handlers.cj` 的 `ValueView.columns` 仍保留内部中文，在 `key_pane.cj` 新增 `valueColumnText()` 于展示层映射 11 种列头（字段/值/成员/分值/经度/纬度/消息 ID/字节偏移/位（高位在左）/置位数/估算基数），内部比对行以 `// i18n-ignore: tech` 豁免扫描，避免改动引擎与单测断言。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 928→905 条，`key_pane.cj` 剩余 23 条均属浮层/编辑弹窗（3.5 下一阶段）。
+- **构建**：HAP `BUILD SUCCESSFUL`（三次重建均通过）。
+- **真机英文验证**（Mate 80 Pro Max，`demo:hash:profile` / `demo:list:queue` / `counter`）：`Permanent`、`Copy`、`Size: 2 B · Encoding int`、`Size: 6 items · Encoding listpack`、`Text/JSON/YAML/HEX`、`Search fields (* ? wildcard)` / `Search elements (* ? wildcard)`、`Sort` → `Sort: field`、`Field / Value / Actions`、`# / Value / Actions`、`6 items total`、`Page 1`。
+- **真机日文验证**：语言卡片切日本語后值视图即时重绘且保持选中键 `demo:hash:profile`；`無期限`、`サイズ 6 件 · エンコーディング listpack`、`フィールド名を検索（* ? ワイルドカード）` / `要素を検索（* ? ワイルドカード）`、`並び替え`、`フィールド / 値 / 操作`、`計 6 件`、`1 ページ` 均完整无截断。验证后已恢复「跟随系统 · English」。
+- **遗留**：单元格摘要 `{ 2 个字段 }` 与 `cellViewLabel()` 等引擎格式化文案归 4.3 处理；浮层/编辑弹窗归 3.5 下一阶段。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 118. 浮层、编辑/删除弹窗与复制提示迁移，3.5 收口（2027-01-02）
+
+- **文案迁移**（3.5 剩余部分）：`key_pane.cj` 的 5 条 Redis 命令提示（`value.hint.*`）、编辑/新增/行编辑/删除弹窗标题、查看浮层复制按钮与复制标签、字段/经纬度/分值/位值/值/序号输入框标签、删除目标提示、原文页签、结构化编辑说明、取消/保存按钮全部迁 `tr/tf`；新增 `addLabelText()` 在展示层映射引擎 `addLabel()` 的 6 个内部中文标签（字段/元素/成员/消息/位置/位），比对行标 `// i18n-ignore: tech`；`entry_view.cj` 通用确认弹窗「取消/确定」迁 `common.cancel` / `common.ok`。新增 22 键 ×5 语（`value.hint.*`、`value.edit.*`、`value.add.*`、`value.copy.label.content`、`common.save`）。
+- **扫描与基线**：`key_pane.cj` 硬编码中文清零并从基线移除；基线 905→880 条（58 文件），`node tools/i18n-check.mjs --check` 通过；`tasks.md` 3.5 勾选，进度 **11/27**。
+- **构建**：HAP `BUILD SUCCESSFUL`（三次重建均通过）。
+- **真机五语验证**（Mate 80 Pro Max，`demo:hash:profile`）：
+  - 英文：`Edit name` / `Add field` / `Delete` / `Will delete: name` / `Member / field` / `Raw / JSON / YAML` / `Cancel / Save` / `Copy` / `Value · name`；通用确认弹窗 `Cancel / OK`。
+  - 日文：`name を編集` / `フィールドを追加` / `メンバー / フィールド名` / `生テキスト` / `削除します：name` / `値 · name` / `コピー` / `キャンセル / 保存`；通用确认弹窗 `キャンセル / 確定`。
+  - 简体中文：`编辑 name` / `原文` / `体积 6 项 · 编码 listpack` / `取消 / 保存`。
+  - 繁体中文：`編輯 name` / `原文` / `大小 6 項 · 編碼 listpack` / `取消 / 儲存`。
+  - 韩文：`name 편집` / `원문` / `크기 6개 · 인코딩 listpack` / `취소 / 저장`。
+  - 长说明文案在五种语言下均完整显示无截断；验证后已恢复「跟随系统 · English」。
+- **遗留**：查看浮层内的引擎诊断标签（`cellViewLabel()` 的文本/二进制/JSON 视图、`inspectProfile.typeName`、`step.label`）与单元格摘要 `{ 2 个字段 }` 及 `editFormatHint`（`serializeForSaveStrict` 返回）属引擎格式化/诊断文案，归 4.2/4.3 统一处理。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 119. 终端、订阅/发布与 Stream 工作台迁移与五语真机验证（2027-01-02）
+
+- **文案迁移**（3.6）：新增 **115 键 ×5 语**（`console.*`、`pubsub.*`、`stream.*`、`common.open`），覆盖：
+  - 终端：`ui/console_pane.cj`（空态/输出/复制全部/起始提示/输入框 placeholder）、`engine/src/console_model.cj`（RESP 数组/空映射/映射/省略提示/引号未闭合）、`engine/src/console_run.cj`（请输入命令/只读模式/切换 db）、`entry_view.cj`（危险操作二次确认/未连接/耗时）。
+  - 订阅/发布：`ui/pubsub_pane.cj` 频道区、`engine/src/pubsub_model.cj`（校验、送达回执、未读页签）、`pubsub_ctl.cj`、`entry_view.cj`（订阅连接失败、模式前缀、消息详情元信息、复制提示、订阅/取消订阅、发布回执）。
+  - Stream 工作台：`ui/pubsub_pane.cj` 时间线/消费组/滚轮选择器、`engine/src/stream_model.cj`（校验与未知 lag）、`entry_view.cj`（stream 状态、消费组状态与各类操作成功/失败提示）。
+  - `groupActionErrorPrefix` 改为 `groupActionErrorKey` 返回消息键，调用处用 `tf(key, [err])` 拼接，避免翻译后拼接出 `{0}`。
+  - 引擎单测 `console_model_test` / `console_run_test` / `model_pubsub_stream_test` 共 16 处断言同步改为 `tr/tf`。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 880→**746 条**（58→51 文件），`console_pane.cj`、`pubsub_pane.cj`、`console_model.cj`、`console_run.cj`、`pubsub_model.cj`、`stream_model.cj`、`pubsub_ctl.cj` 中文清零；`tasks.md` 3.6 勾选，进度 **12/27**。
+- **单测**：引擎 238 用例中 233 通过；5 个既有失败（`testReplyLinesStructure`、`testReplyLinesTruncatesLargeArray`、`testFormatterCompressedChain`、`testXmlRichLinesRoles`、`testFormatSkeletonExposesKnownFormats`）与本改动无关；3.6 相关 `testConsoleRun*`、`testPublishValidationAndReceipts`、`testUnreadAndDrawerHelpers` 全部通过。
+- **构建**：HAP `BUILD SUCCESSFUL`。
+- **真机五语验证**（Mate 80 Pro Max，连接 192.168.31.66:6379）：
+  - 终端英文：执行 `PING` 得 `db0> PING` / `PONG` / `Elapsed 43 ms`；`Output / Copy all / Enter any command to start… / Enter command, ↑↓ history, Tab completion`。日文：`出力 / すべてコピー / コマンドを入力（↑↓ 履歴、Tab 補完）`；历史输出 `Elapsed 43 ms` 保持生成时原文。
+  - 订阅/发布五语：英文 `Channels / Subs / Messages / Published (0) / Subscriptions (0) / Exact / Channel name / Not subscribed / Publish`；日文 `購読 / メッセージ / 公開済み (0) / 完全一致 / 購読に未接続 / パブリッシュ`；简体 `频道 / 订阅 / 消息 / 已发布 (0) / 精确 / 频道名 / 未连接订阅 / 发布`；繁体 `頻道 / 訂閱 / 訊息 / 已發布 (0) / 精確 / 頻道名稱 / 未連線訂閱 / 發布`；韩文 `채널 / 구독 / 메시지 / 게시됨 (0) / 정확 / 채널명 / 구독 연결 안 됨 / 게시`。
+  - Stream 工作台五语：英文 `Select a stream key / 3 keys / Switch / 3 streams total / Timeline / Groups / Timeline (0) / Auto-follow / Append fields… / Append / Loaded 5 entries · 0 consumer groups / Groups (0) / Refresh / Manage / Hide / New group name / Create / Read new / Read pending / Select Stream / Cancel / Open`；日文/简体/繁体/韩文对应文案均完整无截断，长空态提示在五种语言下均正常换行。
+  - 验证后已恢复「跟随系统 · English」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 120. 服务器概览、诊断、日志、反馈、关于与隐私说明五语验证（2027-01-02）
+
+- **文案迁移**（3.7）：新增 **142 键 ×5 语**（`overview.*`、`diag.*`、`logs.*`、`feedback.*`、`about.*`、`settings.section.*`、`settings.info.*`、`settings.shortcut.*`），覆盖：
+  - 服务器概览：`ui/server_pane.cj` 全部 37 条（标题、DB 徽章、趋势图、Keyspace 表、持久化/集群行、空态、身份/内存指标卡），`entry_view.cj` 概览状态与 INFO 摘要/内存趋势/连接后可见。
+  - 诊断：`ui/settings_pane.cj` 诊断表单与按钮、`entry_view.cj` 自检/订阅测试/10 万键压测状态与结果、`self_check_ctl.cj` 自检命令输出。
+  - 日志：`ui/settings_pane.cj` 持久化日志开关/缓冲统计/过滤芯片/空态。
+  - 反馈：`ui/settings_pane.cj` 最近问题/缓存/说明、`feedback_ctl.cj` 超时与解析失败、`engine/src/issue_model.cj` 无标题与 HTTP 失败原因；同步更新 `engine/src/test/issue_model_test.cj` 4 处断言为 `tr/tf`。
+  - 关于与隐私：`ui/settings_pane.cj` 应用/授权/第三方依赖/环境/复制诊断/隐私说明/能力边界/项目主页，以及设置分区导航与设备/快捷键辅助函数。
+  - 按约定保持原文并加行级豁免：诊断信息复制正文（`// i18n-ignore: tech` ×8）、反馈加载失败日志（`// i18n-ignore: log`）；历史日志正文与 GitHub Issue 标题均保持原文。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 746→**574 条**（51→47 文件），`server_pane.cj`、`self_check_ctl.cj`、`feedback_ctl.cj`、`issue_model.cj` 中文清零；`settings_pane.cj` 剩余 40 条、`entry_view.cj` 剩余 72 条均属 3.8/3.9；`tasks.md` 3.7 勾选，进度 **13/27**。
+- **单测**：引擎 238 用例中 233 通过，5 个既有失败不变；`testIssueTimeAndFailureReason` 等 3.7 相关用例通过。
+- **构建**：HAP `BUILD SUCCESSFUL`。
+- **真机五语验证**（Mate 80 Pro Max，连接 192.168.31.66:6379）：五语逐一验证「概览 + 设置页诊断/日志/反馈/关于」四个子栏目，长文案（反馈说明、隐私说明、能力边界、第三方依赖）与英文/日文/韩文关于页底部滚动均完整无截断；历史日志正文保持生成时原文。验证后已恢复「跟随系统 · English」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 121. 设置页常规分区全部文案五语验证（2027-01-02）
+
+- **文案迁移**（3.8）：新增 **77 键 ×5 语**（`settings.general.*`、`settings.status.*`、`settings.err.*`、`settings.config.*`、`grip.*`），覆盖：
+  - `ui/settings_pane.cj` 常规分区 40 条全清：外观与主题选项、智感握姿说明、显示偏好（等宽字号/时间显示/二进制显示/恢复外观默认）、阈值与刷新、安全（危险操作确认/连接只读/刷新间隔/终端输出缓冲）、配置与凭据（导出/粘贴导入/清除凭据）、快捷键与当前窗口。
+  - `engine/src/settings_model.cj` 12 条全清：`countdownText` 的手动/暂停与 7 条设置校验错误；同步更新 `engine/src/test/settings_model_test.cj` 2 处断言。
+  - `ui/grip_control.cj`：10 处 `gripLastStatus` 用户可见状态迁键，13 条 `Hilog` 日志按约定加 `// i18n-ignore: log` 保持原文。
+  - `ui/settings_models.cj` 默认分类标签复用 `log.category.app`。
+  - `entry_view.cj` 常规分区联动状态：设置文件损坏、刷新间隔/终端缓冲状态、外观重置、兜底「已更新设置」（不再拼接内部键名）、配置导出/导入/清除凭据的提示与通知；3 条配置操作日志加 `// i18n-ignore: log`。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 574→**479 条**（47→43 文件），`settings_pane.cj`、`grip_control.cj`、`settings_model.cj`、`settings_models.cj` 中文清零；`entry_view.cj` 剩余 53 条归 3.9/4.x；`tasks.md` 3.8 勾选，进度 **14/27**。
+- **单测**：引擎 238 用例中 233 通过，5 个既有失败不变；设置模型相关用例全部通过。
+- **构建**：HAP `BUILD SUCCESSFUL`。
+- **真机五语验证**（Mate 80 Pro Max）：五语逐一验证常规分区顶部（外观/握姿/语言卡片/显示偏好）、中部（阈值/安全/刷新间隔）与底部（配置与凭据/快捷键/当前窗口），确认语言切换后全部文案即时刷新且按钮/选项均在内容宽度内无越位；英文/日文/简体/繁体/韩文长说明均完整换行。验证后已恢复「跟随系统 · English」。
+- **遗留**：`breakpointLabel()` 返回的「单栏」等断点标签属引擎消息（4.x）；`entry_view.cj` 剩余 53 条含通用弹窗、通知与配置损坏提示归 3.9/4.4。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 122. 宿主层中文清零与扫描门禁收紧（2027-01-02）
+
+- **文案迁移**（3.9）：新增 **57 键 ×5 语**（`ui.*`、`value.prefix.truncated`），覆盖宿主层全部剩余用户可见中文：
+  - `entry_view.cj`：值写入/保存/删除通知与提示、文件夹移动/重命名/复制/创建/删除/顺序调整通知、证书自动获取状态、连接配置损坏提示、数据库选择弹窗、通用弹窗按钮、消息详情浮层按钮、文件夹移动浮层标签。
+  - `ffi/copy_text.cj`：9 条剪贴板失败原因。
+  - `file_picker.cj`：7 条文件选择器错误（过滤表达式 `证书(.pem,.crt,.cer)|...` 标 `// i18n-ignore: tech`）。
+  - `profile_store.cj`：6 条配置存储与导入导出提示（保留 `ERR ` 返回协议前缀）。
+  - `redis_conn.cj`、`value_viewer.cj`：未连接/空命令/字符串处理器不可用/值长度读取失败/值摘要截断提示。
+  - 删除无调用的 `statusColor()` 死函数；7 条 Hilog/`logEvent` 日志正文与 3 行连接诊断文本块分别加 `// i18n-ignore: log` / `tech` 保持原文。
+- **门禁收紧**：`tools/i18n-check.mjs` 新增界面层基线禁令——`entry/src/main/cangjie/**` 下文件的 `baseline.json` 允许数必须恒为 0，否则 `--check` 非零失败；保留行级 `// i18n-ignore: log|tech` 两类豁免原因，不做整文件放行。人为给 `ui/key_pane.cj` 注入 1 条基线验证门禁返回 `exit=1` 后还原。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；宿主层中文 **0 条**，基线 479→**389 条**（43→35 文件，全部为引擎 4.1–4.5 待迁移存量）；`tasks.md` 3.9 勾选，进度 **15/27**。
+- **构建与真机烟测**：HAP `BUILD SUCCESSFUL`；英文/日文下设置页「导出配置」提示分别为 `Config exported (no password): …` / `設定をエクスポートしました（パスワード除く）：…`，无中文残留与崩溃。验证后已恢复「跟随系统 · English」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 123. 引擎握手、连接与认证失败消息迁移（2027-01-02）
+
+- **文案迁移**（4.1）：新增 **22 键 ×5 语**（`err.handshake.*`、`err.auth.*`、`err.cert.*`、`err.info.*`、`conn.status.failed`），覆盖：
+  - `engine/src/handshake.cj` 16 条全清：已认证/RESP2 固定提示、未启用密码却提供密码、认证失败、HELLO 重试/握手失败、RESP3 回落与强制要求、要求认证、连通性校验失败、SELECT 失败。
+  - `engine/src/tls_cert.cj` 6 条全清：CA 证书为空、缺 BEGIN/END 标记、内容为空、Base64 解码失败、DER 长度异常。
+  - `engine/src/server_info.cj` 2 条全清：INFO 被禁用与无权限。
+  - `engine/src/conn_tree.cj` 6 条清零：`statusLabel()` 复用 `conn.state.connecting` / `conn.row.reconnecting` / `conn.row.connected` / `conn.status.failed` / `conn.state.disconnected`；内部常量 `UNGROUPED_LABEL` 标 `// i18n-ignore: tech`。
+  - `engine/src/test/data_session_test.cj`：`testHandshakeAuthFailures` 断言改为 `tf("err.auth.failed", ["WRONGPASS invalid username-password pair"])` 精确匹配。
+  - 协议错误原文（`WRONGPASS`、`NOAUTH`、`NOPROTO` 等）与 PEM 标记保留原文，仅翻译中文说明句。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 389→**359 条**（35→31 文件），4 个引擎文件中文清零；`tasks.md` 4.1 勾选，进度 **16/27**。
+- **单测**：引擎 238 用例中 233 通过，5 个既有失败不变；`testHandshake*`、`testInspectCertificatePem` 全部通过。
+- **构建与真机**：HAP `BUILD SUCCESSFUL`；英文下连接失败提示显示为 `Connection failed: Failure to create session, error: …`，确认英文消息链贯通。认证失败弹窗的真机自动化触发受输入焦点限制未走查，由 `testHandshakeAuthFailures` 精确断言与五语目录校验保证。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 124. 引擎读写、值操作与命令执行消息迁移（2027-01-02）
+
+- **文案迁移**（4.2）：新增 **44 键 ×5 语**（`err.write.*`、`cmd.scope.*`、`layout.*`、`nav.noConnection`、`value.type.*`、`value.note.*`、`value.groups.*`、`value.hll.*`），覆盖：
+  - `engine/src/value_writer.cj` 13 条全清：只读拒绝、视图不支持、写入/新增/更新/删除/增量分值/裁剪/TTL/执行成功效果、未知类型仅支持改 TTL。
+  - `engine/src/value_reader.cj` 复用 `value.noView`；`engine/src/data_types.cj` 会话只读提示迁键。
+  - `engine/src/command_policy.cj` 4 条危险命令受影响范围说明全清。
+  - `engine/src/handlers.cj` 30 条用户可见值视图标签与说明全清（RedisJSON、Hash 空批、List 空区间、ZSet 排序说明、Geo/HLL/Bitmap 类型与说明、消费组摘要、未知类型提示）；11 行列头标 `// i18n-ignore: tech`（UI 层 `valueColumnText()` 已映射）。
+  - `engine/src/breakpoints.cj` 3 条断点标签、`engine/src/shell_nav.cj` 3 条面包屑（复用 `nav.pubsubFull` / `key.tab`）、`engine/src/theme_model.cj` 3 条主题标签（复用 `settings.general.theme.*`）。
+  - `value_actions.cj` 8 行 `addLabel`、`core/resp.cj` 5 行 RESP 摘要、`key_list.cj` 1 行单位标 `// i18n-ignore: tech`。
+  - 同步更新 `data_handlers_test.cj`、`data_writer_test.cj`、`nav_breakpoints_test.cj`、`policy_full_test.cj` 共 6 处中文断言为 `tr/tf`。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 359→**273 条**（31→20 文件），11 个文件中文清零；`tasks.md` 4.2 勾选，进度 **17/27**。
+- **单测**：引擎 238 用例中 233 通过，5 个既有失败不变；`testWriteGuards`、`testBitmapHandler`、`testBreakpointsAndPlans`、`testConfirmScopeText` 等 4.2 相关用例全部通过。
+- **构建与真机**：HAP `BUILD SUCCESSFUL`；英文下终端危险命令警告 `Dangerous operation: run the same command again to confirm`、简体中文下 `危险操作：再次执行同一条命令以确认`、zset 值页列头 `Member / Score` 均正确；验证后恢复「跟随系统 · 简体中文」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 125. 4.3 引擎格式化、自检与诊断流程迁移
+
+- **范围**：`engine/src/data_self_check.cj`、`format/format_self_check.cj`、`format/cell_format.cj`、`format/editor_format.cj`、`format/formatter.cj`、`format/decode_chain.cj`、`format/hex.cj`、`format/limits.cj`、`format/probe.cj`、`format/time_display.cj`、`format/value_profile.cj`、`format/markup_rich.cj`、`format/magic.cj`、`format/json_tree.cj`、`format/rich_text.cj`、`format/source_reader.cj`、`profile_model.cj`、`profile_transfer.cj` 的用户可见提示全迁；新增 **161 键 ×5 语**（`check.data.*`、`check.format.*`、`fmt.*`、`profile.*`、`common.unknown`），补齐 `i18n/GLOSSARY.md`。
+- **技术明细**：`base64.cj` 6 行、`inflate.cj` 28 行、`json_tree.cj` 23 行解析器诊断与 `magic.cj` 11 行 XML 结构明细保留原文，逐行标 `// i18n-ignore: tech`；协议错误原文（`ERR not connected [connect_failed]`）、base64/hex 样本与历史自检日志正文不动。
+- **语言无关判断**：`data_self_check.cj` 的截断识别改用 `view.note.contains(tr("fmt.truncated"))`，各语言 `fmt.truncation.hint` 均以同一语义词开头。
+- **单测同步**：`data_self_check_test.cj`、`format_pipeline_test.cj`、`format_utils_test.cj`、`magic_probe_test.cj`、`profile_model_test.cj` 共 16 处中文断言改为 `tr/tf`；相对时间 `fmt.time.ago` 中文调整为 `{0} {1}前` 以匹配既有 `1 分钟前` 断言。
+- **扫描与基线**：`node tools/i18n-check.mjs --check` 通过；基线 273→**0 条**（20→0 文件），引擎存量清零；`tasks.md` 4.3 勾选，进度 **18/27**。
+- **单测**：引擎 238 用例中 233 通过，5 个既有失败（`testReplyLinesStructure`、`testReplyLinesTruncatesLargeArray`、`testFormatterCompressedChain`、`testXmlRichLinesRoles`、`testFormatSkeletonExposesKnownFormats`）不变；4.3 相关用例（`testFormatSelfCheckOffline`、`testDataSelfCheck*`、`testEpochDescribe`、`testDisplayPreferencesAffectRendering`、`testProfile*`、`testMagic*`）全通过。
+- **真机五语验证**（Mate 80 Pro Max，诊断页触发「数据层自检」与「格式化自检」）：
+  - 简中：`数据自检 2 通过 / 1 失败 / 3 跳过`、`连接 PING`、`连接不可达，已跳过`、`Base64 编解码往返`、`置信度 50%`、`已截断，仅加载前 64 KB，共 460 KB`。
+  - 英文：`Data check: 2 passed / 1 failed / 3 skipped`、`Connection PING`、`Connection unreachable, skipped`、`Base64 round-trip`、`Confidence 50%`、`Truncated: loaded first 64 KB of 460 KB`。
+  - 日文：`データ自己チェック 2 成功 / 1 失敗 / 3 スキップ`、`接続 PING`、`Base64 エンコード/デコード往復`、`信頼度 50%`、`切り詰め：先頭 64 KB のみ読み込み、計 460 KB`。
+  - 韩文：`데이터 자체 점검 2 통과 / 1 실패 / 3 건너뜀`、`Base64 인코딩/디코딩 왕복`、`신뢰도 50%`、`잘림: 앞 64 KB만 로드, 전체 460 KB`。
+  - 繁中：`資料self-check 2 通過 / 1 失敗 / 3 略過`、`連線 PING`、`Base64 編解碼往返`、`置信度 50%`、`已截斷，僅載入前 64 KB，共 460 KB`。
+  - 协议错误与样本原文在所有语言下保持不变，长行无截断；验证后已恢复「跟随系统 · 简体中文」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 126. 4.4 宿主/入口层错误与提示验收 + 4.5 五语系统资源
+
+### 4.4 宿主/入口层验收
+
+- **存量核对**：`node .tmp-artifacts/scan-all.mjs` 与 `node tools/i18n-check.mjs --check` 通过；宿主/入口层（`entry/src/main/cangjie/**`）中文 **0 条**，界面层基线禁令保持生效。文件选择错误（`ffi/copy_text.cj`、`file_picker.cj`）、凭据与配置导入导出错误（`profile_store.cj`、`entry_view.cj`、`engine/src/profile_transfer.cj`）、反馈错误（`feedback_ctl.cj`）、连接与终端错误均已在 3.9/4.3 入目录；Hilog/`logEvent` 与 GitHub Issue 外部标题按约定保持原文。
+- **真机验证**（Mate 80 Pro Max）：
+  - 英文：设置页「导出配置」提示 `Config exported (no password): /data/storage/el2/base/haps/entry/files/reddy-profiles-export.json`；配置与凭据说明、反馈页（`Recent issues` / `Feedback` / `GitHub Issues` 及完整说明）全英文。
+  - 日文：`設定をエクスポートしました（パスワード除く）：/data/storage/...`；反馈页 `最近の Issue / フィードバック / GitHub Issues` 及完整说明全日文，GitHub Issue 标题 `测试问题收集1` 保持外部原文。
+  - 验证后已恢复「跟随系统 · 简体中文」。
+- **边界说明**：粘贴导入弹窗的 `TextArea` 在自动化输入下存在焦点与字符追加异常（`uitest uiInput text` 后触摸事件被继续当作输入），导入失败提示未真机自动化触发；对应 `settings.config.importFailed` + `profile.import.*` 五语目录与 `--check` 门禁保证，不做未验证声称。
+- `tasks.md` 4.4 勾选，进度 **19/27**。
+
+### 4.5 五语系统资源
+
+- **新增文件**：`entry/src/main/resources/{zh_CN,zh_TW,ja_JP,ko_KR,en_US}/element/string.json`，各含 `module_desc`、`EntryAbility_desc`、`EntryAbility_label`、`gesture_reason` 四键；`app_name`（AppScope）与五语 `EntryAbility_label` 均为 `Reddy`，应用名不随语言变化。
+  - `module_desc`：简中/繁中/日文/韩文/英文分别对应 `Reddy · HarmonyOS Redis 客户端` / `用戶端` / `クライアント` / `클라이언트` / `client`。
+  - `gesture_reason`：五语说明智感握姿权限用于检测握持手并调整设置栏左右方向。
+- **编译与打包验证**：`tools/dev-run.sh build` → `BUILD SUCCESSFUL`；HAP `resources.index` 核验五语文本全部命中（含 `Smart grip detects`、`スマートグリップ`、`스마트 그립`、`智感握姿需要感知握持手狀態` 等 9 处片段）；`bm dump -n com.nyaquqi.reddy` 显示 `ohos.permission.DETECT_GESTURE` 的 `reason` 为 `$string:gesture_reason`、`reasonId: 16777222`，与 `ResourceTable.txt` 中 `0x01000006` 一致。
+- **边界说明**：系统权限设置页文案由系统语言驱动，本轮未切换真机系统语言（1.5 已验证应用内跟随系统语言），故系统弹窗实测留待 5.1 全语走查时配合系统语言切换确认；资源本地化与打包绑定已完整验证。
+- `tasks.md` 4.5 勾选，进度 **20/27**。
+
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 127. 5.1–5.4 集成验证、全量校验与文档归档
+
+### 5.1 全语布局走查
+
+- **覆盖范围**：Mate 80 Pro Max（phone/compact 断点）五语 × 四页（设置常规分区语言卡片、连接页、键页、关于页），留存 20 张截图于 `.tmp-artifacts/51_{en,ja,zhhans,zhhant,ko}_{settings,conn,value,about}.jpeg` 与对应布局 dump。逐页核对控件 `bounds`，**0 处越界/截断**；长英文文案（`Filter key names (* ? use server-side MATCH)`、`Takes effect immediately; "Follow system"...`）、母语自称标签与日/韩字体回退均完整可读。
+- **三档断点说明**：真机仅 phone/compact 断点；medium/expanded 两档的断点计算与 `layout.one/two/three` 五语标签由 `engine/src/test/nav_breakpoints_test.cj` 覆盖，未在本机平板/2in1 设备实测。
+- **自动化干扰**：智感握姿传感器在自动化点击期间偶发翻转左右布局（导致坐标镜像与误点其他应用）；走查时临时关闭握姿固定右手布局完成五语采集，结束后已恢复开启，未改动握姿功能代码。
+
+### 5.2 全量校验
+
+- `node tools/i18n-check.mjs --check`：通过（836 键五语一致、生成表最新、基线 0 条）。
+- `powershell -File tools/cj-test.ps1`：编译通过；受本机 Cangjie 1.2.1 测试 exe PE 节数限制，用 `llvm-objcopy --strip-debug` 剥离调试节后运行——引擎 238 用例 233 通过（5 个既有失败不变），`entry/logic` 40/40 通过；新增 `i18n_test.cj` 与本次迁移相关单测全通过。
+- `powershell -File tools/cj-lint.ps1`：未就地全量执行——预检发现 `cjfmt -d` 会按默认配置重排 106 个既有文件（含 71 个引擎文件、35 个宿主文件，产生大量与国际化无关 diff）。单独运行 `cjlint` 检查：新增 `engine/src/i18n/` 目录 **0 个 mandatory**；全仓既有 mandatory 为引擎 97 + 宿主 11（测试宏生成代码、public 变量缺显式类型等历史风格问题），并修复了 4.3 在 `data_self_check.cj:188` 新引入的 1 条 `G.EXP.03`（将 `tr("fmt.truncated")` 提到 `&&` 之前）。
+- `bash tools/dev-run.sh build`：`BUILD SUCCESSFUL`，安装真机正常。
+
+### 5.3 规格场景走查
+
+| 场景 | 结论与证据 |
+| --- | --- |
+| 默认跟随系统 | 通过：首次安装与恢复后均为「跟随系统 · 简体中文」，1.5 日志确认 `systemLocale` 读取 |
+| 五种语言即时切换 | 通过：3.2–5.1 多次在简/繁/日/韩/英间即时重绘，母语自称标签正确 |
+| 不支持系统语言回退英文 | 单测通过：`i18n_test.cj` 的 `testResolveLanguageSetting` / `testTranslateFallbackAndFormat` 覆盖；未自动化切换真机系统语言至第五语之外 |
+| 缺失文案回退英文 | 单测通过：`testTranslateFallbackAndFormat` 覆盖 `tr` 缺键回退英文与键名兜底 |
+| 系统语言切换后前台刷新 | 通过：1.5 用户切换系统语言后读 `hilog` 确认 `zh_Hans_CN` / `en_Latn_CN`，`onForeground` 刷新 `AppStorage["systemLocale"]` |
+| 重启保持 | 通过：设英文 → `aa force-stop` + `aa start` → 连接页与语言卡片仍为 `Follow system · English` |
+| 切换保持连接/当前页/选中键 | 通过：3.5 日文切换保持选中键 `demo:hash:profile`；5.1 五语切换中连接保持 `Connected` |
+| 恢复外观默认不改语言 | 通过：英文下点 `Reset appearance defaults (this group only)` 后语言卡片仍为 `Follow system · English` |
+| 历史日志正文不变 | 通过：3.7/4.3 切换语言后历史自检与 Issue 日志正文保持生成时原文，日志分类标签随语言刷新 |
+
+验证后已恢复「跟随系统 · 简体中文」与智感握姿开启。
+
+### 5.4 文档与 OpenSpec 归档
+
+- `README.md`：功能特性新增「多语言界面」，验证章节新增 `node tools/i18n-check.mjs --check`。
+- `docs/development.md`：新增「国际化与文案目录」章节（语言范围、`display.language` app-only 约束、系统语言读取与前台刷新、文案目录与生成物、`i18n-check` 用法、行级忽略标记、界面层基线禁令、审校流程、五语系统资源），验证章节加入文案门禁命令。
+- `openspec validate add-multi-language-support --strict`：通过；按归档流程同步 delta specs 至 `openspec/specs/app-localization/spec.md` 与 `openspec/specs/cangjie-ui-app/spec.md` 并归档变更。
+
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 128. 诊断表单输入框宽度微调与密码占位单行
+
+- **宽度改动**（`entry/src/main/cangjie/ui/settings_pane.cj`）：端口 `.width(96)` → `.width(64)`（保留 5 位端口完整显示），库 `.width(72)` → **`.width(44)`**；Host 与 Password 保持 `layoutWeight(1)` 自动吸收释放出的宽度。端口与 IP 同行、库与密码同行，因此库收窄直接加宽密码框。
+- **占位文案精简**（`i18n/*.json` 的 `diag.password`，含义不变）：简中「密码（可留空）」、繁中「密碼（可留空）」、日文「パスワード（任意）」、韩文「비밀번호(선택)」、英文「Password (optional)」；已重新生成五语仓颉文案表。
+- **真机验证**（Mate 80 Pro Max，五语）：Host `418→956`（538px，原 430px，+108px）、Port `983→1199`（216px，原 324px，−108px，`16379` 完整）、Password `418→896`（478px，原 383px，+95px）、DB `1010→1199`（149px，原 243px，−94px）；五语密码占位均**单行完整显示**无换行，端口 5 位数字无截断，截图 `.tmp-artifacts/dg2_{en,ja,ko,zhhans,zhhant}.jpeg`。
+- `node tools/i18n-check.mjs --check` 通过，HAP `BUILD SUCCESSFUL`，验证后恢复「跟随系统 · 简体中文」。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。

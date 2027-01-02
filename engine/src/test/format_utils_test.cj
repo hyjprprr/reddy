@@ -1,6 +1,8 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.core.*
 import reddy_engine.format.*
 import std.unittest.*
@@ -98,7 +100,7 @@ func testLimitsAndPlan(): Unit {
     @Expect(limits.viewBytes, 64 * 1024)
     @Expect(limits.hardBytes, 64 * 1024 * 1024)
     @Expect(limits.valid(), true)
-    @Expect(truncationHint(64 * 1024, 460 * 1024), "已截断，仅加载前 64 KB，共 460 KB")
+    @Expect(truncationHint(64 * 1024, 460 * 1024), tf("fmt.truncation.hint", ["64 KB", "460 KB"]))
     @Expect(planLoad(100 * 1024 * 1024, limits).allowAll, false)
     @Expect(planLoad(100 * 1024 * 1024, limits).reason.contains("超过安全上限"), true)
     @Expect(planLoad(460 * 1024, limits).allowAll, true)
@@ -116,7 +118,7 @@ func testTimeDisplay(): Unit {
     @Expect(formatTimestamp(1731600000000, TIME_UTC, 0), "2024-11-14 16:00:00 UTC")
     @Expect(formatClockMs(0, 0), "00:00:00.000")
     @Expect(formatClockMs(3661500, 0), "01:01:01.500")
-    @Expect(formatTtl(-1, 0, TIME_RELATIVE, 0), "永久")
+    @Expect(formatTtl(-1, 0, TIME_RELATIVE, 0), tr("value.ttl.permanent"))
     @Expect(formatTtl(0, 0, TIME_RELATIVE, 0), "已过期")
     @Expect(formatTtl(60, 0, TIME_RELATIVE, 0), "TTL 60s")
     @Expect(formatTtl(3600, 0, TIME_UTC, 0), "到期 1970-01-01 01:00:00 UTC")
