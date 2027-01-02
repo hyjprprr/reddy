@@ -122,6 +122,19 @@ try {
         New-Item -ItemType Directory -Force -Path (Join-Path $root '.parked-libs') | Out-Null
         Move-Item -LiteralPath $otherLibDir -Destination $parkedLib
     }
+    # hvigor 增量构建会把上一次双 ABI 产物留在 intermediates，打包阶段又把它们收进来；
+    # 构建前清掉非目标 ABI 的中间库，保证 signed / unsigned 两个产物都只含目标架构。
+    $intermediateRoots = @(
+        'entry/build/default/intermediates/cj/extend_libs/default',
+        'entry/build/default/intermediates/libs/default',
+        'entry/build/default/intermediates/stripped_native_libs/default'
+    )
+    foreach ($rel in $intermediateRoots) {
+        $stale = Join-Path $root (Join-Path $rel $otherAbi)
+        if (Test-Path -LiteralPath $stale) {
+            Remove-Item -LiteralPath $stale -Recurse -Force
+        }
+    }
     if ($EmulatorRuntime) {
         if (Test-Path -LiteralPath $stageRuntime) {
             Remove-Item -LiteralPath $stageRuntime -Recurse -Force
@@ -162,20 +175,36 @@ $archive = Join-Path $distDir $archiveName
 Copy-Item -LiteralPath $source -Destination $archive -Force
 Write-Host "已归档：$archive"
 
+# 未签名包同样归档，供 GitHub Release 直接使用（避免误拿原始双 ABI 产物发布）。
+$unsignedArchive = $null
+if (-not $EmulatorRuntime -and (Test-Path -LiteralPath $unsigned)) {
+    $unsignedArchive = Join-Path $distDir "reddy-$version-$Abi-unsigned.hap"
+    Copy-Item -LiteralPath $unsigned -Destination $unsignedArchive -Force
+    Write-Host "已归档未签名包：$unsignedArchive"
+}
+
 # 校验产物只含目标架构的仓颉/原生库，避免把两份架构混进发布包。
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+foreach ($candidate in @($archive, $unsignedArchive)) {
+    if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
+    $zip = [IO.Compression.ZipFile]::OpenRead($candidate)
+    try {
+        $leaks = @()
+        foreach ($entry in $zip.Entries) {
+            if ($entry.FullName -match '/(x86_64|arm64-v8a)/' -and $entry.FullName -match "/$otherAbi/") {
+                $leaks += $entry.FullName
+            }
+        }
+        if ($leaks.Count -gt 0) {
+            throw "产物 $(Split-Path -Leaf $candidate) 包含非目标架构文件：$($leaks -join ', ')"
+        }
+        Write-Host "$(Split-Path -Leaf $candidate) 架构校验通过：不含 $otherAbi 库。"
+    } finally {
+        $zip.Dispose()
+    }
+}
 $zip = [IO.Compression.ZipFile]::OpenRead($archive)
 try {
-    $leaks = @()
-    foreach ($entry in $zip.Entries) {
-        if ($entry.FullName -match '/(x86_64|arm64-v8a)/' -and $entry.FullName -match "/$otherAbi/") {
-            $leaks += $entry.FullName
-        }
-    }
-    if ($leaks.Count -gt 0) {
-        throw "产物包含非目标架构文件：$($leaks -join ', ')"
-    }
-    Write-Host "架构校验通过：不含 $otherAbi 库。"
     if ($EmulatorRuntime) {
         $required = @(
             'libs/x86_64/runtime/libcangjie-runtime.so',

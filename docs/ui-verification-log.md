@@ -1704,3 +1704,13 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - **真机验证**（Mate 80 Pro Max，五语）：Host `418→956`（538px，原 430px，+108px）、Port `983→1199`（216px，原 324px，−108px，`16379` 完整）、Password `418→896`（478px，原 383px，+95px）、DB `1010→1199`（149px，原 243px，−94px）；五语密码占位均**单行完整显示**无换行，端口 5 位数字无截断，截图 `.tmp-artifacts/dg2_{en,ja,ko,zhhans,zhhant}.jpeg`。
 - `node tools/i18n-check.mjs --check` 通过，HAP `BUILD SUCCESSFUL`，验证后恢复「跟随系统 · 简体中文」。
 - **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 112. v2.0.0 release 未签名包混入 x86_64 的修复（2027-01-02）
+
+- **问题**：v2.0.0 release 附件 `reddy-v2.0.0-unsigned.hap` 同时含 `libs/arm64-v8a` 与 `libs/x86_64`（各 9 个 so）。
+- **根因**：`entry/build-profile.json5` 开发期保留双 ABI，`tools/build-abi.ps1` 构建时临时收窄 abiFilters 并移走 `entry/libs/x86_64`，但 hvigor 增量缓存 `entry/build/default/intermediates/{cj/extend_libs,libs,stripped_native_libs}/default/x86_64` 仍在，打包阶段把另一 ABI 又收进原始 signed/unsigned 产物；发布时直接取原始 unsigned 产物而未过脚本的 ABI 门禁。
+- **修复**：
+  - 以 main 构建出的未签名包为源剔除 `libs/x86_64/*`，生成仅含 arm64-v8a（9 个 so）的 `dist/reddy-2.0.0-unsigned.hap`（63,853,612 B），zip 完整性通过，替换 GitHub Release `v2.0.0` 同名附件。
+  - 加固 `tools/build-abi.ps1`：构建前清理 intermediates 中非目标 ABI 目录；原签名单 ABI 包之外再归档 `dist/reddy-<version>-<abi>-unsigned.hap`；对 signed 与 unsigned 两个产物都做 ABI 泄漏门禁。
+  - v2.0.1 发布附件遇到同样问题（`reddy-v2.0.1-unsigned.hap` 130,350,332 B 双 ABI）：改用 `~/.cangjie-sdk/26.0/overlay` 的 `cjpm` 实跑 `tools/build-abi.ps1` 通过，产出 `dist/reddy-2.0.1-arm64-v8a-unsigned.hap`（63,853,612 B，仅 arm64-v8a 9 个 so，无签名条目，sha256 `e67fe192…07b`），替换 GitHub Release `v2.0.1` 同名附件，GitHub 侧 digest 与本地一致；脚本改动由此完成实跑验证。
+- **提交状态**：`tools/build-abi.ps1` 与本文档改动提交并推送至 `origin/main`。
