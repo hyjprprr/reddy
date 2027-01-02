@@ -719,6 +719,7 @@ public class SettingsPane {
             }
             .layoutWeight(1)
             .alignItems(HorizontalAlign.Start)
+            .margin(right: 8)
 
             Row() {
                 Text("")
@@ -735,7 +736,8 @@ public class SettingsPane {
             .onClick({ _ => this.toggleGrip() })
         }
         .width(100.percent)
-        .height(48)
+        .constraintSize(minHeight: 48)
+        .padding(top: 6, bottom: 6)
         .margin(top: 12)
         .alignItems(VerticalAlign.Center)
     }

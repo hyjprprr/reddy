@@ -1704,3 +1704,13 @@ mock Redis（`127.0.0.1:16386`）产生真实键/值数据，抓取 1320×2848 �
 - **真机验证**（Mate 80 Pro Max，五语）：Host `418→956`（538px，原 430px，+108px）、Port `983→1199`（216px，原 324px，−108px，`16379` 完整）、Password `418→896`（478px，原 383px，+95px）、DB `1010→1199`（149px，原 243px，−94px）；五语密码占位均**单行完整显示**无换行，端口 5 位数字无截断，截图 `.tmp-artifacts/dg2_{en,ja,ko,zhhans,zhhant}.jpeg`。
 - `node tools/i18n-check.mjs --check` 通过，HAP `BUILD SUCCESSFUL`，验证后恢复「跟随系统 · 简体中文」。
 - **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
+
+## 129. 设置-常规外观卡片智感握姿行高度自适应
+
+- **问题**：大字体 + 非中文界面语言下，「智感握姿」说明文案换行长于固定行高，内容越出所在行/外观卡片。
+- **改动**（`entry/src/main/cangjie/ui/settings_pane.cj` `gripRow()`）：`Row` 的 `.height(48)` 改为 `.constraintSize(minHeight: 48)`，补 `.padding(top: 6, bottom: 6)` 让多行时上下留白、常态仍保持 48 高；说明文字 `Column` 加 `.margin(right: 8)` 与右侧开关留间距。外观卡片本身无固定高度，随行高自然撑开。
+- **验证**：HAP 构建成功（`dist/reddy-2.0.1-arm64-v8a.hap`，arm64-v8a）。
+  - 窄屏手机（SGT-AL10，1320×2848 竖屏）：安装后保持用户原状态（English + 等宽字号 Large）复现换行——`Grip detection` 说明 4 行（bounds `[418,876][1021,1106]`，高 230px），所在行 `Row` 高 331px（原固定 48vp ≈ 158px 时文字越界），外观卡片随内容撑高，文字与右侧开关不重叠、无越界；切 Medium 后说明缩为 3 行（高 160px）、行高同步收缩，切回 Large 恢复；截图 `.tmp-artifacts/grip_narrow_en_bigfont.jpeg`。
+  - 宽屏展开态（TGR-W10，2800×1840）：English 下说明单行完整、无越界。
+  - 系统字体「字体大小」档调至「特大」不影响本应用字号（应用不跟随系统 fontScale），验证后已恢复「标准」；应用设置保持用户原状态 English + Large。
+- **提交状态**：按用户要求仅保留工作区变更，未执行 git commit / push。
