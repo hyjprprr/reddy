@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 
 /**
  * 从数据源读取用于探测/展示的字节。
@@ -104,8 +106,7 @@ public class ValueSourceReader {
         chunk.total = total
         progress.total = total
         if (total > this.limits.hardBytes) {
-            chunk.error = "值体积 " + formatBytes(total) + " 超过安全上限 " +
-                formatBytes(this.limits.hardBytes) + "，已拒绝全量加载"
+            chunk.error = tf("fmt.limit.reason", [formatBytes(total), formatBytes(this.limits.hardBytes)])
             return chunk
         }
         if (total <= 0) {
@@ -115,7 +116,7 @@ public class ValueSourceReader {
         var offset: Int64 = 0
         while (offset < total) {
             if (progress.cancelled) {
-                chunk.error = "已取消加载"
+                chunk.error = tr("fmt.load.cancelled")
                 chunk.bytes = collected.toArray()
                 return chunk
             }

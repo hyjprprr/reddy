@@ -1,7 +1,9 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import std.convert.Parsable
+import reddy_engine.i18n.tr
 import reddy_engine.core.trimWhitespace
 import reddy_engine.format.parseJson
 import reddy_engine.format.JsonNode
@@ -18,6 +20,9 @@ public let SCOPE_APP: String = "app"
 public let SCOPE_CONNECTION: String = "connection"
 public let SCOPE_SESSION: String = "session"
 public let KEY_THEME: String = "theme.mode"
+/** 应用级界面语言：system | zh-Hans | zh-Hant | ja | ko | en。仅 app 层解析与写入。 */
+public let KEY_LANGUAGE: String = "display.language"
+public let LANGUAGE_ALLOWED: Array<String> = ["system", "zh-Hans", "zh-Hant", "ja", "ko", "en"]
 public let KEY_MONO_FONT: String = "display.monoFont"
 public let KEY_TIME_DISPLAY: String = "display.time"
 public let KEY_BINARY_DISPLAY: String = "display.binary"
@@ -109,6 +114,7 @@ public class SettingsParseResult {
 public func settingDefs(): Array<SettingDef> {
     return [
         SettingDef(KEY_THEME, SCOPE_APP, "system", ["system", "light", "dark"]),
+        SettingDef(KEY_LANGUAGE, SCOPE_APP, "system", LANGUAGE_ALLOWED),
         SettingDef(KEY_MONO_FONT, SCOPE_APP, "medium", ["small", "medium", "large"]),
         SettingDef(KEY_TIME_DISPLAY, SCOPE_APP, "relative", ["relative", "local", "utc"]),
         SettingDef(KEY_BINARY_DISPLAY, SCOPE_APP, "hex", ["hex", "printable"]),
@@ -194,8 +200,18 @@ func settingsFindConnValues(doc: SettingsDocument, connId: String): ArrayList<Se
     return ArrayList<SettingValue>()
 }
 
-/** 三层解析：会话 > 连接覆盖 > 应用 > 内置默认。 */
+/** 三层解析：会话 > 连接覆盖 > 应用 > 内置默认。语言只认应用层，且非法存储值回落默认。 */
 public func resolveSettingValue(doc: SettingsDocument, key: String, connId: String, session: ArrayList<SettingValue>): String {
+    if (key == KEY_LANGUAGE) {
+        match (settingsValueOf(doc.app, key)) {
+            case Some(value) =>
+                if (LANGUAGE_ALLOWED.contains(value)) {
+                    return value
+                }
+                return settingsDefaultValue(key)
+            case None => return settingsDefaultValue(key)
+        }
+    }
     match (settingsValueOf(session, key)) {
         case Some(value) => return value
         case None => ()
@@ -279,7 +295,7 @@ public func parseLogLimit(raw: String): Int64 {
 
 public func refreshLabel(seconds: Int64): String {
     if (seconds <= 0) {
-        return "关闭"
+        return tr("settings.refresh.off")
     }
     return seconds.toString() + "s"
 }
@@ -290,10 +306,10 @@ public func isRefreshPreset(seconds: Int64): Bool {
 
 public func countdownText(seconds: Int64, left: Int64, paused: Bool): String {
     if (seconds <= 0) {
-        return "手动"
+        return tr("settings.countdown.manual")
     }
     if (paused) {
-        return "暂停"
+        return tr("settings.countdown.paused")
     }
     return (if (left < 0) {
         0
@@ -334,10 +350,10 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
     session: ArrayList<SettingValue>): SettingsUpdate {
     let def = match (findDef(key)) {
         case Some(found) => found
-        case None => return SettingsUpdate(false, "未知设置项：" + key, value)
+        case None => return SettingsUpdate(false, tf("settings.err.unknownKey", [key]), value)
     }
     if (def.allowed.size > 0 && !def.allowed.contains(value)) {
-        return SettingsUpdate(false, "取值不在允许范围内：" + value, value)
+        return SettingsUpdate(false, tf("settings.err.outOfRange", [value]), value)
     }
     if (key == KEY_REFRESH_INTERVAL) {
         let trimmed = trimWhitespace(value)
@@ -350,7 +366,7 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
             }
         }
         if (seconds < 0 || seconds > REFRESH_MAX_SECONDS || trimmed.size == 0) {
-            return SettingsUpdate(false, "刷新间隔需为 0（关闭）或 1–" + REFRESH_MAX_SECONDS.toString() + " 秒的整数",
+            return SettingsUpdate(false, tf("settings.err.refreshInterval", [REFRESH_MAX_SECONDS.toString()]),
                 value)
         }
     }
@@ -358,15 +374,14 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
         match (settingsParsePositive(value)) {
             case Some(num) =>
                 if (num <= 0 || num > LOG_LIMIT_MAX) {
-                    return SettingsUpdate(false, "日志保留条数需为 1–" + LOG_LIMIT_MAX.toString() + " 的整数", value)
+                    return SettingsUpdate(false, tf("settings.err.logLimit", [LOG_LIMIT_MAX.toString()]), value)
                 }
-            case None => return SettingsUpdate(false, "日志保留条数需为 1–" + LOG_LIMIT_MAX.toString() + " 的整数",
+            case None => return SettingsUpdate(false, tf("settings.err.logLimit", [LOG_LIMIT_MAX.toString()]),
                 value)
         }
     }
     if (key == KEY_CONSOLE_BUFFER) {
-        let reason = "终端输出缓冲行数需为 " + CONSOLE_BUFFER_MIN.toString() + "–" +
-            CONSOLE_BUFFER_MAX.toString() + " 的整数"
+        let reason = tf("settings.err.consoleBuffer", [CONSOLE_BUFFER_MIN.toString(), CONSOLE_BUFFER_MAX.toString()])
         match (settingsParsePositive(value)) {
             case Some(num) =>
                 if (num < CONSOLE_BUFFER_MIN || num > CONSOLE_BUFFER_MAX) {
@@ -379,9 +394,9 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
         match (settingsParsePositive(value)) {
             case Some(num) =>
                 if (num <= 0) {
-                    return SettingsUpdate(false, "阈值必须是正整数", value)
+                    return SettingsUpdate(false, tr("settings.err.positiveThreshold"), value)
                 }
-            case None => return SettingsUpdate(false, "阈值必须是正整数", value)
+            case None => return SettingsUpdate(false, tr("settings.err.positiveThreshold"), value)
         }
         let probeText = settingsResolveOverridden(doc, KEY_PROBE_BYTES, value, key, connId, session)
         let viewText = settingsResolveOverridden(doc, KEY_VIEW_BYTES, value, key, connId, session)
@@ -390,7 +405,7 @@ public func validateSetting(doc: SettingsDocument, key: String, value: String, c
         let viewBytes = settingsParsePositiveOrZero(viewText)
         let hard = settingsParsePositiveOrZero(hardText)
         if (!(probe > 0 && probe <= viewBytes && viewBytes <= hard)) {
-            return SettingsUpdate(false, "需满足 探测上限 ≤ 展示上限 ≤ 硬上限", value)
+            return SettingsUpdate(false, tr("settings.err.thresholdOrder"), value)
         }
     }
     return SettingsUpdate(true, "", value)
@@ -406,6 +421,11 @@ public func applySettingUpdate(doc: SettingsDocument, key: String, value: String
     let def = match (findDef(key)) {
         case Some(found) => found
         case None => return false
+    }
+    if (key == KEY_LANGUAGE) {
+        // 应用级语言：即使调用方传入 connId，也只写 app 层，忽略连接/会话覆盖。
+        settingsPutValue(doc.app, key, value)
+        return true
     }
     if (def.scope == SCOPE_SESSION) {
         settingsPutValue(session, key, value)

@@ -1,6 +1,7 @@
 package reddy_engine
 
 import reddy_engine.core.RespValue
+import reddy_engine.i18n.tr
 
 /** 只暴露数据层需要的执行能力，便于用假执行器做单测。 */
 public interface BatchExecutor {
@@ -51,7 +52,7 @@ public class ValueReader {
                 if (commands.size == 0) {
                     let empty = ValueView.empty(handler.id())
                     empty.label = handler.label()
-                    empty.note = "该类型暂无内容视图"
+                    empty.note = tr("value.noView")
                     return empty
                 }
                 let replies = this.executor.executeBatch(commands)
@@ -60,7 +61,7 @@ public class ValueReader {
                 return view
             case None =>
                 let missing = ValueView.empty(T_UNKNOWN)
-                missing.note = "该类型暂无内容视图"
+                missing.note = tr("value.noView")
                 return missing
         }
     }

@@ -1,6 +1,8 @@
 ﻿package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.text.utf8Encode
 import reddy_engine.text.utf8Decode
 
@@ -25,16 +27,16 @@ public let CELL_VIEWS: Array<String> = [
 
 public func cellViewLabel(id: String): String {
     if (id == F_TEXT) {
-        return "文本"
+        return tr("value.format.text")
     }
     if (id == F_ASCII) {
         return "ASCII"
     }
     if (id == F_BINARY) {
-        return "二进制"
+        return tr("fmt.view.binary")
     }
     if (id == F_JSON) {
-        return "JSON 视图"
+        return tr("fmt.view.json")
     }
     if (id == F_UNICODE) {
         return "Unicode"
@@ -95,7 +97,7 @@ func chainPartsText(steps: Array<ChainStep>): String {
     let parts = ArrayList<String>()
     var i: Int64 = 0
     while (i < steps.size) {
-        parts.add(if (i == 0) { "文本" } else { stepShortName(steps[i].id) })
+        parts.add(if (i == 0) { tr("value.format.text") } else { stepShortName(steps[i].id) })
         i += 1
     }
     return joinStrings(parts.toArray(), " → ")
@@ -136,14 +138,14 @@ public func renderCellValue(text: String, format: String, layer: Int64): FormatS
 
     let notes = ArrayList<String>()
     for (failure in chain.failures) {
-        notes.add(failure.label + " 不可用：" + failure.reason)
+        notes.add(tf("fmt.cell.unavailable", [failure.label, failure.reason]))
     }
     if (chain.depthCapped) {
-        notes.add("已达解码层数上限，剩余层未展开")
+        notes.add(tr("fmt.cell.depthLimit"))
     }
     let limited = cellLimitedBytes(step.bytes, CELL_VIEW_MAX)
     if (limited.size < step.bytes.size) {
-        notes.add("仅展示前 " + formatBytes(CELL_VIEW_MAX) + "，完整值请用终端 GET")
+        notes.add(tf("fmt.cell.previewLimit", [formatBytes(CELL_VIEW_MAX)]))
     }
 
     if (state.format == F_HEX) {
@@ -195,15 +197,15 @@ public func renderCellValue(text: String, format: String, layer: Int64): FormatS
                 jsonRichLines(parsed.node, CELL_JSON_ROWS)
             }
             notes.add((if (json5Mode) {
-                (if (json5HasComments(decoded)) { "JSON5（含注释）" } else { "JSON5" }) + "，"
+                (if (json5HasComments(decoded)) { tr("fmt.json5.withComments") } else { tr("fmt.json5.plain") }) + tr("fmt.json.comma")
             } else if (jsonText != decoded) {
-                "YAML 已转换为 JSON，"
+                tr("fmt.yaml.toJson") + tr("fmt.json.comma")
             } else {
                 ""
-            }) + "JSON 树共 " + parsed.node.size().toString() + " 个顶层成员")
+            }) + tf("fmt.json.treeTop", [parsed.node.size().toString()]))
         } else {
             state.lines = textRichLines(decoded, CELL_JSON_ROWS)
-            notes.add("无法按 JSON 展示：" + (if (parsed.ok) { "顶层不是对象或数组" } else { parsed.error }))
+            notes.add(tf("fmt.json.notDisplayable", [if (parsed.ok) { tr("fmt.json.topNotObjArr") } else { parsed.error }]))
         }
     } else if (state.format == F_YAML) {
         let decoded = utf8Decode(limited)
@@ -213,18 +215,18 @@ public func renderCellValue(text: String, format: String, layer: Int64): FormatS
             if (runeCount(yaml) > 0) {
                 state.text = yaml
                 state.lines = yamlRichLines(yaml, CELL_JSON_ROWS)
-                notes.add("JSON 已转换为 YAML")
+                notes.add(tr("fmt.json.toYaml"))
             } else {
                 // 转换失败也要给出可读的结构化视图，而不是把值打回纯文本。
                 state.text = decoded
                 state.lines = yamlRichLines(decoded, CELL_JSON_ROWS)
-                notes.add("JSON 转 YAML 失败，已按原文着色")
+                notes.add(tr("fmt.json.toYamlFail"))
             }
         } else {
             // YAML 视图是「按 YAML 语法着色」的视图，不是 JSON 的附赠品。
             state.text = decoded
             state.lines = yamlRichLines(decoded, CELL_JSON_ROWS)
-            notes.add("YAML 原文着色")
+            notes.add(tr("fmt.yaml.raw"))
         }
     } else {
         state.text = utf8Decode(limited)
@@ -283,7 +285,7 @@ public func cellSummary(text: String): String {
         start += 1
     }
     if (start >= runes.size) {
-        return "（空）"
+        return tr("fmt.cell.empty")
     }
     let head = runesToText(runes, start, runes.size)
     let headRunes = head.toRuneArray()
@@ -291,9 +293,9 @@ public func cellSummary(text: String): String {
         let parsed = parseJson(text)
         if (parsed.ok) {
             return if (headRunes[0] == r'{') {
-                "{ " + parsed.node.size().toString() + " 个字段 }"
+                tf("fmt.cell.objectFields", [parsed.node.size().toString()])
             } else {
-                "[ " + parsed.node.size().toString() + " 项 ]"
+                tf("fmt.cell.arrayItems", [parsed.node.size().toString()])
             }
         }
     }

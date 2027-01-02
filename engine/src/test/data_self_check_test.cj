@@ -1,6 +1,8 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.core.*
 import std.collection.ArrayList
 import std.unittest.*
@@ -97,13 +99,13 @@ class EmptyFirstPageScan <: SelfCheckExecutor {
 func testDataSelfCheckScansPastEmptyFirstPage(): Unit {    let fake = EmptyFirstPageScan()
     let report = DataSelfCheck(fake, true).run("t:self")
     @Expect(fake.scanCalls, 2)
-    match (findItem(report, "键扫描 SCAN")) {
+    match (findItem(report, tr("check.data.item.scan"))) {
         case Some(item) =>
             @Expect(item.ok, true)
             @Expect(item.detail.contains("big:key"), true)
-        case None => @Expect("missing", "键扫描 SCAN")
+        case None => @Expect("missing", tr("check.data.item.scan"))
     }
-    match (findItem(report, "类型判定 TYPE")) {
+    match (findItem(report, tr("check.data.item.type"))) {
         case Some(item) => @Expect(item.ok, true)
         case None => @Expect("missing", "类型判定")
     }
@@ -117,18 +119,18 @@ func testDataSelfCheckReachableSession(): Unit {
     @Expect(report.items.size, 7)
     @Expect(report.failed(), 0)
     @Expect(report.passed(), 7)
-    @Expect(report.summary().contains("7 通过"), true)
-    match (findItem(report, "连接 PING")) {
+    @Expect(report.summary() == tf("check.data.summary", ["7", "0"]), true)
+    match (findItem(report, tr("check.data.item.ping"))) {
         case Some(item) => @Expect(item.ok, true)
-        case None => @Expect("missing", "连接 PING")
+        case None => @Expect("missing", tr("check.data.item.ping"))
     }
-    match (findItem(report, "值读取")) {
+    match (findItem(report, tr("check.data.item.readShort"))) {
         case Some(item) => @Expect(item.ok, true)
-        case None => @Expect("missing", "值读取")
+        case None => @Expect("missing", tr("check.data.item.readShort"))
     }
-    match (findItem(report, "只读拦截")) {
+    match (findItem(report, tr("check.data.item.readonlyShort"))) {
         case Some(item) => @Expect(item.ok, true)
-        case None => @Expect("missing", "只读拦截")
+        case None => @Expect("missing", tr("check.data.item.readonlyShort"))
     }
 }
 
@@ -141,21 +143,21 @@ func testDataSelfCheckUnreachableSessionStillReturns(): Unit {
     @Expect(report.passed(), 2)
     @Expect(report.failed(), 1)
     @Expect(report.skipped(), 3)
-    @Expect(report.summary().contains("3 跳过"), true)
-    match (findItem(report, "连接 PING")) {
+    @Expect(report.summary().contains(tf("check.data.summary.skipped", ["3"])), true)
+    match (findItem(report, tr("check.data.item.ping"))) {
         case Some(item) =>
             @Expect(item.ok, false)
             @Expect(item.category, "timeout")
-        case None => @Expect("missing", "连接 PING")
+        case None => @Expect("missing", tr("check.data.item.ping"))
     }
-    match (findItem(report, "值读取")) {
+    match (findItem(report, tr("check.data.item.readShort"))) {
         case Some(item) =>
             @Expect(item.category, "skipped")
-        case None => @Expect("missing", "值读取")
+        case None => @Expect("missing", tr("check.data.item.readShort"))
     }
-    match (findItem(report, "只读拦截")) {
+    match (findItem(report, tr("check.data.item.readonlyShort"))) {
         case Some(item) => @Expect(item.ok, true)
-        case None => @Expect("missing", "只读拦截")
+        case None => @Expect("missing", tr("check.data.item.readonlyShort"))
     }
 }
 
@@ -165,15 +167,15 @@ func testDataSelfCheckSingleFailureDoesNotStop(): Unit {
     fake.typeFails = true
     let report = DataSelfCheck(fake, true).run("t:self")
     @Expect(report.items.size, 7)
-    match (findItem(report, "类型判定 TYPE")) {
+    match (findItem(report, tr("check.data.item.type"))) {
         case Some(item) =>
             @Expect(item.ok, false)
             @Expect(item.category, "server_error")
         case None => @Expect("missing", "类型判定")
     }
-    match (findItem(report, "只读拦截")) {
+    match (findItem(report, tr("check.data.item.readonlyShort"))) {
         case Some(item) => @Expect(item.ok, true)
-        case None => @Expect("missing", "只读拦截")
+        case None => @Expect("missing", tr("check.data.item.readonlyShort"))
     }
     @Expect(classifyCheckFailure("i/o timeout"), "timeout")
     @Expect(classifyCheckFailure("connection refused"), "connect_failed")
@@ -225,10 +227,10 @@ class TruncatingValueSelfCheck <: SelfCheckExecutor {
 func testDataSelfCheckTruncatedValueIsNotFailure(): Unit {
     let report = DataSelfCheck(TruncatingValueSelfCheck(), true).run("t:self")
     @Expect(report.failed(), 0)
-    match (findItem(report, "值读取")) {
+    match (findItem(report, tr("check.data.item.readShort"))) {
         case Some(item) =>
             @Expect(item.ok, true)
-            @Expect(item.detail.contains("已截断"), true)
-        case None => @Expect("missing", "值读取")
+            @Expect(item.detail.contains(tr("fmt.truncated")), true)
+        case None => @Expect("missing", tr("check.data.item.readShort"))
     }
 }

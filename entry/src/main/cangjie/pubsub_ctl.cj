@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import std.sync.Mutex
 import ohos_app_cangjie_entry.host.*
 
@@ -66,7 +67,7 @@ class PubSubController {
 
     func subscribe(kind: String, name: String): String {
         if (!this.opened) {
-            return "订阅连接未建立"
+            return tr("pubsub.connNotReady")
         }
         try {
             subscribeOnSubscriber(this.id, kind, name)

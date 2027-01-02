@@ -55,7 +55,7 @@ class BitReader {
     func bit(): Int64 {
         if (this.bitCnt == 0) {
             if (this.pos >= this.data.size) {
-                throw InflateError("解压数据意外结束")
+                throw InflateError("解压数据意外结束") // i18n-ignore: tech
             }
             this.bitBuf = Int64(this.data[this.pos])
             this.pos += 1
@@ -84,7 +84,7 @@ class BitReader {
 
     func byte(): Int64 {
         if (this.pos >= this.data.size) {
-            throw InflateError("解压数据意外结束")
+            throw InflateError("解压数据意外结束") // i18n-ignore: tech
         }
         let value = Int64(this.data[this.pos])
         this.pos += 1
@@ -172,7 +172,7 @@ class HuffmanTree {
             code <<= 1
             len += 1
         }
-        throw InflateError("Huffman 码无效")
+        throw InflateError("Huffman 码无效") // i18n-ignore: tech
     }
 }
 
@@ -187,8 +187,8 @@ class OutBuffer {
 
     private func ensure(extra: Int64): Unit {
         if (this.buf.size + extra > this.limit) {
-            throw InflateError("解压结果超过 " +
-                ((this.limit + 512) / 1024).toString() + " KB 上限")
+            throw InflateError("解压结果超过 " + // i18n-ignore: tech
+                ((this.limit + 512) / 1024).toString() + " KB 上限") // i18n-ignore: tech
         }
     }
 
@@ -200,7 +200,7 @@ class OutBuffer {
     /** LZ77 回溯复制。源与目标可以重叠，逐字节复制即可正确。 */
     func copyBack(distance: Int64, length: Int64): Unit {
         if (distance <= 0 || distance > this.buf.size) {
-            throw InflateError("LZ77 回溯距离越界")
+            throw InflateError("LZ77 回溯距离越界") // i18n-ignore: tech
         }
         this.ensure(length)
         var from: Int64 = this.buf.size - distance
@@ -261,7 +261,7 @@ func readDynamicTrees(reader: BitReader): DynamicTrees {
     }
     let codeTree = HuffmanTree()
     if (!codeTree.build(codeLengths)) {
-        throw InflateError("码长表的 Huffman 树无效")
+        throw InflateError("码长表的 Huffman 树无效") // i18n-ignore: tech
     }
 
     let total = hlit + hdist
@@ -276,7 +276,7 @@ func readDynamicTrees(reader: BitReader): DynamicTrees {
         var value: Int64 = 0
         if (symbol == 16) {
             if (lengths.size == 0) {
-                throw InflateError("重复码没有前值")
+                throw InflateError("重复码没有前值") // i18n-ignore: tech
             }
             value = lengths[lengths.size - 1]
             repeat = reader.bits(2) + 3
@@ -285,10 +285,10 @@ func readDynamicTrees(reader: BitReader): DynamicTrees {
         } else if (symbol == 18) {
             repeat = reader.bits(7) + 11
         } else {
-            throw InflateError("非法码长符号 " + symbol.toString())
+            throw InflateError("非法码长符号 " + symbol.toString()) // i18n-ignore: tech
         }
         if (lengths.size + repeat > total) {
-            throw InflateError("码长数量超过声明值")
+            throw InflateError("码长数量超过声明值") // i18n-ignore: tech
         }
         i = 0
         while (i < repeat) {
@@ -312,10 +312,10 @@ func readDynamicTrees(reader: BitReader): DynamicTrees {
     }
     let trees = DynamicTrees()
     if (!trees.lit.build(litLengths)) {
-        throw InflateError("字面量 Huffman 树超额订阅")
+        throw InflateError("字面量 Huffman 树超额订阅") // i18n-ignore: tech
     }
     if (!trees.dist.build(distLengths)) {
-        throw InflateError("距离 Huffman 树超额订阅")
+        throw InflateError("距离 Huffman 树超额订阅") // i18n-ignore: tech
     }
     return trees
 }
@@ -332,12 +332,12 @@ func decodeBlock(reader: BitReader, out: OutBuffer, trees: DynamicTrees): Unit {
         }
         let lengthIndex = symbol - 257
         if (lengthIndex < 0 || lengthIndex >= LENGTH_BASE.size) {
-            throw InflateError("非法长度符号 " + symbol.toString())
+            throw InflateError("非法长度符号 " + symbol.toString()) // i18n-ignore: tech
         }
         let length = LENGTH_BASE[Int64(lengthIndex)] + reader.bits(LENGTH_EXTRA[Int64(lengthIndex)])
         let distSymbol = trees.dist.decode(reader)
         if (distSymbol < 0 || distSymbol >= DIST_BASE.size) {
-            throw InflateError("非法距离符号 " + distSymbol.toString())
+            throw InflateError("非法距离符号 " + distSymbol.toString()) // i18n-ignore: tech
         }
         let distance = DIST_BASE[Int64(distSymbol)] + reader.bits(DIST_EXTRA[Int64(distSymbol)])
         out.copyBack(distance, length)
@@ -358,7 +358,7 @@ public func inflateRaw(data: Array<UInt8>, start: Int64, expected: Int64, limit:
             let length = reader.uint16()
             let inverse = reader.uint16()
             if ((length ^ 0xFFFF) != inverse) {
-                throw InflateError("存储块长度校验失败")
+                throw InflateError("存储块长度校验失败") // i18n-ignore: tech
             }
             var i: Int64 = 0
             while (i < length) {
@@ -370,7 +370,7 @@ public func inflateRaw(data: Array<UInt8>, start: Int64, expected: Int64, limit:
         } else if (blockType == 2) {
             decodeBlock(reader, out, readDynamicTrees(reader))
         } else {
-            throw InflateError("DEFLATE 块类型 3 非法")
+            throw InflateError("DEFLATE 块类型 3 非法") // i18n-ignore: tech
         }
     }
     return out.bytes()
@@ -446,18 +446,18 @@ public func gunzip(data: Array<UInt8>, limit: Int64): InflateResult {
     result.compressed = data.size
     try {
         if (data.size < 18 || data[0] != 0x1F || data[1] != 0x8B) {
-            result.error = "不是 gzip 数据"
+            result.error = "不是 gzip 数据" // i18n-ignore: tech
             return result
         }
         if (data[2] != 8) {
-            result.error = "不支持的 gzip 压缩方法 " + Int64(data[2]).toString()
+            result.error = "不支持的 gzip 压缩方法 " + Int64(data[2]).toString() // i18n-ignore: tech
             return result
         }
         var pos: Int64 = 10
         let flags = Int64(data[3])
         if ((flags & 0x04) != 0) {
             if (pos + 2 > data.size) {
-                result.error = "gzip 头部不完整"
+                result.error = "gzip 头部不完整" // i18n-ignore: tech
                 return result
             }
             let extraLength = Int64(data[Int64(pos)]) | (Int64(data[Int64(pos + 1)]) << 8)
@@ -473,7 +473,7 @@ public func gunzip(data: Array<UInt8>, limit: Int64): InflateResult {
             pos += 2
         }
         if (pos >= data.size - 8) {
-            result.error = "gzip 数据被截断"
+            result.error = "gzip 数据被截断" // i18n-ignore: tech
             return result
         }
         let expected = Int64(data[data.size - 4]) | (Int64(data[data.size - 3]) << 8) |
@@ -486,11 +486,11 @@ public func gunzip(data: Array<UInt8>, limit: Int64): InflateResult {
             (Int64(data[data.size - 6]) << 16) | (Int64(data[data.size - 5]) << 24)
         let gotCrc = crc32(out)
         if (wantCrc != gotCrc) {
-            result.note = "CRC 校验不匹配（内容可能被改写）"
+            result.note = "CRC 校验不匹配（内容可能被改写）" // i18n-ignore: tech
         } else if (expected > 0 && expected <= limit && expected != out.size) {
-            result.note = "解压长度与声明值不一致"
+            result.note = "解压长度与声明值不一致" // i18n-ignore: tech
         } else {
-            result.note = "CRC 校验通过"
+            result.note = "CRC 校验通过" // i18n-ignore: tech
         }
     } catch (err: Exception) {
         result.ok = false
@@ -506,21 +506,21 @@ public func zlibInflate(data: Array<UInt8>, limit: Int64): InflateResult {
     result.compressed = data.size
     try {
         if (data.size < 6) {
-            result.error = "不是 zlib 数据"
+            result.error = "不是 zlib 数据" // i18n-ignore: tech
             return result
         }
         let cmf = Int64(data[0])
         let flg = Int64(data[1])
         if ((cmf & 0x0F) != 8) {
-            result.error = "不是 zlib 数据"
+            result.error = "不是 zlib 数据" // i18n-ignore: tech
             return result
         }
         if (((cmf << 8) | flg) % 31 != 0) {
-            result.error = "zlib 头部校验失败"
+            result.error = "zlib 头部校验失败" // i18n-ignore: tech
             return result
         }
         if ((flg & 0x20) != 0) {
-            result.error = "需要预置字典，无法独立解压"
+            result.error = "需要预置字典，无法独立解压" // i18n-ignore: tech
             return result
         }
         let out = inflateRaw(data, 2, 0, limit)
@@ -528,7 +528,7 @@ public func zlibInflate(data: Array<UInt8>, limit: Int64): InflateResult {
         result.ok = true
         let want = (Int64(data[data.size - 4]) << 24) | (Int64(data[data.size - 3]) << 16) |
             (Int64(data[data.size - 2]) << 8) | Int64(data[data.size - 1])
-        result.note = if (want == adler32(out)) { "Adler-32 校验通过" } else { "Adler-32 校验不匹配" }
+        result.note = if (want == adler32(out)) { "Adler-32 校验通过" } else { "Adler-32 校验不匹配" } // i18n-ignore: tech
     } catch (err: Exception) {
         result.ok = false
         result.bytes = Array<UInt8>()

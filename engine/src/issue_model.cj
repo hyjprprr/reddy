@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import std.convert.Parsable
 import reddy_engine.format.parseJson
 import reddy_engine.format.JsonNode
@@ -176,7 +177,7 @@ public func parseIssues(json: String): Array<IssueItem> {
         let item = IssueItem()
         item.number = number
         let title = textOfNode(fieldOf(entry, "title"))
-        item.title = if (title.size > 0) { title } else { "(无标题)" }
+        item.title = if (title.size > 0) { title } else { tr("feedback.untitled") }
         item.state = if (textOfNode(fieldOf(entry, "state")) == "closed") { "closed" } else { "open" }
         item.updatedAt = textOfNode(fieldOf(entry, "updated_at"))
         item.labels = issueLabels(entry)
@@ -274,10 +275,10 @@ public func serializeIssues(items: Array<IssueItem>): String {
 /** HTTP 状态码 → 人类可读的失败原因。 */
 public func failureReason(status: Int64): String {
     if (status == 403 || status == 429) {
-        return "GitHub 匿名访问限额已耗尽，稍后再试"
+        return tr("feedback.err.rateLimit")
     }
     if (status <= 0) {
-        return "网络不可用"
+        return tr("feedback.err.network")
     }
-    return "请求失败（HTTP " + status.toString() + "）"
+    return tf("feedback.err.http", [status.toString()])
 }

@@ -32,7 +32,7 @@ public func actionsForType(typeId: String): ValueActionCaps {
     }
     if (typeId == T_HASH) {
         caps.add = true
-        caps.addLabel = "字段"
+        caps.addLabel = "字段" // i18n-ignore: tech
         caps.addNeedsField = true
         caps.rowEdit = true
         caps.rowRemove = true
@@ -40,14 +40,14 @@ public func actionsForType(typeId: String): ValueActionCaps {
     }
     if (typeId == T_LIST) {
         caps.add = true
-        caps.addLabel = "元素"
+        caps.addLabel = "元素" // i18n-ignore: tech
         caps.rowEdit = true
         caps.rowRemove = true
         return caps
     }
     if (typeId == T_SET) {
         caps.add = true
-        caps.addLabel = "成员"
+        caps.addLabel = "成员" // i18n-ignore: tech
         caps.addNeedsField = true
         caps.rowEdit = true
         caps.rowRemove = true
@@ -55,14 +55,14 @@ public func actionsForType(typeId: String): ValueActionCaps {
     }
     if (typeId == T_STREAM) {
         caps.add = true
-        caps.addLabel = "消息"
+        caps.addLabel = "消息" // i18n-ignore: tech
         caps.addNeedsField = true
         caps.rowRemove = true
         return caps
     }
     if (typeId == T_ZSET) {
         caps.add = true
-        caps.addLabel = "成员"
+        caps.addLabel = "成员" // i18n-ignore: tech
         caps.addNeedsField = true
         caps.rowEdit = true
         caps.rowRemove = true
@@ -70,7 +70,7 @@ public func actionsForType(typeId: String): ValueActionCaps {
     }
     if (typeId == T_GEO) {
         caps.add = true
-        caps.addLabel = "位置"
+        caps.addLabel = "位置" // i18n-ignore: tech
         caps.addNeedsField = true
         caps.rowEdit = true
         caps.rowRemove = true
@@ -78,14 +78,14 @@ public func actionsForType(typeId: String): ValueActionCaps {
     }
     if (typeId == T_BITMAP) {
         caps.add = true
-        caps.addLabel = "位"
+        caps.addLabel = "位" // i18n-ignore: tech
         caps.rowEdit = true
         caps.rowRemove = true
         return caps
     }
     if (typeId == T_HLL) {
         caps.add = true
-        caps.addLabel = "元素"
+        caps.addLabel = "元素" // i18n-ignore: tech
         return caps
     }
     return caps

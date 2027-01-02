@@ -1,6 +1,7 @@
 package ohos_app_cangjie_entry.ui
 
 import kit.AbilityKit.UIAbilityContext
+import reddy_engine.i18n.{tr, tf}
 import kit.PerformanceAnalysisKit.Hilog
 import ohos.app.ability.ui_ability.*
 import ohos.ark_interop.*
@@ -46,7 +47,7 @@ func loadGripEnabled(): Bool {
                     case _ => return true
                 }
             } catch (err: Exception) {
-                Hilog.warn(1, GRIP_TAG, "握姿偏好读取失败 ${err}")
+                Hilog.warn(1, GRIP_TAG, "握姿偏好读取失败 ${err}") // i18n-ignore: log
                 return true
             }
         case None => return true
@@ -61,7 +62,7 @@ func saveGripEnabled(enabled: Bool): Unit {
                 prefs.put(GRIP_KEY, BoolData(enabled))
                 prefs.flush()
             } catch (err: Exception) {
-                Hilog.warn(1, GRIP_TAG, "握姿偏好写入失败 ${err}")
+                Hilog.warn(1, GRIP_TAG, "握姿偏好写入失败 ${err}") // i18n-ignore: log
             }
         case None => ()
     }
@@ -145,7 +146,7 @@ func gripJSMessage(value: JSValue): String {
         }
         return value.toString()
     } catch (_: Exception) {
-        return "执行失败"
+        return tr("grip.execFailed")
     }
 }
 
@@ -183,10 +184,10 @@ func gripOnHoldingHand(context: JSContext, callInfo: JSCallInfo): JSValue {
         }
         if (hand.size > 0) {
             gripHandState = hand
-            gripLastStatus = "握持手：" + hand
+            gripLastStatus = tf("grip.hand", [hand])
         }
     } catch (err: Exception) {
-        Hilog.warn(1, GRIP_TAG, "握姿回调解析失败 ${err}")
+        Hilog.warn(1, GRIP_TAG, "握姿回调解析失败 ${err}") // i18n-ignore: log
     }
     return context.undefined().toJSValue()
 }
@@ -197,20 +198,20 @@ func gripSubscribeHoldingHand(): Unit {
         return
     }
     if (!canIUse("SystemCapability.MultimodalAwareness.Motion")) {
-        gripLastStatus = "设备不支持握姿感知"
-        Hilog.info(1, GRIP_TAG, "设置页握姿感知：设备不支持，保持右手布局")
+        gripLastStatus = tr("grip.unsupported")
+        Hilog.info(1, GRIP_TAG, "设置页握姿感知：设备不支持，保持右手布局") // i18n-ignore: log
         return
     }
     match (gripJSContext()) {
         case None =>
-            gripLastStatus = "JS 运行时未就绪"
+            gripLastStatus = tr("grip.jsNotReady")
             return
         case Some(context) =>
             match (gripRequireModule(context, ["@ohos.multimodalAwareness.motion", "ohos.multimodalAwareness.motion",
                 "multimodalAwareness.motion"])) {
                 case None =>
-                    gripLastStatus = "握姿模块不可用"
-                    Hilog.warn(1, GRIP_TAG, "设置页握姿感知：motion 模块加载失败，保持右手布局")
+                    gripLastStatus = tr("grip.moduleUnavailable")
+                    Hilog.warn(1, GRIP_TAG, "设置页握姿感知：motion 模块加载失败，保持右手布局") // i18n-ignore: log
                 case Some(motion) =>
                     let callback = context.function { ctx: JSContext, callInfo: JSCallInfo =>
                         gripOnHoldingHand(ctx, callInfo)
@@ -224,7 +225,7 @@ func gripSubscribeHoldingHand(): Unit {
                         subscribed = true
                         gripEventName = GRIP_HOLDING_EVENT
                     } catch (err: Exception) {
-                        Hilog.warn(1, GRIP_TAG, "holdingHandChanged 订阅失败，尝试 operatingHandChanged：${err}")
+                        Hilog.warn(1, GRIP_TAG, "holdingHandChanged 订阅失败，尝试 operatingHandChanged：${err}") // i18n-ignore: log
                         try {
                             motion.callMethod("on", [
                                 context.string(GRIP_OPERATING_EVENT).toJSValue(),
@@ -233,16 +234,16 @@ func gripSubscribeHoldingHand(): Unit {
                             subscribed = true
                             gripEventName = GRIP_OPERATING_EVENT
                         } catch (err2: Exception) {
-                            gripLastStatus = "订阅失败：" + err2.toString()
-                            Hilog.warn(1, GRIP_TAG, "订阅握姿事件失败，保持右手布局：${err2}")
+                            gripLastStatus = tf("grip.subscribeFailed", [err2.toString()])
+                            Hilog.warn(1, GRIP_TAG, "订阅握姿事件失败，保持右手布局：${err2}") // i18n-ignore: log
                         }
                     }
                     if (subscribed) {
                         gripMotionModule = Some(motion)
                         gripMotionCallback = Some(callback)
                         gripSubscribed = true
-                        gripLastStatus = "已订阅握持手事件"
-                        Hilog.info(1, GRIP_TAG, "设置页握姿感知：订阅成功（${gripEventName}）")
+                        gripLastStatus = tr("grip.subscribed")
+                        Hilog.info(1, GRIP_TAG, "设置页握姿感知：订阅成功（${gripEventName}）") // i18n-ignore: log
                     }
             }
     }
@@ -272,7 +273,7 @@ func gripUnsubscribeHoldingHand(): Unit {
             case None => ()
         }
     } catch (err: Exception) {
-        Hilog.warn(1, GRIP_TAG, "退订握姿事件失败：${err}")
+        Hilog.warn(1, GRIP_TAG, "退订握姿事件失败：${err}") // i18n-ignore: log
     }
     gripSubscribed = false
     gripMotionCallback = None
@@ -286,13 +287,13 @@ func gripRequestPermissionAndSubscribe(): Unit {
     gripPendingSubscribe = false
     match (gripJSContext()) {
         case None =>
-            gripLastStatus = "JS 运行时未就绪"
+            gripLastStatus = tr("grip.jsNotReady")
             return
         case Some(context) =>
             match (gripRequireModule(context, ["@ohos.abilityAccessCtrl", "ohos.abilityAccessCtrl",
                 "abilityAccessCtrl"])) {
                 case None =>
-                    Hilog.warn(1, GRIP_TAG, "设置页握姿感知：权限模块不可用，尝试直接订阅")
+                    Hilog.warn(1, GRIP_TAG, "设置页握姿感知：权限模块不可用，尝试直接订阅") // i18n-ignore: log
                     gripPendingSubscribe = true
                 case Some(access) =>
                     try {
@@ -308,18 +309,18 @@ func gripRequestPermissionAndSubscribe(): Unit {
                             result.asPromise().then(
                                 context.function { ctx: JSContext, callInfo: JSCallInfo =>
                                     if (gripPermissionGranted(callInfo[0])) {
-                                        Hilog.info(1, GRIP_TAG, "设置页握姿感知：DETECT_GESTURE 已授权")
+                                        Hilog.info(1, GRIP_TAG, "设置页握姿感知：DETECT_GESTURE 已授权") // i18n-ignore: log
                                         gripPendingSubscribe = true
                                     } else {
-                                        gripLastStatus = "未授权 DETECT_GESTURE"
+                                        gripLastStatus = tr("grip.permissionDenied")
                                         gripPendingSubscribe = false
-                                        Hilog.info(1, GRIP_TAG, "设置页握姿感知：用户未授权 DETECT_GESTURE，保持右手布局")
+                                        Hilog.info(1, GRIP_TAG, "设置页握姿感知：用户未授权 DETECT_GESTURE，保持右手布局") // i18n-ignore: log
                                     }
                                     ctx.undefined().toJSValue()
                                 },
                                 onRejected: context.function { ctx: JSContext, callInfo: JSCallInfo =>
                                     Hilog.warn(1, GRIP_TAG,
-                                        "握姿权限申请失败，尝试直接订阅：" + gripJSMessage(callInfo[0]))
+                                        tf("grip.permissionFailed", [gripJSMessage(callInfo[0])]))
                                     gripPendingSubscribe = true
                                     ctx.undefined().toJSValue()
                                 }
@@ -328,7 +329,7 @@ func gripRequestPermissionAndSubscribe(): Unit {
                             gripPendingSubscribe = true
                         }
                     } catch (err: Exception) {
-                        Hilog.warn(1, GRIP_TAG, "握姿权限申请异常，尝试直接订阅：${err}")
+                        Hilog.warn(1, GRIP_TAG, "握姿权限申请异常，尝试直接订阅：${err}") // i18n-ignore: log
                         gripPendingSubscribe = true
                     }
             }

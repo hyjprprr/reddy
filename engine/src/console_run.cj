@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import std.time.DateTime
 import reddy_engine.core.*
 
@@ -33,12 +34,12 @@ public func consoleRun(line: String, executor: (Array<String>) -> RespValue, rea
         return execution
     }
     if (split.args.size == 0) {
-        execution.lines = [ConsoleLine("请输入命令", "note", 0)]
+        execution.lines = [ConsoleLine(tr("console.enterCommand"), "note", 0)]
         execution.elapsedMs = nowMillis() - start
         return execution
     }
     if (readOnly && isWriteCommandArgs(split.args)) {
-        let message = "只读模式：写命令未发送"
+        let message = tr("console.readOnly")
         execution.lines = [ConsoleLine(message, "err", 0)]
         execution.errorCode = "read_only"
         execution.errorMessage = message
@@ -62,7 +63,7 @@ public func consoleRun(line: String, executor: (Array<String>) -> RespValue, rea
     }
     let name = commandName(split.args)
     if (name == "SELECT" && split.args.size == 2) {
-        lines.add(ConsoleLine("已切换到 db" + split.args[1], "note", 0))
+        lines.add(ConsoleLine(tf("console.switchedDb", [split.args[1]]), "note", 0))
     }
     execution.lines = lines.toArray()
     execution.ok = true

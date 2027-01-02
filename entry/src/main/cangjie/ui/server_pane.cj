@@ -1,6 +1,7 @@
 ﻿package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
+import reddy_engine.i18n.{tr, tf}
 import ohos.arkui.state_macro_manage.*
 import std.collection.ArrayList
 import reddy_engine.{ClusterNodeView, KeyspaceStat, dbNumber, visibleKeyspaces}
@@ -29,7 +30,7 @@ func memoryText(used: Int64): String {
 
 func maxMemoryText(max: Int64): String {
     if (max <= 0) {
-        return "不限"
+        return tr("overview.unlimited")
     }
     return formatBytes(max)
 }
@@ -207,15 +208,15 @@ public class ServerPane {
             let sub = if (this.role.size > 0) { this.role } else { this.mode }
             return "Redis ${this.version} · ${sub}"
         }
-        return "实例概览"
+        return tr("overview.title")
     }
 
     private func dbBadgeRight(): String {
         if (this.dbTotal > 0) {
-            return "db${this.activeDb} / ${this.dbTotal} 库"
+            return tf("overview.dbCount", [this.activeDb.toString(), this.dbTotal.toString()])
         }
         if (this.keyspaces.size > 0) {
-            return "db${this.activeDb} / ${this.keyspaces.size} 个非空库"
+            return tf("overview.nonEmptyDbCount", [this.activeDb.toString(), this.keyspaces.size.toString()])
         }
         return "db${this.activeDb}"
     }
@@ -323,7 +324,7 @@ public class ServerPane {
     func trendChart() {
         Column() {
             Row(space: 8) {
-                Text("内存 / OPS 趋势")
+                Text(tr("overview.trend"))
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.textSecondary)
                     .layoutWeight(1)
@@ -333,7 +334,7 @@ public class ServerPane {
                         .height(8)
                         .borderRadius(2)
                         .backgroundColor(UI_TOKENS.accentWash)
-                    Text("内存")
+                    Text(tr("overview.memory"))
                         .fontSize(fsz(9))
                         .fontColor(UI_TOKENS.textSecondary)
                 }
@@ -390,7 +391,7 @@ public class ServerPane {
             .padding(left: 8, right: 8)
             .alignItems(VerticalAlign.Bottom)
 
-            Text("最近 ${this.memRatios.size} 个采样点")
+            Text(tf("overview.samples", [this.memRatios.size.toString()]))
                 .fontSize(fsz(9))
                 .fontColor(UI_TOKENS.textTertiary)
                 .margin(top: 6)
@@ -407,17 +408,17 @@ public class ServerPane {
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textSecondary)
             Row() {
-                Text("库").fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).width(150)
-                Text("键数").fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).width(48)
-                Text("过期").fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).width(48)
-                Text("平均 TTL").fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).layoutWeight(1)
+                Text(tr("top.dbLabel")).fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).width(150)
+                Text(tr("overview.col.keys")).fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).width(48)
+                Text(tr("overview.col.expires")).fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).width(48)
+                Text(tr("overview.col.avgTtl")).fontSize(fsz(9)).fontColor(UI_TOKENS.textTertiary).layoutWeight(1)
             }
             .width(100.percent)
             .margin(top: 6)
             ForEach(visibleKeyspaces(this.keyspaces.toArray()),
                 itemGenerator: { item: KeyspaceStat, index: Int64 =>
                     Row() {
-                        Text(if (dbNumber(item.db) == this.activeDb) { "${item.db} · 当前" } else { item.db })
+                        Text(if (dbNumber(item.db) == this.activeDb) { item.db + tr("conn.db.currentSuffix") } else { item.db })
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
                             .fontWeight(if (dbNumber(item.db) == this.activeDb) { FontWeight.Medium } else {
@@ -450,12 +451,12 @@ public class ServerPane {
                 keyGenerator: { item: KeyspaceStat, index: Int64 => "db-${item.db}-${item.keys}" })
             if (!this.currentHasKeyspace()) {
                 Row() {
-                    Text("db${this.activeDb} · 当前")
+                    Text("db" + this.activeDb.toString() + tr("conn.db.currentSuffix"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
                         .fontWeight(FontWeight.Medium)
                         .width(150)
-                    Text("无键")
+                    Text(tr("overview.noKeys"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .layoutWeight(1)
@@ -475,19 +476,19 @@ public class ServerPane {
 
     private func aofText(): String {
         if (this.aofEnabled) {
-            return "开启"
+            return tr("overview.on")
         }
-        return "关闭"
+        return tr("settings.refresh.off")
     }
 
     private func persistText(): String {
-        return "副本 ${unknownText(this.replicas)} · 最近 RDB ${unknownText(this.rdbLastSave)} · 待写入 ${unknownText(this.rdbChanges)} · AOF ${this.aofText()}"
+        return tf("overview.persist", [unknownText(this.replicas), unknownText(this.rdbLastSave), unknownText(this.rdbChanges), this.aofText()])
     }
 
     @Builder
     func persistRow() {
         Column() {
-            Text("复制与持久化")
+            Text(tr("overview.replication"))
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textSecondary)
             Text(this.persistText())
@@ -504,7 +505,7 @@ public class ServerPane {
     @Builder
     func clusterRows() {
         Column() {
-            Text("集群节点（${this.clusterNodes.size}）")
+            Text(tf("overview.clusterNodes", [this.clusterNodes.size.toString()]))
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textSecondary)
             ForEach(this.clusterNodes,
@@ -520,7 +521,7 @@ public class ServerPane {
                                 .fontColor(UI_TOKENS.accent)
                         }
                         .width(100.percent)
-                        Text("槽位 ${item.slots} · 主节点 ${item.master}")
+                        Text(tf("overview.clusterSlots", [item.slots, item.master]))
                             .fontSize(fsz(9))
                             .fontColor(UI_TOKENS.textTertiary)
                             .maxLines(2)
@@ -543,14 +544,14 @@ public class ServerPane {
     @Builder
     func emptyState() {
         Column() {
-            Text("库")
+            Text(tr("top.dbLabel"))
                 .fontSize(fsz(28))
                 .fontColor(UI_TOKENS.textTertiary)
-            Text("未连接")
+            Text(tr("conn.state.disconnected"))
                 .fontSize(fsz(14))
                 .fontColor(UI_TOKENS.textPrimary)
                 .margin(top: 8)
-            Text("连接一个 Redis 实例后，这里会显示身份、内存、Keyspace 与复制信息。")
+            Text(tr("overview.emptyHint"))
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textSecondary)
                 .textAlign(TextAlign.Center)
@@ -575,7 +576,7 @@ public class ServerPane {
                         .maxLines(1)
                         .textOverflow(TextOverflow.Ellipsis)
                         .layoutWeight(1)
-                    Text(if (this.loading) { "采集中…" } else { "刷新" })
+                    Text(if (this.loading) { tr("overview.collecting") } else { tr("key.refresh") })
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
                         .onClick({ _ =>
@@ -611,7 +612,7 @@ public class ServerPane {
                         if (this.dbSize >= 0) {
                             Row() {
                                 Column() {
-                                    Text("当前库键数")
+                                    Text(tr("overview.currentKeys"))
                                         .fontSize(fsz(10))
                                         .fontColor(UI_TOKENS.textSecondary)
                                     Text(this.dbSize.toString())
@@ -636,18 +637,18 @@ public class ServerPane {
                         }
 
                         if (this.version.size > 0) {
-                            this.metricSection("身份",
-                                "版本", this.version, this.mode,
-                                "角色", if (this.role.size > 0) { this.role } else { "—" },
-                                "端口 ${if (this.port.size > 0) { this.port } else { "—" }}",
-                                "运行时长", "${unknownText(this.uptimeSeconds)} s", "uptime_in_seconds",
-                                "操作系统", if (this.os.size > 0) { this.os } else { "—" }, "os")
-                            this.metricSection("内存与命中率",
-                                "已用内存", memoryText(this.usedMemory), "used_memory",
-                                "最大内存", maxMemoryText(this.maxMemory), "maxmemory",
-                                "碎片率", fragText(this.memFragmentation), "mem_fragmentation_ratio",
-                                "命中率", hitRateText(this.hitRate),
-                                "命中 ${unknownText(this.hits)} / 未命中 ${unknownText(this.misses)}")
+                            this.metricSection(tr("overview.identity"),
+                                tr("overview.version"), this.version, this.mode,
+                                tr("overview.role"), if (this.role.size > 0) { this.role } else { "—" },
+                                tf("overview.port", [if (this.port.size > 0) { this.port } else { "—" }]),
+                                tr("overview.uptime"), unknownText(this.uptimeSeconds) + " s", "uptime_in_seconds",
+                                tr("overview.os"), if (this.os.size > 0) { this.os } else { "—" }, "os")
+                            this.metricSection(tr("overview.memHit"),
+                                tr("overview.usedMemory"), memoryText(this.usedMemory), "used_memory",
+                                tr("overview.maxMemory"), maxMemoryText(this.maxMemory), "maxmemory",
+                                tr("overview.fragmentation"), fragText(this.memFragmentation), "mem_fragmentation_ratio",
+                                tr("overview.hitRate"), hitRateText(this.hitRate),
+                                tf("overview.hitsMisses", [unknownText(this.hits), unknownText(this.misses)]))
                             this.trendChart()
                         }
 

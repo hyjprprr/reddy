@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 
 /**
  * 字节转储视图：十六进制每行 16 字节，二进制每行 8 字节。
@@ -49,7 +51,7 @@ public func hexDump(bytes: Array<UInt8>, maxBytes: Int64): String {
         offset += BYTES_PER_LINE
     }
     if (limit < bytes.size) {
-        lines.add("… 已省略 " + (bytes.size - limit).toString() + " 字节")
+        lines.add(tf("fmt.hex.omitted", [(bytes.size - limit).toString()]))
     }
     return joinStrings(lines.toArray(), "\n")
 }
@@ -81,7 +83,7 @@ public func binaryDump(bytes: Array<UInt8>, maxBytes: Int64): String {
         offset += 8
     }
     if (limit < bytes.size) {
-        lines.add("… 已省略 " + (bytes.size - limit).toString() + " 字节")
+        lines.add(tf("fmt.hex.omitted", [(bytes.size - limit).toString()]))
     }
     return joinStrings(lines.toArray(), "\n")
 }
@@ -124,7 +126,7 @@ public func printableDump(bytes: Array<UInt8>, maxBytes: Int64): String {
         offset += BYTES_PER_LINE
     }
     if (limit < bytes.size) {
-        lines.add("… 已省略 " + (bytes.size - limit).toString() + " 字节")
+        lines.add(tf("fmt.hex.omitted", [(bytes.size - limit).toString()]))
     }
     return joinStrings(lines.toArray(), "\n")
 }

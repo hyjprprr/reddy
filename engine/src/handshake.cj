@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.{tr, tf}
 import reddy_engine.core.*
 
 /**
@@ -69,7 +70,7 @@ public class HandshakeResult {
             parts.add("Redis " + this.serverVersion)
         }
         if (this.authenticated) {
-            parts.add("已认证")
+            parts.add(tr("err.handshake.authenticated"))
         }
         parts.add("db" + this.db.toString())
         var text = handshakeJoin(parts.toArray(), " · ")
@@ -87,16 +88,16 @@ public func performHandshake(options: ConnectionOptions, exec: HandshakeExecutor
     var serverVersion = ""
 
     if (options.respMode == RESP2) {
-        notes.add("按配置固定为 RESP2")
+        notes.add(tr("err.handshake.resp2Fixed"))
     } else {
         let hello = exec.execute(options.helloArgs())
         if (isErrorReply(hello)) {
             let message = errorMessageOf(hello)
             if (isNoPasswordSet(message)) {
-                return failResult(ERR_AUTH_FAILED, "服务端未启用密码，但连接配置提供了密码")
+                return failResult(ERR_AUTH_FAILED, tr("err.auth.noPasswordSet"))
             }
             if (isWrongPass(message)) {
-                return failResult(ERR_AUTH_FAILED, "认证失败：" + message)
+                return failResult(ERR_AUTH_FAILED, tf("err.auth.failed", [message]))
             }
             if (isNoAuth(message)) {
                 // 服务端要求先登录才能协商协议：先认证，再重试一次 HELLO
@@ -114,19 +115,19 @@ public func performHandshake(options: ConnectionOptions, exec: HandshakeExecutor
                     let retryMessage = errorMessageOf(retry)
                     if (isNoProto(retryMessage) || isUnknownCommand(retryMessage)) {
                         protocol = RESP2
-                        notes.add("已认证，但该服务端不支持 RESP3")
+                        notes.add(tr("err.handshake.authenticatedNoResp3"))
                     } else {
-                        return failResult(ERR_PROTOCOL, "HELLO 重试失败：" + retryMessage)
+                        return failResult(ERR_PROTOCOL, tf("err.handshake.helloRetryFailed", [retryMessage]))
                     }
                 }
             } else if (isUnknownCommand(message)) {
                 protocol = RESP2
-                notes.add("服务端无 HELLO 命令（低于 6.0），回落 RESP2")
+                notes.add(tr("err.handshake.noHelloFallback"))
             } else if (isNoProto(message)) {
                 protocol = RESP2
-                notes.add("服务端不支持 RESP3，回落 RESP2")
+                notes.add(tr("err.handshake.noResp3Fallback"))
             } else {
-                return failResult(ERR_PROTOCOL, "HELLO 握手失败：" + message)
+                return failResult(ERR_PROTOCOL, tf("err.handshake.helloFailed", [message]))
             }
         } else {
             protocol = RESP3
@@ -137,7 +138,7 @@ public func performHandshake(options: ConnectionOptions, exec: HandshakeExecutor
         }
 
         if (options.respMode == RESP3 && protocol != RESP3) {
-            return failResult(ERR_PROTOCOL, "该服务端不支持 RESP3，但连接配置要求 RESP3")
+            return failResult(ERR_PROTOCOL, tr("err.handshake.resp3Required"))
         }
     }
 
@@ -157,9 +158,9 @@ public func performHandshake(options: ConnectionOptions, exec: HandshakeExecutor
             if (isErrorReply(probe)) {
                 let message = errorMessageOf(probe)
                 if (isNoAuth(message)) {
-                    return failResult(ERR_AUTH_REQUIRED, "该实例要求认证，请填写密码")
+                    return failResult(ERR_AUTH_REQUIRED, tr("err.auth.required"))
                 }
-                return failResult(ERR_PROTOCOL, "连通性校验失败：" + message)
+                return failResult(ERR_PROTOCOL, tf("err.handshake.probeFailed", [message]))
             }
         }
     }
@@ -168,7 +169,7 @@ public func performHandshake(options: ConnectionOptions, exec: HandshakeExecutor
         let selected = exec.execute(["SELECT", options.db.toString()])
         if (isErrorReply(selected)) {
             return failResult(ERR_SELECT_FAILED,
-                "SELECT " + options.db.toString() + " 失败：" + errorMessageOf(selected))
+                tf("err.handshake.selectFailed", [options.db.toString(), errorMessageOf(selected)]))
         }
     }
 
@@ -193,7 +194,7 @@ public func helloArgsWithoutAuth(options: ConnectionOptions): Array<String> {
 
 func authenticate(options: ConnectionOptions, exec: HandshakeExecutor): ?HandshakeFailure {
     if (!options.hasPassword()) {
-        return Some(HandshakeFailure(ERR_AUTH_REQUIRED, "该实例要求认证，请填写密码"))
+        return Some(HandshakeFailure(ERR_AUTH_REQUIRED, tr("err.auth.required")))
     }
     let reply = exec.execute(options.authArgs())
     if (!isErrorReply(reply)) {
@@ -201,9 +202,9 @@ func authenticate(options: ConnectionOptions, exec: HandshakeExecutor): ?Handsha
     }
     let message = errorMessageOf(reply)
     if (isNoPasswordSet(message)) {
-        return Some(HandshakeFailure(ERR_AUTH_FAILED, "服务端未启用密码，但连接配置提供了密码"))
+        return Some(HandshakeFailure(ERR_AUTH_FAILED, tr("err.auth.noPasswordSet")))
     }
-    return Some(HandshakeFailure(ERR_AUTH_FAILED, "认证失败：" + message))
+    return Some(HandshakeFailure(ERR_AUTH_FAILED, tf("err.auth.failed", [message])))
 }
 
 /** 从 `HELLO` 回复里取字段。RESP3 是映射，RESP2 是扁平的键值数组，两种都要认。 */

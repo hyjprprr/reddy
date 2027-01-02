@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 
 /**
  * 窄屏导航栈。
@@ -124,13 +125,13 @@ public class ShellNav {
     /** 面包屑文本，例如「prod-cache › 键 › user:1001」。 */
     public func describe(connName: String): String {
         let parts = ArrayList<String>()
-        parts.add(if (connName.size > 0) { connName } else { "未选择连接" })
+        parts.add(if (connName.size > 0) { connName } else { tr("nav.noConnection") })
         if (this.contains(SCREEN_PUBSUB)) {
-            parts.add("订阅 / 发布")
+            parts.add(tr("nav.pubsubFull"))
             return joinText(parts.toArray(), " › ")
         }
         if (this.contains(SCREEN_KEYS)) {
-            parts.add("键")
+            parts.add(tr("key.tab"))
         }
         if (this.contains(SCREEN_VALUE) && this.selectedKey.size > 0) {
             parts.add(this.selectedKey)

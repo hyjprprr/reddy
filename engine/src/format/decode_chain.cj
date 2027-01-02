@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.text.utf8Decode
 
 /**
@@ -47,13 +49,13 @@ public func stepShortName(id: String): String {
 
 public func stepLabel(id: String): String {
     if (id == F_BASE64) {
-        return "Base64 解码"
+        return tr("fmt.step.base64")
     }
     if (id == F_GZIP) {
-        return "gzip 解压"
+        return tr("fmt.step.gzip")
     }
     if (id == F_ZLIB) {
-        return "zlib 解压"
+        return tr("fmt.step.zlib")
     }
     return id
 }
@@ -68,7 +70,7 @@ func decodeOnce(id: String, bytes: Array<UInt8>, limit: Int64): DecodedBytes {
         }
         out.ok = true
         out.bytes = decoded.bytes
-        out.note = "解码后 " + decoded.bytes.size.toString() + " 字节"
+        out.note = tf("fmt.decoded.bytes", [decoded.bytes.size.toString()])
         return out
     }
     if (id == F_GZIP || id == F_ZLIB) {
@@ -79,11 +81,10 @@ func decodeOnce(id: String, bytes: Array<UInt8>, limit: Int64): DecodedBytes {
         }
         out.ok = true
         out.bytes = inflated.bytes
-        out.note = inflated.compressed.toString() + " → " + inflated.bytes.size.toString() +
-            " 字节，" + inflated.note
+        out.note = inflated.compressed.toString() + " → " + tf("fmt.decoded.tail", [inflated.bytes.size.toString(), inflated.note])
         return out
     }
-    out.error = "未知解码器 " + id
+    out.error = tf("fmt.decoder.unknown", [id])
     return out
 }
 
@@ -101,7 +102,7 @@ public class DecodeChain {
         let result = ChainResult()
         let steps = ArrayList<ChainStep>()
         let failures = ArrayList<ChainFailure>()
-        steps.add(ChainStep("raw", "文本", head))
+        steps.add(ChainStep("raw", tr("value.format.text"), head))
         // 只记录「在当前这层失败过的解码器」：base64 套 base64 是合法链路，
         // 用一个全局 tried 会把第二层直接挡掉
         var tried = ArrayList<String>()
@@ -131,7 +132,7 @@ public class DecodeChain {
                         continue
                     }
                     if (decoded.bytes.size == 0) {
-                        failures.add(ChainFailure(step.id, stepLabel(step.id), "解码结果为空"))
+                        failures.add(ChainFailure(step.id, stepLabel(step.id), tr("fmt.decode.empty")))
                         continue
                     }
                     tried = ArrayList<String>()

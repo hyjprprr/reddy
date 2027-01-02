@@ -1,6 +1,8 @@
 ﻿package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tf
+import reddy_engine.i18n.tr
 
 /**
  * 严格 JSON 解析与树形展开。
@@ -68,21 +70,21 @@ class JsonParser {
         let node = this.parseValue(0)
         this.skipSpace()
         if (this.pos < this.runes.size) {
-            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符后存在多余内容")
+            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符后存在多余内容") // i18n-ignore: tech
         }
         return node
     }
 
     private func parseValue(depth: Int64): JsonNode {
         if (depth > MAX_DEPTH) {
-            throw ParseFailure("嵌套超过 " + MAX_DEPTH.toString() + " 层")
+            throw ParseFailure("嵌套超过 " + MAX_DEPTH.toString() + " 层") // i18n-ignore: tech
         }
         this.nodes += 1
         if (this.nodes > MAX_NODES) {
-            throw ParseFailure("节点数超过 " + MAX_NODES.toString() + "，不再展开")
+            throw ParseFailure("节点数超过 " + MAX_NODES.toString() + "，不再展开") // i18n-ignore: tech
         }
         if (this.pos >= this.runes.size) {
-            throw ParseFailure("内容意外结束")
+            throw ParseFailure("内容意外结束") // i18n-ignore: tech
         }
         let ch = this.runes[this.pos]
         if (ch == r'{') {
@@ -102,7 +104,7 @@ class JsonParser {
         if (ch == r'-' || (ch >= r'0' && ch <= r'9')) {
             return this.parseNumber()
         }
-        throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符无法识别：" + runeText(ch))
+        throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符无法识别：" + runeText(ch)) // i18n-ignore: tech
     }
 
     private func parseObject(depth: Int64): JsonNode {
@@ -120,12 +122,12 @@ class JsonParser {
         while (true) {
             this.skipSpace()
             if (this.peek() != r'"') {
-                throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少带引号的键")
+                throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少带引号的键") // i18n-ignore: tech
             }
             let key = this.parseString()
             this.skipSpace()
             if (this.peek() != r':') {
-                throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少冒号")
+                throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少冒号") // i18n-ignore: tech
             }
             this.pos += 1
             this.skipSpace()
@@ -139,7 +141,7 @@ class JsonParser {
                 this.pos += 1
                 this.skipSpace()
                 if (this.peek() == r'}') {
-                    throw ParseFailure("对象末尾多了一个逗号")
+                    throw ParseFailure("对象末尾多了一个逗号") // i18n-ignore: tech
                 }
                 continue
             }
@@ -147,7 +149,7 @@ class JsonParser {
                 this.pos += 1
                 return node
             }
-            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少逗号或右花括号")
+            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少逗号或右花括号") // i18n-ignore: tech
         }
         throw ParseFailure("unreachable")
     }
@@ -172,7 +174,7 @@ class JsonParser {
                 this.pos += 1
                 this.skipSpace()
                 if (this.peek() == r']') {
-                    throw ParseFailure("数组末尾多了一个逗号")
+                    throw ParseFailure("数组末尾多了一个逗号") // i18n-ignore: tech
                 }
                 continue
             }
@@ -180,7 +182,7 @@ class JsonParser {
                 this.pos += 1
                 return node
             }
-            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少逗号或右方括号")
+            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处缺少逗号或右方括号") // i18n-ignore: tech
         }
         throw ParseFailure("unreachable")
     }
@@ -201,17 +203,17 @@ class JsonParser {
             }
             let code = UInt32(ch)
             if (code < 0x20) {
-                throw ParseFailure("字符串中包含裸控制字符（U+" + hexUpper(Int64(code)) + "）")
+                throw ParseFailure("字符串中包含裸控制字符（U+" + hexUpper(Int64(code)) + "）") // i18n-ignore: tech
             }
             out.add(ch)
             this.pos += 1
         }
-        throw ParseFailure("字符串缺少结束引号")
+        throw ParseFailure("字符串缺少结束引号") // i18n-ignore: tech
     }
 
     private func parseEscape(): Rune {
         if (this.pos >= this.runes.size) {
-            throw ParseFailure("转义序列不完整")
+            throw ParseFailure("转义序列不完整") // i18n-ignore: tech
         }
         let ch = this.runes[this.pos]
         this.pos += 1
@@ -254,19 +256,19 @@ class JsonParser {
             }
             return Rune(UInt32(cp))
         }
-        throw ParseFailure("未知转义 \\" + runeText(ch))
+        throw ParseFailure("未知转义 \\" + runeText(ch)) // i18n-ignore: tech
     }
 
     private func parseHex4(): Int64 {
         if (this.pos + 4 > this.runes.size) {
-            throw ParseFailure("\\u 转义不足 4 位")
+            throw ParseFailure("\\u 转义不足 4 位") // i18n-ignore: tech
         }
         var cp: Int64 = 0
         var i: Int64 = 0
         while (i < 4) {
             let v = hexRuneValue(this.runes[this.pos + i])
             if (v < 0) {
-                throw ParseFailure("\\u 转义含非法十六进制字符")
+                throw ParseFailure("\\u 转义含非法十六进制字符") // i18n-ignore: tech
             }
             cp = cp * 16 + v
             i += 1
@@ -292,7 +294,7 @@ class JsonParser {
             this.pos += 4
             return JsonNode(J_NULL)
         }
-        throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处的字面量非法")
+        throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处的字面量非法") // i18n-ignore: tech
     }
 
     /** 严格数字：禁止 `01`、`+1`、`.5`、`1.`、`NaN`、`Infinity`。 */
@@ -305,19 +307,19 @@ class JsonParser {
             this.pos += 1
             let next = this.peek()
             if (next >= r'0' && next <= r'9') {
-                throw ParseFailure("数字不允许前导零")
+                throw ParseFailure("数字不允许前导零") // i18n-ignore: tech
             }
         } else if (this.peek() >= r'1' && this.peek() <= r'9') {
             while (this.peek() >= r'0' && this.peek() <= r'9') {
                 this.pos += 1
             }
         } else {
-            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处数字非法")
+            throw ParseFailure("第 " + (this.pos + 1).toString() + " 个字符处数字非法") // i18n-ignore: tech
         }
         if (this.peek() == r'.') {
             this.pos += 1
             if (!(this.peek() >= r'0' && this.peek() <= r'9')) {
-                throw ParseFailure("小数点后缺少数字")
+                throw ParseFailure("小数点后缺少数字") // i18n-ignore: tech
             }
             while (this.peek() >= r'0' && this.peek() <= r'9') {
                 this.pos += 1
@@ -329,7 +331,7 @@ class JsonParser {
                 this.pos += 1
             }
             if (!(this.peek() >= r'0' && this.peek() <= r'9')) {
-                throw ParseFailure("指数部分缺少数字")
+                throw ParseFailure("指数部分缺少数字") // i18n-ignore: tech
             }
             while (this.peek() >= r'0' && this.peek() <= r'9') {
                 this.pos += 1
@@ -377,7 +379,7 @@ public func parseJson(text: String): JsonParseResult {
     let result = JsonParseResult()
     let trimmed = trimText(text)
     if (runeCount(trimmed) == 0) {
-        result.error = "内容为空"
+        result.error = "内容为空" // i18n-ignore: tech
         return result
     }
     try {
@@ -446,21 +448,21 @@ func preview(node: JsonNode, width: Int64): String {
 public func flattenJson(root: JsonNode, maxRows: Int64): Array<FormatRow> {
     let rows = ArrayList<FormatRow>()
     if (root.kind != J_OBJECT && root.kind != J_ARRAY) {
-        rows.add(FormatRow("$", 0, "值", preview(root, 200), root.kind))
+        rows.add(FormatRow("$", 0, tr("fmt.json.row.value"), preview(root, 200), root.kind))
         return rows.toArray()
     }
     walkJson(root, "", 0, rows, maxRows)
     if (rows.size >= maxRows) {
-        rows.add(FormatRow("$more", 0, "…", "已达到 " + maxRows.toString() + " 行上限", "note"))
+        rows.add(FormatRow("$more", 0, "…", tf("fmt.json.maxRows", [maxRows.toString()]), "note"))
     }
     return rows.toArray()
 }
 
 func containerLabel(node: JsonNode): String {
     if (node.kind == J_OBJECT) {
-        return "{ " + node.size().toString() + " 个字段 }"
+        return tf("fmt.cell.objectFields", [node.size().toString()])
     }
-    return "[ " + node.size().toString() + " 项 ]"
+    return tf("fmt.cell.arrayItems", [node.size().toString()])
 }
 
 func walkJson(node: JsonNode, path: String, depth: Int64, rows: ArrayList<FormatRow>, maxRows: Int64): Unit {

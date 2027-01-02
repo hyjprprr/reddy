@@ -102,7 +102,7 @@ func decodeBody(body: String, urlSafe: Bool): Base64Result {
         let c2 = valueOf(runes[i + 2], urlSafe)
         let c3 = valueOf(runes[i + 3], urlSafe)
         if (c0 < 0 || c1 < 0 || c2 < 0 || c3 < 0) {
-            result.error = "包含 base64 字母表之外的字符"
+            result.error = "包含 base64 字母表之外的字符" // i18n-ignore: tech
             return result
         }
         let packed = (c0 << 18) | (c1 << 12) | (c2 << 6) | c3
@@ -116,7 +116,7 @@ func decodeBody(body: String, urlSafe: Bool): Base64Result {
         let c0 = valueOf(runes[i], urlSafe)
         let c1 = valueOf(runes[i + 1], urlSafe)
         if (c0 < 0 || c1 < 0) {
-            result.error = "尾部字符非法"
+            result.error = "尾部字符非法" // i18n-ignore: tech
             return result
         }
         out.add(UInt8(((c0 << 2) | (c1 >> 4)) & 0xFF))
@@ -125,13 +125,13 @@ func decodeBody(body: String, urlSafe: Bool): Base64Result {
         let c1 = valueOf(runes[i + 1], urlSafe)
         let c2 = valueOf(runes[i + 2], urlSafe)
         if (c0 < 0 || c1 < 0 || c2 < 0) {
-            result.error = "尾部字符非法"
+            result.error = "尾部字符非法" // i18n-ignore: tech
             return result
         }
         out.add(UInt8(((c0 << 2) | (c1 >> 4)) & 0xFF))
         out.add(UInt8(((c1 << 4) | (c2 >> 2)) & 0xFF))
     } else if (rest == 1) {
-        result.error = "长度不合法"
+        result.error = "长度不合法" // i18n-ignore: tech
         return result
     }
     result.bytes = out.toArray()
@@ -144,7 +144,7 @@ public func base64Decode(text: String): Base64Result {
     let body = stripBase64Space(text)
     if (!isBase64Text(body, false)) {
         let result = Base64Result()
-        result.error = "不是合法的 base64 文本"
+        result.error = "不是合法的 base64 文本" // i18n-ignore: tech
         return result
     }
     return decodeBody(body, false)
@@ -155,7 +155,7 @@ public func base64UrlDecode(text: String): Base64Result {
     let body = stripBase64Space(text)
     if (!isBase64Text(body, true)) {
         let result = Base64Result()
-        result.error = "不是合法的 base64url 文本"
+        result.error = "不是合法的 base64url 文本" // i18n-ignore: tech
         return result
     }
     return decodeBody(body, true)

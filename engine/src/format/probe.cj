@@ -1,6 +1,8 @@
 ﻿package reddy_engine.format
 
 import reddy_engine.text.utf8Decode
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.text.hasInvalidUtf8
 import std.collection.ArrayList
 import std.sort.sort
@@ -80,7 +82,7 @@ public class ProbePipeline {
         var candidates = ArrayList<Candidate>()
         if (bytes.size == 0) {
             let empty = Candidate(F_HEX, "HEX", KIND_FALLBACK, 0.0)
-            empty.note = "值为空"
+            empty.note = tr("fmt.probe.empty")
             candidates.add(empty)
             return candidates.toArray()
         }
@@ -95,12 +97,12 @@ public class ProbePipeline {
         if (magic == M_GZIP || magic == M_ZLIB) {
             let candidate = Candidate(magic, magicLabel(magic), KIND_ENCODED,
                 if (magic == M_GZIP) { 0.99 } else { 0.92 })
-            candidate.note = "魔数 " + hexPreview(bytes, 4)
+            candidate.note = tf("fmt.probe.magic", [hexPreview(bytes, 4)])
             candidate.decoder = true
             candidates.add(candidate)
         } else if (magic == M_PNG || magic == M_JPEG || magic == M_PDF) {
             let candidate = Candidate(magic, magicLabel(magic), KIND_BINARY, 1.0)
-            candidate.note = "魔数 " + hexPreview(bytes, 8) + "，按十六进制查看"
+            candidate.note = tf("fmt.probe.magicHex", [hexPreview(bytes, 8)])
             candidates.add(candidate)
         }
 
@@ -112,18 +114,18 @@ public class ProbePipeline {
 
         if (magic.size == 0) {
             if (binary) {
-                let bin = Candidate(F_BINARY, "二进制", KIND_BINARY, 0.55)
-                bin.note = "含控制字节，未匹配已知魔数"
+                let bin = Candidate(F_BINARY, tr("fmt.view.binary"), KIND_BINARY, 0.55)
+                bin.note = tr("fmt.probe.binaryNote")
                 candidates.add(bin)
             } else {
-                let plain = Candidate(F_TEXT, "文本", KIND_TEXT, 0.5)
-                plain.note = "可打印文本，未匹配结构化格式"
+                let plain = Candidate(F_TEXT, tr("value.format.text"), KIND_TEXT, 0.5)
+                plain.note = tr("fmt.probe.textNote")
                 candidates.add(plain)
             }
         }
 
         let hex = Candidate(F_HEX, "HEX", KIND_FALLBACK, 0.05)
-        hex.note = "按 " + bytes.size.toString() + " 字节展示"
+        hex.note = tf("fmt.probe.showBytes", [bytes.size.toString()])
         candidates.add(hex)
 
         let arr = candidates.toArray()
@@ -143,9 +145,9 @@ public class ProbePipeline {
             if (parsed.ok) {
                 candidate.confidence = 0.98
                 candidate.note = if (parsed.top == J_OBJECT) {
-                    "解析成功，对象 " + parsed.node.size().toString() + " 个字段"
+                    tf("fmt.probe.jsonParsedObj", [parsed.node.size().toString()])
                 } else {
-                    "解析成功，数组 " + parsed.node.size().toString() + " 项"
+                    tf("fmt.probe.jsonParsedArr", [parsed.node.size().toString()])
                 }
                 candidate.bytes = bytes.size
             } else {
@@ -153,16 +155,16 @@ public class ProbePipeline {
                 let j5 = parseJson5(trimmed)
                 if (j5.ok && (j5.top == J_OBJECT || j5.top == J_ARRAY)) {
                     candidate.confidence = 0.97
-                    candidate.note = (if (json5HasComments(trimmed)) { "JSON5（含注释），" } else { "JSON5，" }) +
+                    candidate.note = (if (json5HasComments(trimmed)) { tr("fmt.probe.json5Prefix") } else { tr("fmt.probe.json5PlainPrefix") }) +
                         (if (j5.top == J_OBJECT) {
-                            "对象 " + j5.node.size().toString() + " 个字段"
+                            tf("fmt.json.objectFields", [j5.node.size().toString()])
                         } else {
-                            "数组 " + j5.node.size().toString() + " 项"
+                            tf("fmt.json.arrayItems", [j5.node.size().toString()])
                         })
                     candidate.bytes = bytes.size
                 } else {
                     candidate.confidence = 0.3
-                    candidate.note = (if (truncated) { "头部被截断，" } else { "" }) + "解析失败：" + parsed.error
+                    candidate.note = (if (truncated) { tr("fmt.probe.truncatedHead") } else { "" }) + tf("fmt.probe.parseFailed", [parsed.error])
                 }
             }
             candidates.add(candidate)
@@ -175,10 +177,10 @@ public class ProbePipeline {
             if (unwrappedOpt.isSome()) {
                 let unwrapped = unwrappedOpt.getOrThrow()
                 let candidate = Candidate(F_JSON, "JSON", KIND_STRUCT, 0.96)
-                candidate.note = "JSON 字符串解包，" + (if (unwrapped.top == J_OBJECT) {
-                    "对象 " + unwrapped.node.size().toString() + " 个字段"
+                candidate.note = tr("fmt.probe.jsonStringUnwrap") + (if (unwrapped.top == J_OBJECT) {
+                    tf("fmt.json.objectFields", [unwrapped.node.size().toString()])
                 } else {
-                    "数组 " + unwrapped.node.size().toString() + " 项"
+                    tf("fmt.json.arrayItems", [unwrapped.node.size().toString()])
                 })
                 candidate.bytes = bytes.size
                 candidates.add(candidate)
@@ -190,10 +192,10 @@ public class ProbePipeline {
             let candidate = Candidate(F_XML, "XML", KIND_STRUCT, 0.0)
             if (check.ok) {
                 candidate.confidence = check.confidence
-                candidate.note = "根元素 <" + check.root + ">，" + check.elements.toString() + " 个标签"
+                candidate.note = tf("fmt.probe.xmlRoot", [check.root, check.elements.toString()])
             } else {
                 candidate.confidence = 0.25
-                candidate.note = (if (truncated) { "头部被截断，" } else { "" }) + "结构不完整：" + check.error
+                candidate.note = (if (truncated) { tr("fmt.probe.truncatedHead") } else { "" }) + tf("fmt.probe.incomplete", [check.error])
             }
             candidates.add(candidate)
         }
@@ -208,9 +210,9 @@ public class ProbePipeline {
                     if (parsed.ok && (parsed.top == J_OBJECT || parsed.top == J_ARRAY)) {
                         let candidate = Candidate(F_YAML, "YAML", KIND_STRUCT, 0.9)
                         candidate.note = if (parsed.top == J_OBJECT) {
-                            "解析成功，对象 " + parsed.node.size().toString() + " 个字段"
+                            tf("fmt.probe.jsonParsedObj", [parsed.node.size().toString()])
                         } else {
-                            "解析成功，数组 " + parsed.node.size().toString() + " 项"
+                            tf("fmt.probe.jsonParsedArr", [parsed.node.size().toString()])
                         }
                         candidate.bytes = bytes.size
                         candidates.add(candidate)
@@ -229,13 +231,13 @@ public class ProbePipeline {
 
         if (isUrl(trimmed)) {
             let candidate = Candidate(F_URL, "URL", KIND_TEXT, 0.9)
-            candidate.note = "单行链接，" + runeCount(trimmed).toString() + " 字符"
+            candidate.note = tf("fmt.probe.singleLink", [runeCount(trimmed).toString()])
             candidates.add(candidate)
         }
 
         let stamp = timestampNote(trimmed)
         if (stamp.size > 0) {
-            let candidate = Candidate(F_TIMESTAMP, "时间戳", KIND_TEXT, 0.85)
+            let candidate = Candidate(F_TIMESTAMP, tr("fmt.probe.timestamp"), KIND_TEXT, 0.85)
             candidate.note = stamp
             candidates.add(candidate)
         }
@@ -263,21 +265,20 @@ public class ProbePipeline {
         let innerMagic = magicId(decoded.bytes)
         if (innerMagic.size > 0) {
             candidate.confidence = 0.9
-            candidate.note = "解码后是 " + magicLabel(innerMagic) + "（" +
-                decoded.bytes.size.toString() + " 字节）"
+            candidate.note = tf("fmt.probe.decodedMagic", [magicLabel(innerMagic), decoded.bytes.size.toString()])
             candidates.add(candidate)
             return
         }
         if (!looksBinary(decoded.bytes) && printableRatio(decoded.bytes) >= 0.9) {
             let inner = trimText(utf8Decode(decoded.bytes))
             candidate.confidence = 0.78
-            candidate.note = "解码后为 " + decoded.bytes.size.toString() + " 字节" +
-                (if (inner.startsWith("{") || inner.startsWith("[")) { "，内容像 JSON" } else { "文本" })
+            candidate.note = tf("fmt.probe.decodedBytes", [decoded.bytes.size.toString(),
+                if (inner.startsWith("{") || inner.startsWith("[")) { tr("fmt.probe.looksLikeJson") } else { tr("fmt.probe.decodedText") }])
             candidates.add(candidate)
             return
         }
         candidate.confidence = 0.3
-        candidate.note = "字符集合法，但解码结果不是文本"
+        candidate.note = tr("fmt.probe.notText")
         candidates.add(candidate)
     }
 }
@@ -332,5 +333,5 @@ public func verdictText(candidates: Array<Candidate>): String {
     if (best.kind == KIND_FALLBACK || !best.confident()) {
         return ""
     }
-    return "判定为 " + best.label + "（" + Int64(best.confidence * 100.0 + 0.5).toString() + "%）"
+    return tf("fmt.probe.verdict", [best.label, Int64(best.confidence * 100.0 + 0.5).toString()])
 }

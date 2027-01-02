@@ -1,6 +1,7 @@
 ﻿package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
+import reddy_engine.i18n.{tr, tf}
 import ohos.arkui.state_macro_manage.*
 import ohos.arkui.state_management.AppStorage
 import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, AnimatorResult}
@@ -331,7 +332,7 @@ public class PubSubPane {
                     .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.modePillX, y: 0.0)
                 Row(space: 4.0) {
-                    this.modeTab("频道", "sub")
+                    this.modeTab(tr("pubsub.mode.channel"), "sub")
                     this.modeTab("Stream", "stream")
                 }
             }
@@ -382,9 +383,9 @@ public class PubSubPane {
                     .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.chanPillX, y: 0.0)
                 Row(space: 4.0) {
-                this.channelTab("订阅", "subs")
+                this.channelTab(tr("pubsub.tab.subs"), "subs")
                 this.unreadTab()
-                    this.channelTab("已发布 (${this.pubReceipts.size})", "published")
+                    this.channelTab(tf("pubsub.tab.published", [this.pubReceipts.size.toString()]), "published")
                 }
             }
         }
@@ -396,21 +397,21 @@ public class PubSubPane {
     @Builder
     func subscriptionColumn() {
         Column() {
-            Text("订阅 (${this.labels.size})")
+            Text(tf("pubsub.subs.title", [this.labels.size.toString()]))
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textSecondary)
                 .width(100.percent)
                 .padding(left: 12, right: 12, top: 10, bottom: 6)
 
             Row() {
-                Text(if (this.patternMode) { "模式" } else { "精确" })
+                Text(if (this.patternMode) { tr("pubsub.subs.pattern") } else { tr("pubsub.subs.exact") })
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
                     .padding(left: 8, right: 8, top: 4, bottom: 4)
                     .backgroundColor(UI_TOKENS.accentWash)
                     .borderRadius(8)
                     .onClick({ _ => this.onToggleMode() })
-                TextInput(placeholder: if (this.patternMode) { "模式 sensor:*" } else { "频道名" },
+                TextInput(placeholder: if (this.patternMode) { tr("pubsub.subs.placeholderPattern") } else { tr("pubsub.subs.placeholderChannel") },
                     text: this.channelInput)
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textPrimary)
@@ -439,7 +440,7 @@ public class PubSubPane {
             .padding(left: 12, right: 12, bottom: 8)
             .alignItems(VerticalAlign.Center)
 
-            Text(if (this.status.size > 0) { this.status } else { "未连接订阅" })
+            Text(if (this.status.size > 0) { this.status } else { tr("pubsub.subs.statusIdle") })
                 .fontSize(fsz(10))
                 .fontColor(UI_TOKENS.textSecondary)
                 .width(100.percent)
@@ -455,7 +456,7 @@ public class PubSubPane {
                                     Text(item)
                                         .fontSize(fsz(12))
                                         .fontColor(UI_TOKENS.textPrimary)
-                                    Text(if (this.patternMode) { "模式订阅" } else { "精确频道" })
+                                    Text(if (this.patternMode) { tr("pubsub.subs.patternBadge") } else { tr("pubsub.subs.exactBadge") })
                                         .fontSize(fsz(10))
                                         .fontColor(UI_TOKENS.textTertiary)
                                         .margin(top: 2)
@@ -488,11 +489,11 @@ public class PubSubPane {
     func messageColumn() {
         Column() {
             Row() {
-                Text("消息流 (${this.messages.size})")
+                Text(tf("pubsub.messages.title", [this.messages.size.toString()]))
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textSecondary)
                     .layoutWeight(1)
-                Text(if (this.paused) { "已暂停" } else { "跟随中" })
+                Text(if (this.paused) { tr("pubsub.messages.paused") } else { tr("pubsub.messages.following") })
                     .fontSize(fsz(11))
                     .fontColor(if (this.paused) { UI_TOKENS.warn } else { UI_TOKENS.success })
                     .onClick({ _ => this.onTogglePause() })
@@ -502,7 +503,7 @@ public class PubSubPane {
             .alignItems(VerticalAlign.Center)
 
             Row() {
-                TextInput(placeholder: "按频道或内容过滤", text: this.filterInput)
+                TextInput(placeholder: tr("pubsub.messages.filterPlaceholder"), text: this.filterInput)
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textPrimary)
                     .placeholderColor(UI_TOKENS.textTertiary)
@@ -523,7 +524,7 @@ public class PubSubPane {
             .padding(left: 12, right: 12, bottom: 8)
 
             Text(if (this.paused) {
-                "已暂停展示 · 新增 ${this.pausedCount} 条"
+                tf("pubsub.messages.pausedNotice", [this.pausedCount.toString()])
             } else {
                 this.status
             })
@@ -559,7 +560,7 @@ public class PubSubPane {
     @Builder
     func publishedColumn() {
         Column() {
-            Text("近期发布")
+            Text(tr("pubsub.published.title"))
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textSecondary)
                 .width(100.percent)
@@ -591,7 +592,7 @@ public class PubSubPane {
     @Builder
     func compactPublishBar() {
         Row() {
-            TextInput(placeholder: "频道", text: this.pubChannel)
+            TextInput(placeholder: tr("pubsub.pub.channelPlaceholder"), text: this.pubChannel)
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textPrimary)
                 .height(36)
@@ -607,7 +608,7 @@ public class PubSubPane {
                 .onFocus({ => this.onKeyboardActive(true) })
                 .onBlur({ => this.onKeyboardActive(false) })
                 .onChange({ value => this.onPubChannel(value) })
-            TextInput(placeholder: "消息内容", text: this.pubPayload)
+            TextInput(placeholder: tr("pubsub.pub.payloadPlaceholder"), text: this.pubPayload)
                 .fontSize(fsz(12))
                 .fontColor(UI_TOKENS.textPrimary)
                 .height(36)
@@ -625,7 +626,7 @@ public class PubSubPane {
                 .onBlur({ => this.onKeyboardActive(false) })
                 .onChange({ value => this.onPubPayload(value) })
                 .onSubmit({ _ => this.onPublish() })
-            Button("发布")
+            Button(tr("pubsub.pub.action"))
                 .fontSize(fsz(11))
                 .height(36)
                 .width(60)
@@ -692,8 +693,8 @@ public class PubSubPane {
                     .border(width: 1, color: UI_TOKENS.accentBorder, radius: 15)
                     .offset(x: this.streamPillX, y: 0.0)
                 Row(space: 4.0) {
-                    this.streamTab("时间线", "timeline")
-                    this.streamTab("消费组", "groups")
+                    this.streamTab(tr("stream.tab.timeline"), "timeline")
+                    this.streamTab(tr("stream.tab.groups"), "groups")
                 }
             }
         }
@@ -720,11 +721,11 @@ public class PubSubPane {
             .alignItems(VerticalAlign.Center)
 
             Row() {
-                Text("消费者 ${group.consumers} · pending ${group.pending}")
+                Text(tf("stream.group.consumers", [group.consumers.toString(), group.pending.toString()]))
                     .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.textTertiary)
                     .layoutWeight(1)
-                Text("删除")
+                Text(tr("key.row.delete"))
                     .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.danger)
                     .padding(left: 8)
@@ -744,14 +745,14 @@ public class PubSubPane {
                                         .fontSize(fsz(11))
                                         .fontFamily("HarmonyOS Sans Mono")
                                         .fontColor(UI_TOKENS.textPrimary)
-                                    Text(p.consumer + " · " + p.idleText() + " · " + p.deliveries.toString() + " 次")
+                                    Text(tf("stream.pending.deliveries", [p.consumer, p.idleText(), p.deliveries.toString()]))
                                         .fontSize(fsz(9))
                                         .fontColor(UI_TOKENS.textTertiary)
                                         .margin(top: 2)
                                 }
                                 .layoutWeight(1)
                                 .alignItems(HorizontalAlign.Start)
-                                Text("认领")
+                                Text(tr("stream.pending.claim"))
                                     .fontSize(fsz(11))
                                     .fontColor(UI_TOKENS.warn)
                                     .padding(left: 8)
@@ -788,16 +789,16 @@ public class PubSubPane {
     func groupPanel() {
         Column() {
             Row() {
-                Text("消费组 (${this.groups.size})")
+                Text(tf("stream.groups.title", [this.groups.size.toString()]))
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textSecondary)
                     .layoutWeight(1)
-                Text("刷新")
+                Text(tr("key.refresh"))
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
                     .padding(left: 12)
                     .onClick({ _ => this.onRefreshGroups() })
-                Text(if (this.manageOpen) { "收起" } else { "管理" })
+                Text(if (this.manageOpen) { tr("stream.groups.collapse") } else { tr("stream.groups.manage") })
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.accent)
                     .padding(left: 12)
@@ -819,7 +820,7 @@ public class PubSubPane {
             if (this.manageOpen) {
                 Column() {
                     Row() {
-                        TextInput(placeholder: "新消费组名", text: this.groupInput)
+                        TextInput(placeholder: tr("stream.groups.newName"), text: this.groupInput)
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .placeholderColor(UI_TOKENS.textTertiary)
@@ -835,7 +836,7 @@ public class PubSubPane {
                             .onFocus({ => this.onKeyboardActive(true) })
                             .onBlur({ => this.onKeyboardActive(false) })
                             .onChange({ value => this.onGroupInput(value) })
-                        Text("建组")
+                        Text(tr("stream.groups.create"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
                             .padding(left: 8)
@@ -847,7 +848,7 @@ public class PubSubPane {
                     .alignItems(VerticalAlign.Center)
 
                     Row() {
-                        TextInput(placeholder: "消费者", text: this.consumerInput)
+                        TextInput(placeholder: tr("stream.groups.consumerPlaceholder"), text: this.consumerInput)
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .placeholderColor(UI_TOKENS.textTertiary)
@@ -863,12 +864,12 @@ public class PubSubPane {
                             .onFocus({ => this.onKeyboardActive(true) })
                             .onBlur({ => this.onKeyboardActive(false) })
                             .onChange({ value => this.onConsumerInput(value) })
-                        Text("读新")
+                        Text(tr("stream.groups.readNew"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
                             .padding(left: 8)
                             .onClick({ _ => this.onReadGroup(true) })
-                        Text("读pending")
+                        Text(tr("stream.groups.readPending"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
                             .padding(left: 8)
@@ -887,7 +888,7 @@ public class PubSubPane {
             Scroll() {
                 Column() {
                     if (this.groups.size == 0) {
-                        Text("暂无消费组，点右上「管理」创建")
+                        Text(tr("stream.groups.empty"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.textTertiary)
                             .width(100.percent)
@@ -944,12 +945,12 @@ public class PubSubPane {
         Column() {
             Row() {
                 Column() {
-                    Text(if (this.streamSelected.size > 0) { this.streamSelected } else { "选择 stream key" })
+                    Text(if (this.streamSelected.size > 0) { this.streamSelected } else { tr("stream.picker.select") })
                         .fontSize(fsz(16))
                         .fontColor(if (this.streamSelected.size > 0) { UI_TOKENS.textPrimary } else { UI_TOKENS.accent })
                         .maxLines(1)
                         .textOverflow(TextOverflow.Ellipsis)
-                    Text("${this.streamKeyLabels.size} 个 key")
+                    Text(tf("stream.picker.count", [this.streamKeyLabels.size.toString()]))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .margin(top: 2)
@@ -957,7 +958,7 @@ public class PubSubPane {
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
                 .onClick({ _ => this.openStreamPicker() })
-                Text("切换")
+                Text(tr("stream.picker.switch"))
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.accent)
                     .padding(8)
@@ -970,7 +971,7 @@ public class PubSubPane {
             Text(if (this.streamStatus.size > 0) {
                 this.streamStatus
             } else {
-                "发现 ${this.streamKeyLabels.size} 个 stream key"
+                tf("stream.picker.found", [this.streamKeyLabels.size.toString()])
             })
                 .fontSize(fsz(11))
                 .fontColor(UI_TOKENS.textTertiary)
@@ -982,11 +983,11 @@ public class PubSubPane {
                 this.groupPanel()
             } else {
             Row() {
-                Text("时间线 (${this.streamEntries.size})")
+                Text(tf("stream.timeline.title", [this.streamEntries.size.toString()]))
                     .fontSize(fsz(12))
                     .fontColor(if (this.streamSelected.size > 0) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
                     .layoutWeight(1)
-                Text(if (this.streamCanMore) { "加载更多" } else { "定时跟随" })
+                Text(if (this.streamCanMore) { tr("stream.timeline.more") } else { tr("stream.timeline.follow") })
                     .fontSize(fsz(11))
                     .fontColor(if (this.streamCanMore) { UI_TOKENS.accent } else { UI_TOKENS.textTertiary })
                     .onClick({ _ =>
@@ -1000,7 +1001,7 @@ public class PubSubPane {
             .alignItems(VerticalAlign.Center)
 
             Row() {
-                TextInput(placeholder: "追加字段，例如 f1=v1 f2=v2", text: this.streamFields)
+                TextInput(placeholder: tr("stream.fields.placeholder"), text: this.streamFields)
                     .fontSize(fsz(11))
                     .fontColor(UI_TOKENS.textPrimary)
                     .placeholderColor(UI_TOKENS.textTertiary)
@@ -1044,7 +1045,7 @@ public class PubSubPane {
                     keyGenerator: { item: String, index: Int64 => "se-${index}-${item}" })
                 if (this.streamCanMore) {
                     ListItem() {
-                        Button("加载更多")
+                        Button(tr("stream.timeline.more"))
                             .fontSize(fsz(11))
                             .height(32)
                             .width(100.percent)
@@ -1086,7 +1087,7 @@ public class PubSubPane {
                 }
                 .layoutWeight(1)
                 .alignItems(HorizontalAlign.Start)
-                Button("追加")
+                Button(tr("stream.append"))
                     .fontSize(fsz(11))
                     .height(34)
                     .width(64)
@@ -1157,18 +1158,18 @@ public class PubSubPane {
                     .margin(top: 10)
 
                 Row() {
-                    Text("取消")
+                    Text(tr("common.cancel"))
                         .fontSize(fsz(14))
                         .fontColor(UI_TOKENS.textSecondary)
                         .padding(left: 12, right: 12, top: 8, bottom: 8)
                         .onClick({ _ => this.closeStreamPicker() })
-                    Text("选择 Stream")
+                    Text(tr("stream.picker.title"))
                         .fontSize(fsz(14))
                         .fontWeight(FontWeight.Medium)
                         .fontColor(UI_TOKENS.textPrimary)
                         .layoutWeight(1)
                         .textAlign(TextAlign.Center)
-                    Text("打开")
+                    Text(tr("common.open"))
                         .fontSize(fsz(14))
                         .fontColor(if (this.streamKeyLabels.size > 0) {
                             UI_TOKENS.accent
@@ -1183,7 +1184,7 @@ public class PubSubPane {
                 .alignItems(VerticalAlign.Center)
 
                 if (this.streamKeyLabels.size == 0) {
-                    Text("暂无 stream key")
+                    Text(tr("stream.picker.empty"))
                         .fontSize(fsz(13))
                         .fontColor(UI_TOKENS.textTertiary)
                         .width(100.percent)

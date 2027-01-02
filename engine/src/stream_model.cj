@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import reddy_engine.core.*
 import reddy_engine.core.trimWhitespace
 import std.convert.Parsable
@@ -54,7 +55,7 @@ public class PendingEntry {
 
     public func idleText(): String {
         if (this.idleMs < 0) {
-            return "未知"
+            return tr("stream.unknown")
         }
         if (this.idleMs < 1000) {
             return this.idleMs.toString() + "ms"
@@ -90,7 +91,7 @@ public class ConsumerGroup {
     }
 
     public func lagText(): String {
-        return if (this.lag < 0) { "未知" } else { this.lag.toString() }
+        return if (this.lag < 0) { tr("stream.unknown") } else { this.lag.toString() }
     }
 }
 
@@ -117,17 +118,17 @@ public func xaddCommand(key: String, fields: Array<Array<String>>): Array<String
 /** XADD 输入校验：key 为空或字段不完整时不能下发。 */
 public func validateXadd(key: String, fields: Array<Array<String>>): String {
     if (trimWhitespace(key).size == 0) {
-        return "请填写 stream key"
+        return tr("stream.err.keyRequired")
     }
     if (fields.size == 0) {
-        return "请填写至少一个字段"
+        return tr("stream.err.fieldRequired")
     }
     for (pair in fields) {
         if (pair.size < 2 || trimWhitespace(pair[0]).size == 0) {
-            return "字段名不能为空"
+            return tr("stream.err.fieldNameEmpty")
         }
         if (pair[1].size == 0) {
-            return "字段值不能为空"
+            return tr("stream.err.fieldValueEmpty")
         }
     }
     return ""
@@ -338,7 +339,7 @@ public func xclaimCommand(key: String, group: String, consumer: String,
 }
 
 public func validateConsumerName(name: String): String {
-    return if (trimWhitespace(name).size == 0) { "请填写消费者名称" } else { "" }
+    return if (trimWhitespace(name).size == 0) { tr("stream.err.consumerRequired") } else { "" }
 }
 
 /** 定时轮询拉回的新条目合并进时间线：按 ID 去重，新条目在最前。 */

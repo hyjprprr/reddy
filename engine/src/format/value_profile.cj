@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import reddy_engine.text.utf8Encode
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 
 /**
  * 值编码 / 类型的初步判断（纯函数，无网络、无 UI）。
@@ -22,7 +24,7 @@ public class ValueProfile {
     /** 编码：UTF-8 / Binary。输入本身是字符串，非文本字节即归 Binary。 */
     public var encoding: String = ENC_UTF8
     /** 类型：JSON / Base64 / GZip 等；没有过线结论时为「文本」。ArkTS 侧字段名为 `type`（仓颉关键字，此处改名）。 */
-    public var typeName: String = "文本"
+    public var typeName: String = tr("value.format.text")
     /** 类型类别，UI 据此上色（structured / encoded / binary / text）。 */
     public var typeKind: String = "text"
     /** 字节数，供提示。 */
@@ -50,9 +52,9 @@ public func profileValue(text: String): ValueProfile {
     if (result.encoding == ENC_BINARY) {
         // 输入是字符串，UTF-8 重编码后原始魔数已不可靠；含控制字节就按二进制处理，
         // 不要一边标 Binary 编码、一边又把类型写成「文本」这种自相矛盾的结论。
-        result.typeName = "二进制"
+        result.typeName = tr("fmt.view.binary")
         result.typeKind = "binary"
-        result.note = "含控制字节或不可按文本解读，请切到 Hex / 二进制视图"
+        result.note = tr("fmt.profile.binaryNote")
         return result
     }
     let candidates = valuePipeline.probe(bytes, false)

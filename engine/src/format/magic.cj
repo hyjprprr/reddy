@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import reddy_engine.text.utf8Decode
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import std.collection.ArrayList
 
 /**
@@ -79,21 +81,21 @@ public func magicId(bytes: Array<UInt8>): String {
 
 public func magicLabel(id: String): String {
     if (id == M_GZIP) {
-        return "gzip 压缩数据"
+        return tr("fmt.magic.gzip")
     }
     if (id == M_ZLIB) {
-        return "zlib 压缩数据"
+        return tr("fmt.magic.zlib")
     }
     if (id == M_PNG) {
-        return "PNG 图片"
+        return tr("fmt.magic.png")
     }
     if (id == M_JPEG) {
-        return "JPEG 图片"
+        return tr("fmt.magic.jpeg")
     }
     if (id == M_PDF) {
-        return "PDF 文档"
+        return tr("fmt.magic.pdf")
     }
-    return "二进制"
+    return tr("fmt.view.binary")
 }
 
 /** ISO 8601 风格的时间文本，保留秒即可：毫秒在排查缓存时没有意义。 */
@@ -139,7 +141,7 @@ public func timestampNote(text: String): String {
     if (epochMs < 946684800000 || epochMs > 4102444800000) {
         return ""
     }
-    return formatDate(epochMs) + "（" + (if (digits == 10) { "秒" } else { "毫秒" }) + "级时间戳）"
+    return tf("fmt.magic.timestamp", [formatDate(epochMs), tr(if (digits == 10) { "fmt.time.seconds" } else { "fmt.time.milliseconds" })])
 }
 
 public func isUrl(text: String): Bool {
@@ -211,7 +213,7 @@ public func inspectJwt(text: String): JwtParts {
     parts.valid = true
     parts.header = head
     parts.payload = decodeBase64UrlText(segments[1])
-    parts.note = "头段与载荷可解码，签名为 " + runeCount(segments[2]).toString() + " 字符（未校验）"
+    parts.note = tf("fmt.magic.jwtNote", [runeCount(segments[2]).toString()])
     return parts
 }
 
@@ -273,7 +275,7 @@ public func checkXml(text: String): XmlCheck {
             }
             let textPart = runesToText(runes, pos, next)
             if (stack.size == 0 && runeCount(trimText(textPart)) > 0) {
-                check.error = "根元素之外存在文本内容"
+                check.error = "根元素之外存在文本内容" // i18n-ignore: tech
                 return check
             }
             pos = next
@@ -282,7 +284,7 @@ public func checkXml(text: String): XmlCheck {
         if (runesStartsWithAt(runes, pos, XML_COMMENT_OPEN)) {
             let end = runesIndexOf(runes, XML_COMMENT_CLOSE, pos + 4)
             if (end < 0) {
-                check.error = "注释未闭合"
+                check.error = "注释未闭合" // i18n-ignore: tech
                 return check
             }
             pos = end + 3
@@ -291,7 +293,7 @@ public func checkXml(text: String): XmlCheck {
         if (runesStartsWithAt(runes, pos, XML_CDATA_OPEN)) {
             let end = runesIndexOf(runes, XML_CDATA_CLOSE, pos + 9)
             if (end < 0) {
-                check.error = "CDATA 未闭合"
+                check.error = "CDATA 未闭合" // i18n-ignore: tech
                 return check
             }
             pos = end + 3
@@ -300,7 +302,7 @@ public func checkXml(text: String): XmlCheck {
         if (runesStartsWithAt(runes, pos, XML_DOCTYPE_UPPER) || runesStartsWithAt(runes, pos, XML_DOCTYPE_LOWER)) {
             let end = runeIndexOf(runes, r'>', pos)
             if (end < 0) {
-                check.error = "DOCTYPE 未闭合"
+                check.error = "DOCTYPE 未闭合" // i18n-ignore: tech
                 return check
             }
             pos = end + 1
@@ -309,7 +311,7 @@ public func checkXml(text: String): XmlCheck {
         if (runesStartsWithAt(runes, pos, XML_PI_OPEN)) {
             let end = runesIndexOf(runes, XML_PI_CLOSE, pos + 2)
             if (end < 0) {
-                check.error = "处理指令未闭合"
+                check.error = "处理指令未闭合" // i18n-ignore: tech
                 return check
             }
             if (pos == 0) {
@@ -321,12 +323,12 @@ public func checkXml(text: String): XmlCheck {
         if (runesStartsWithAt(runes, pos, XML_CLOSE_OPEN)) {
             let end = runeIndexOf(runes, r'>', pos + 2)
             if (end < 0) {
-                check.error = "结束标签未闭合"
+                check.error = "结束标签未闭合" // i18n-ignore: tech
                 return check
             }
             let name = trimText(runesToText(runes, pos + 2, end))
             if (stack.size == 0 || stack[stack.size - 1] != name) {
-                check.error = "结束标签 </" + name + "> 与开始标签不匹配"
+                check.error = "结束标签 </" + name + "> 与开始标签不匹配" // i18n-ignore: tech
                 return check
             }
             stack.remove(at: stack.size - 1)
@@ -335,7 +337,7 @@ public func checkXml(text: String): XmlCheck {
         }
         let end = runeIndexOf(runes, r'>', pos + 1)
         if (end < 0) {
-            check.error = "开始标签未闭合"
+            check.error = "开始标签未闭合" // i18n-ignore: tech
             return check
         }
         var body = runesToText(runes, pos + 1, end)
@@ -348,7 +350,7 @@ public func checkXml(text: String): XmlCheck {
         let nameEnd = nameEndOf(body)
         let name = runesToText(bodyRunes, 0, nameEnd)
         if (runeCount(name) == 0) {
-            check.error = "标签名为空"
+            check.error = "标签名为空" // i18n-ignore: tech
             return check
         }
         elements += 1
@@ -364,11 +366,11 @@ public func checkXml(text: String): XmlCheck {
         pos = end + 1
     }
     if (stack.size > 0) {
-        check.error = "标签 <" + stack[stack.size - 1] + "> 未闭合"
+        check.error = "标签 <" + stack[stack.size - 1] + "> 未闭合" // i18n-ignore: tech
         return check
     }
     if (roots != 1) {
-        check.error = if (roots == 0) { "没有根元素" } else { "存在多个根元素" }
+        check.error = if (roots == 0) { "没有根元素" } else { "存在多个根元素" } // i18n-ignore: tech
         return check
     }
     check.ok = true

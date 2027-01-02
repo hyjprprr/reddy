@@ -1,6 +1,7 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tf
 import std.unittest.*
 import std.unittest.testmacro.*
 
@@ -188,7 +189,7 @@ func testConfirmStrategies(): Unit {
 func testConfirmScopeText(): Unit {
     @Expect(confirmScope(["FLUSHDB"], 2, 42).contains("db2"), true)
     @Expect(confirmScope(["FLUSHDB"], 2, 42).contains("42"), true)
-    @Expect(confirmScope(["FLUSHALL"], 0, 42).contains("全部逻辑库"), true)
+    @Expect(confirmScope(["FLUSHALL"], 0, 42), tf("cmd.scope.allDbs", ["42"]))
     @Expect(confirmScope(["SHUTDOWN"], 0, 0).contains("其他使用者"), true)
     @Expect(commandName(["  flushdb  "]), "FLUSHDB")
 }

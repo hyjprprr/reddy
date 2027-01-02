@@ -2,6 +2,7 @@ package ohos_app_cangjie_entry.ui
 
 import kit.ArkUI.*
 import ohos.arkui.state_macro_manage.*
+import reddy_engine.i18n.tr
 import std.collection.ArrayList
 
 /**
@@ -19,7 +20,7 @@ public class ConnSidebar {
 
     func build() {
         Column() {
-            Text("连接")
+            Text(tr("conn.list.title"))
                 .fontSize(fsz(13))
                 .fontColor(UI_TOKENS.textSecondary)
                 .margin(bottom: 8)

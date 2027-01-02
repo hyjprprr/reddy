@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 
 /**
  * 数据模型层骨架：W3 起承载类型判定、分页读值、写回与键元信息。
@@ -203,7 +204,7 @@ public class WriteOutcome {
     public static func blockedByReadOnly(): WriteOutcome {
         let outcome = WriteOutcome()
         outcome.blocked = true
-        outcome.message = "当前会话为只读模式，写操作未发送"
+        outcome.message = tr("err.write.sessionReadOnly")
         return outcome
     }
 }

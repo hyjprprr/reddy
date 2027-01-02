@@ -93,7 +93,7 @@ func refreshWindowInsets(win: Window): Unit {
         top = pxToVpValue(win.getWindowAvoidArea(AvoidAreaType.TypeSystem).topRect.height)
         bottom = pxToVpValue(win.getWindowAvoidArea(AvoidAreaType.TypeNavigationIndicator).bottomRect.height)
     } catch (err: Exception) {
-        Hilog.warn(1, "ReddyCJ", "避让区读取失败 ${err}")
+        Hilog.warn(1, "ReddyCJ", "避让区读取失败 ${err}") // i18n-ignore: log
     }
     if (top < 0) {
         top = 0
@@ -137,7 +137,7 @@ func applyStatusBarContent(dark: Bool, bgColor: Int64): Unit {
                 bar.statusBarContentColor = if (dark) { "#FFFFFFFF" } else { "#FF000000" }
                 win.setWindowSystemBarProperties(bar)
             } catch (err: Exception) {
-                Hilog.warn(1, "ReddyCJ", "状态栏颜色设置失败 ${err}")
+                Hilog.warn(1, "ReddyCJ", "状态栏颜色设置失败 ${err}") // i18n-ignore: log
             }
         case None => ()
     }
@@ -167,7 +167,7 @@ func setupWindowAvoid(): Unit {
                 win.on(WindowCallbackType.KeyboardHeightChange, KeyboardHeightObserver(win))
                 refreshWindowInsets(win)
             } catch (err: Exception) {
-                Hilog.warn(1, "ReddyCJ", "窗口避让初始化失败 ${err}")
+                Hilog.warn(1, "ReddyCJ", "窗口避让初始化失败 ${err}") // i18n-ignore: log
             }
         case None => ()
     }

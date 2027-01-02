@@ -1,6 +1,7 @@
 package reddy_engine
 
 import reddy_engine.core.RespValue
+import reddy_engine.i18n.{tr, tf}
 
 /** 只暴露写命令需要的执行能力。 */
 public interface CommandExecutor {
@@ -31,14 +32,13 @@ public class ValueWriter {
 
     public func apply(handler: ValueHandler, op: WriteOp, executor: CommandExecutor): WriteOutcome {
         if (this.readOnly) {
-            let blocked = WriteOutcome.fail("只读模式：写操作未发送")
+            let blocked = WriteOutcome.fail(tr("err.write.readOnly"))
             blocked.blocked = true
             return blocked
         }
         let commands = handler.writePlan(op)
         if (commands.size == 0) {
-            let unsupported = WriteOutcome.fail("当前视图不支持该操作：" +
-                op.kind + "（类型 " + handler.id() + "）")
+            let unsupported = WriteOutcome.fail(tf("err.write.unsupported", [op.kind, handler.id()]))
             unsupported.unsupported = true
             return unsupported
         }
@@ -57,27 +57,27 @@ public class ValueWriter {
 /** 成功后给界面的提示。只描述发生了什么，不描述「已保存」这类需要落库凭据的说法。 */
 public func effectOf(op: WriteOp): String {
     if (op.kind == W_SET) {
-        return "已写入 " + op.key
+        return tf("err.write.effect.set", [op.key])
     }
     if (op.kind == W_ADD) {
-        return "已新增"
+        return tr("err.write.effect.add")
     }
     if (op.kind == W_UPDATE) {
-        return "已更新"
+        return tr("err.write.effect.update")
     }
     if (op.kind == W_REMOVE) {
-        return "已删除"
+        return tr("err.write.effect.remove")
     }
     if (op.kind == W_INCR) {
-        return "已按增量更新分值，行需按新分值重排"
+        return tr("err.write.effect.incr")
     }
     if (op.kind == W_TRIM) {
-        return "已裁剪区间"
+        return tr("err.write.effect.trim")
     }
     if (op.kind == W_TTL) {
-        return if (op.ttlSeconds > 0) { "已设置过期时间 " + op.ttlSeconds.toString() + " 秒" } else { "已移除过期时间" }
+        return if (op.ttlSeconds > 0) { tf("err.write.effect.ttlSet", [op.ttlSeconds.toString()]) } else { tr("err.write.effect.ttlRemove") }
     }
-    return "已执行"
+    return tr("err.write.effect.done")
 }
 
 /**
@@ -94,10 +94,10 @@ public func replyProblem(reply: RespValue): String {
  */
 public func guardWrite(readOnly: Bool, handlerId: String, op: WriteOp): String {
     if (readOnly) {
-        return "只读模式：写操作未发送"
+        return tr("err.write.readOnly")
     }
     if (handlerId == T_UNKNOWN && op.kind != W_TTL) {
-        return "未知类型仅支持修改过期时间"
+        return tr("err.write.unknownType")
     }
     return ""
 }

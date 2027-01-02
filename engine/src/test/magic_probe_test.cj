@@ -1,6 +1,8 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.core.*
 import reddy_engine.format.*
 import std.unittest.*
@@ -25,7 +27,7 @@ func testMagicIds(): Unit {
     @Expect(magicId(utf8Encode("hello")), "")
     @Expect(magicLabel(M_GZIP), "gzip 压缩数据")
     @Expect(magicLabel(M_PNG), "PNG 图片")
-    @Expect(magicLabel(""), "二进制")
+    @Expect(magicLabel(""), tr("fmt.view.binary"))
 }
 
 @Test
@@ -228,11 +230,11 @@ func testProfileValueBasics(): Unit {
 
     let plain = profileValue("hello")
     @Expect(plain.encoding, ENC_UTF8)
-    @Expect(plain.typeName, "文本")
+    @Expect(plain.typeName, tr("value.format.text"))
     @Expect(plain.typeKind, KIND_TEXT)
 
     // 5 位数字不是时间戳，默认按文本
-    @Expect(profileValue("10000").typeName, "文本")
+    @Expect(profileValue("10000").typeName, tr("value.format.text"))
 
     let b64 = profileValue(base64Encode(utf8Encode("data to be encoded"), true))
     @Expect(b64.typeName, "Base64")
@@ -242,5 +244,5 @@ func testProfileValueBasics(): Unit {
     let binaryRunes: Array<Rune> = [Rune(UInt32(0x1F)), Rune(UInt32(0x8B)), Rune(UInt32(0)), Rune(UInt32(1))]
     let binary = profileValue(String(binaryRunes))
     @Expect(binary.encoding, ENC_BINARY)
-    @Expect(binary.typeName != "文本", true)
+    @Expect(binary.typeName != tr("value.format.text"), true)
 }

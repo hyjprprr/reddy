@@ -1,8 +1,10 @@
-﻿# Reddy
+﻿[English](README.en.md) | **简体中文** | [繁體中文](README.zh-Hant.md) | [日本語](README.ja.md) | [한국어](README.ko.md)
+
+# Reddy
 
 Reddy 是一款基于 **HarmonyOS NEXT** 的 Redis 图形化客户端，面向手机、平板与 2in1 设备。应用把 Redis 的连接管理、键浏览、值编辑、命令控制台与服务器观测整合到一套自适应界面里；界面与业务逻辑均由仓颉（Cangjie）实现，UI 通过仓颉 ArkUI 绑定直接渲染，连接、键浏览、值读写、终端、发布订阅与服务器概览等能力基于 `redis-sdk`，TLS 由仓颉 `stdx` + OpenSSL 提供。
 
-> 当前版本：`2.0.0`（release） · 许可证：MIT License
+> 当前版本：`2.0.1`（release） · 许可证：MIT License
 
 ## 功能特性
 
@@ -16,6 +18,7 @@ Reddy 是一款基于 **HarmonyOS NEXT** 的 Redis 图形化客户端，面向�
 - **服务器概览**：INFO 分组、Keyspace 统计、趋势采样与集群节点视图。
 - **设置与诊断**：只读模式、危险操作确认策略、显示偏好、阈值与刷新默认值、配置导入导出、凭据清理；自检压测与应用日志查看。
 - **多端适配**：手机 / 平板 / 2in1 三档断点布局，浅色 / 深色 / 跟随系统主题，键盘与指针适配，智感握姿（需授权）。
+- **多语言界面**：设置页可切换简体中文、繁体中文、日文、韩文、英文，默认「跟随系统」；系统语言不在支持范围内时回退英文。界面文案与引擎错误/状态提示随语言即时切换，日志正文与自检技术明细保留生成时原文。
 - **反馈与关于**：跳转 GitHub Issues；关于页展示版本、构建信息、授权与第三方依赖澄清。
 
 ## 技术栈
@@ -43,12 +46,14 @@ reddy/
 │   ├── cjpm.toml             模块依赖（engine 与 entry/logic）
 │   └── oh-package.json5      模块级依赖
 ├── engine/src/               仓颉纯逻辑引擎（连接、格式化、数据、外壳与宿主端口）
+│   └── i18n/                 由 JSON 生成的五语仓颉文案表与 tr/tf 核心
+├── i18n/                     五语文案 JSON 源、术语表与扫描基线
 ├── third_party/              redis-sdk / hyperion 源码与 stdx 预编译件
-├── tools/                    构建部署与验证脚本
+├── tools/                    构建部署与验证脚本（含 i18n-check.mjs 文案门禁）
 ├── docs/                     开发指南、走查记录与参考资料
 ├── oh-package.json5          应用级依赖（ohpm）
 ├── build-profile.json5       产品与模块构建配置
-└── README.md
+└── README*.md                多语言项目说明（点击顶部链接切换语言）
 ```
 
 ## 安装与构建
@@ -83,9 +88,10 @@ TLS 连接使用系统信任链；连接表单开启 TLS 后可「选择文件�
 ```bash
 powershell -File tools/cj-test.ps1
 powershell -File tools/cj-lint.ps1
+node tools/i18n-check.mjs --check        # 五语目录、生成表与硬编码中文门禁
 ```
 
-真机集成测试、集群 / 哨兵环境搭建与设备走查命令见 [开发指南](docs/development.md#验证)。
+真机集成测试、集群 / 哨兵环境搭建、国际化文案目录与设备走查命令见 [开发指南](docs/development.md#验证)。
 
 ## 第三方依赖
 

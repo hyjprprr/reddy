@@ -2,6 +2,7 @@ package reddy_engine.test
 
 import reddy_engine.*
 import reddy_engine.core.*
+import reddy_engine.i18n.{tr, tf}
 import std.collection.ArrayList
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -49,7 +50,7 @@ func testConsoleRunSelectAddsSwitchNote(): Unit {
     let result = consoleRun("SELECT 3", { args: Array<String> => executor.execute(args) }, false)
     @Expect(result.ok, true)
     @Expect(result.lines[result.lines.size - 1].kind, "note")
-    @Expect(result.lines[result.lines.size - 1].text, "已切换到 db3")
+    @Expect(result.lines[result.lines.size - 1].text, tf("console.switchedDb", ["3"]))
 }
 
 @Test

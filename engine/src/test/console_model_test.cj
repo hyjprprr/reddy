@@ -2,6 +2,7 @@ package reddy_engine.test
 
 import reddy_engine.*
 import reddy_engine.core.*
+import reddy_engine.i18n.{tr, tf}
 import std.collection.ArrayList
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -82,7 +83,7 @@ func testReplyLinesTruncatesLargeArray(): Unit {
     }
     let lines = replyLines(RespArray(many.toArray()), 0)
     @Expect(lines.size, 202)
-    @Expect(lines[lines.size - 1].text.contains("已省略 5 项"), true)
+    @Expect(lines[lines.size - 1].text.contains(tf("console.omitted", ["5"])), true)
 }
 
 @Test

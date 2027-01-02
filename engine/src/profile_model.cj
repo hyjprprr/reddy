@@ -1,6 +1,8 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import std.collection.HashMap
 import std.convert.Parsable
 import std.time.DateTime
@@ -89,7 +91,7 @@ public class ParsedProfiles {
     public init() {}
 }
 
-public let UNGROUPED: String = "未分组"
+public let UNGROUPED: String = tr("profile.ungrouped")
 public let MAX_PROFILE_NAME: Int64 = 80
 public let MAX_PROFILE_GROUP: Int64 = 40
 public let PROFILE_TOPOLOGIES: Array<String> = ["standalone", "sentinel", "cluster"]
@@ -316,7 +318,7 @@ public func parseProfiles(raw: String): ParsedProfiles {
     }
     let parsed = parseJson(raw)
     if (!parsed.ok || parsed.node.kind != J_OBJECT) {
-        result.problem = "已保存的连接配置无法解析，已忽略"
+        result.problem = tr("profile.badSaved")
         return result
     }
     let doc = parsed.node
@@ -327,7 +329,7 @@ public func parseProfiles(raw: String): ParsedProfiles {
                 for (item in node.children) {
                     match (toProfile(item)) {
                         case Some(profile) => result.profiles.add(profile)
-                        case None => result.problem = "部分连接配置不完整，已跳过"
+                        case None => result.problem = tr("profile.partial")
                     }
                 }
             }

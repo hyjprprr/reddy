@@ -1,5 +1,7 @@
 package reddy_engine
 
+import reddy_engine.i18n.tr
+
 /**
  * 主题与字号档位的纯逻辑：三档解析、跟系统深色组合、非法值回落。
  * 落盘与 setColorMode 仍由宿主负责，这里只回答「该用哪档」。
@@ -35,12 +37,12 @@ public func resolveDark(mode: String, systemDark: Bool): Bool {
 public func themeModeLabel(mode: String): String {
     let safe = normalizeThemeMode(mode)
     if (safe == THEME_LIGHT) {
-        return "浅色"
+        return tr("settings.general.theme.light")
     }
     if (safe == THEME_DARK) {
-        return "深色"
+        return tr("settings.general.theme.dark")
     }
-    return "跟随系统"
+    return tr("settings.general.theme.system")
 }
 
 /** 点一下顶栏按钮：跟随系统 → 浅色 → 深色 → 跟随系统。 */

@@ -1,5 +1,7 @@
 package ohos_app_cangjie_entry.ffi
 
+import reddy_engine.i18n.{tr, tf}
+
 /*
  * 系统剪贴板封装：仓颉 SDK 26.0 未提供 ohos.pasteboard 绑定，
  * 这里直接桥接 native C API（libpasteboard + libudmf），
@@ -25,11 +27,11 @@ foreign func OH_UdsPlainText_SetContent(pThis: CPointer<Unit>, content: CString)
 /** 复制纯文本到系统剪贴板；返回空串表示成功，否则返回可读失败原因。 */
 public func copyPlainText(text: String): String {
     if (text.size == 0) {
-        return "没有可复制的内容"
+        return tr("ui.clipboard.empty")
     }
     let uds = unsafe { OH_UdsPlainText_Create() }
     if (uds.isNull()) {
-        return "剪贴板对象创建失败"
+        return tr("ui.clipboard.createFailed")
     }
     var record: ?CPointer<Unit> = None
     var data: ?CPointer<Unit> = None
@@ -39,35 +41,35 @@ public func copyPlainText(text: String): String {
         try (res = ctext.asResource()) {
             let setTextCode = unsafe { OH_UdsPlainText_SetContent(uds, res.value) }
             if (setTextCode != 0) {
-                return "文本写入失败（${setTextCode}）"
+                return tf("ui.clipboard.textWriteFailed", [setTextCode.toString()])
             }
         }
         let rec = unsafe { OH_UdmfRecord_Create() }
         if (rec.isNull()) {
-            return "记录创建失败"
+            return tr("ui.clipboard.recordCreateFailed")
         }
         record = Some(rec)
         let addTextCode = unsafe { OH_UdmfRecord_AddPlainText(rec, uds) }
         if (addTextCode != 0) {
-            return "纯文本记录写入失败（${addTextCode}）"
+            return tf("ui.clipboard.recordWriteFailed", [addTextCode.toString()])
         }
         let payload = unsafe { OH_UdmfData_Create() }
         if (payload.isNull()) {
-            return "数据结构创建失败"
+            return tr("ui.clipboard.structCreateFailed")
         }
         data = Some(payload)
         let addRecordCode = unsafe { OH_UdmfData_AddRecord(payload, rec) }
         if (addRecordCode != 0) {
-            return "记录挂载失败（${addRecordCode}）"
+            return tf("ui.clipboard.recordAttachFailed", [addRecordCode.toString()])
         }
         let pb = unsafe { OH_Pasteboard_Create() }
         if (pb.isNull()) {
-            return "剪贴板服务不可用"
+            return tr("ui.clipboard.serviceUnavailable")
         }
         pasteboard = Some(pb)
         let setDataCode = unsafe { OH_Pasteboard_SetData(pb, payload) }
         if (setDataCode != 0) {
-            return "写入系统剪贴板失败（${setDataCode}）"
+            return tf("ui.clipboard.setDataFailed", [setDataCode.toString()])
         }
         return ""
     } finally {

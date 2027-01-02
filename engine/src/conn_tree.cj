@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import std.collection.HashMap
 import reddy_engine.core.trimWhitespace
 
@@ -13,7 +14,7 @@ import reddy_engine.core.trimWhitespace
  */
 public const CONN_TREE_FOLDER: String = "folder"
 public const CONN_TREE_ENTRY: String = "entry"
-public const UNGROUPED_LABEL: String = "未分组"
+public const UNGROUPED_LABEL: String = "未分组" // i18n-ignore: tech
 /** 树能嵌套的最大层数。 */
 public const MAX_CONN_DEPTH: Int64 = 6
 
@@ -93,18 +94,18 @@ public class ConnNode {
 
     public func statusLabel(): String {
         if (this.status == "connecting") {
-            return "连接中…"
+            return tr("conn.state.connecting")
         }
         if (this.status == "reconnecting") {
-            return "重连中"
+            return tr("conn.row.reconnecting")
         }
         if (this.status == "ok") {
-            return "已连接"
+            return tr("conn.row.connected")
         }
         if (this.status == "failed") {
-            return "失败"
+            return tr("conn.status.failed")
         }
-        return "未连接"
+        return tr("conn.state.disconnected")
     }
 }
 

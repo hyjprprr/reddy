@@ -1,6 +1,7 @@
 package reddy_engine
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
 import reddy_engine.format.base64Decode
 import reddy_engine.format.stripBase64Space
 
@@ -167,34 +168,34 @@ public func inspectCertificatePem(text: String): CertInspection {
     let result = CertInspection()
     let trimmed = text.trimAscii()
     if (trimmed.size == 0) {
-        result.error = "CA 证书为空"
+        result.error = tr("err.cert.empty")
         return result
     }
     let normalized = normalizePem(trimmed)
     let blocks = normalized.split(PEM_CERT_BEGIN)
     result.certCount = blocks.size - 1
     if (result.certCount <= 0) {
-        result.error = "缺少 -----BEGIN CERTIFICATE----- 标记"
+        result.error = tr("err.cert.noBegin")
         return result
     }
     let afterBegin = blocks[1]
     let bodyParts = afterBegin.split(PEM_CERT_END)
     if (bodyParts.size < 2) {
-        result.error = "缺少 -----END CERTIFICATE----- 标记"
+        result.error = tr("err.cert.noEnd")
         return result
     }
     let body = stripBase64Space(bodyParts[0])
     if (body.size == 0) {
-        result.error = "证书内容为空"
+        result.error = tr("err.cert.bodyEmpty")
         return result
     }
     let decoded = base64Decode(body)
     if (!decoded.ok) {
-        result.error = "证书 Base64 解码失败"
+        result.error = tr("err.cert.base64")
         return result
     }
     if (decoded.bytes.size < 32) {
-        result.error = "证书 DER 长度异常"
+        result.error = tr("err.cert.derLength")
         return result
     }
     result.derBytes = Int64(decoded.bytes.size)

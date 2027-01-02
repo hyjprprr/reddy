@@ -7,7 +7,8 @@ import ohos.arkui.ui_context.{AnimatorDirection, AnimatorFill, AnimatorOptions, 
 import std.collection.ArrayList
 import ohos.device_info.DeviceInfo
 import ohos_app_cangjie_entry.ffi.copyPlainText
-import reddy_engine.{ACT_BACK, ACT_REFRESH, ACT_SEARCH, ACT_TERMINAL, breakpointLabel, breakpointOf, shortcutHint}
+import reddy_engine.{ACT_BACK, ACT_REFRESH, ACT_SEARCH, ACT_TERMINAL, KEY_LANGUAGE, breakpointLabel, breakpointOf, shortcutHint}
+import reddy_engine.i18n.*
 
 let SETTINGS_ISSUE_URL: String = "https://github.com/hyjprprr/reddy/issues"
 let SETTINGS_ISSUE_HINT: String = "github.com/hyjprprr/reddy/issues"
@@ -40,24 +41,24 @@ func logLevelColor(level: String): Int64 {
 }
 
 func settingsInfoText(value: String): String {
-    return if (value.size > 0) { value } else { "未注入" }
+    return if (value.size > 0) { value } else { tr("settings.info.notInjected") }
 }
 
 func deviceModelText(): String {
     try {
         let model = DeviceInfo.productModel
-        return if (model.size > 0) { model } else { "未知设备" }
+        return if (model.size > 0) { model } else { tr("settings.info.unknownDevice") }
     } catch (err: Exception) {
-        return "未知设备"
+        return tr("settings.info.unknownDevice")
     }
 }
 
 func deviceOsText(): String {
     try {
         let version = DeviceInfo.displayVersion
-        return if (version.size > 0) { version } else { "未知版本" }
+        return if (version.size > 0) { version } else { tr("settings.info.unknownVersion") }
     } catch (err: Exception) {
-        return "未知版本"
+        return tr("settings.info.unknownVersion")
     }
 }
 
@@ -65,31 +66,31 @@ func deviceSdkText(): String {
     try {
         return DeviceInfo.sdkApiVersion.toString()
     } catch (err: Exception) {
-        return "未注入"
+        return tr("settings.info.notInjected")
     }
 }
 
 func deviceKindText(): String {
     try {
         let kind = DeviceInfo.deviceType
-        return if (kind.size > 0) { kind } else { "未知设备" }
+        return if (kind.size > 0) { kind } else { tr("settings.info.unknownDevice") }
     } catch (err: Exception) {
-        return "未知设备"
+        return tr("settings.info.unknownDevice")
     }
 }
 
 func shortcutActionLabel(action: String): String {
     if (action == ACT_TERMINAL) {
-        return "切换到终端"
+        return tr("settings.shortcut.terminal")
     }
     if (action == ACT_SEARCH) {
-        return "进入当前连接的键列表"
+        return tr("settings.shortcut.search")
     }
     if (action == ACT_REFRESH) {
-        return "刷新键列表"
+        return tr("settings.shortcut.refresh")
     }
     if (action == ACT_BACK) {
-        return "返回 / 关闭浮层"
+        return tr("settings.shortcut.back")
     }
     return action
 }
@@ -104,6 +105,10 @@ public class SettingsPane {
     var themeVersion: Int64
     @Prop
     var themeMode: String
+    @Prop
+    var language: String
+    @Prop
+    var effectiveLanguage: String
     @Prop
     var monoFont: String
     @Prop
@@ -421,16 +426,16 @@ public class SettingsPane {
     }
 
     private func copyDiagnostics(): Unit {
-        var text = "Reddy 诊断信息\n"
-        text += "版本：" + settingsInfoText(this.appVersion) + "\n"
-        text += "构建时间：" + settingsInfoText(this.buildTime) + "\n"
-        text += "构建标识：" + settingsInfoText(this.buildId) + "\n"
-        text += "目标 API：" + settingsInfoText(this.targetApi) + "\n"
-        text += "设备：" + deviceModelText() + "\n"
-        text += "系统版本：" + deviceOsText() + "\n"
+        var text = "Reddy 诊断信息\n" // i18n-ignore: tech
+        text += "版本：" + settingsInfoText(this.appVersion) + "\n" // i18n-ignore: tech
+        text += "构建时间：" + settingsInfoText(this.buildTime) + "\n" // i18n-ignore: tech
+        text += "构建标识：" + settingsInfoText(this.buildId) + "\n" // i18n-ignore: tech
+        text += "目标 API：" + settingsInfoText(this.targetApi) + "\n" // i18n-ignore: tech
+        text += "设备：" + deviceModelText() + "\n" // i18n-ignore: tech
+        text += "系统版本：" + deviceOsText() + "\n" // i18n-ignore: tech
         text += "SDK API：" + deviceSdkText() + "\n"
         if (this.logRows.size > 0) {
-            text += "最近日志：\n"
+            text += "最近日志：\n" // i18n-ignore: tech
             var i: Int64 = 0
             while (i < this.logRows.size && i < 20) {
                 let row = this.logRows[i]
@@ -440,9 +445,9 @@ public class SettingsPane {
         }
         let failure = copyPlainText(text)
         let message = if (failure.size == 0) {
-            "诊断信息已复制（主机已打码、凭据已替换）"
+            tr("diag.copyDone")
         } else {
-            "诊断信息复制失败：" + failure
+            tf("diag.copyFailed", [failure])
         }
         getUIContext().getPromptAction().showToast(ShowToastOptions(message: message, duration: 1500))
     }
@@ -582,7 +587,7 @@ public class SettingsPane {
                     .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.textTertiary)
                 if (item.comments > 0) {
-                    Text("  ·  " + item.comments.toString() + " 条评论")
+                    Text(tf("feedback.comments", [item.comments.toString()]))
                         .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.textTertiary)
                 }
@@ -678,11 +683,11 @@ public class SettingsPane {
                         .border(width: 1, color: UI_TOKENS.accentBorder, radius: 8)
                         .offset(x: 0.0, y: this.sectPillY)
                     Column(space: 4) {
-                        this.sectionItem("常规", "general")
-                        this.sectionItem("诊断", "diag")
-                        this.sectionItem("日志", "logs")
-                        this.sectionItem("反馈", "feedback")
-                        this.sectionItem("关于", "about")
+                        this.sectionItem(tr("settings.section.general"), "general")
+                        this.sectionItem(tr("settings.section.diag"), "diag")
+                        this.sectionItem(tr("settings.section.logs"), "logs")
+                        this.sectionItem(tr("settings.section.feedback"), "feedback")
+                        this.sectionItem(tr("settings.section.about"), "about")
                     }
                     .width(100.percent)
                 }
@@ -704,10 +709,10 @@ public class SettingsPane {
     func gripRow() {
         Row() {
             Column() {
-                Text("智感握姿")
+                Text(tr("settings.general.grip"))
                     .fontSize(fsz(12))
                     .fontColor(UI_TOKENS.textPrimary)
-                Text("根据握持手把栏目让到非握持侧：右手握栏目在左、左手握在右。关闭后固定右手布局。")
+                Text(tr("settings.general.gripHint"))
                     .fontSize(fsz(10))
                     .fontColor(UI_TOKENS.textTertiary)
                     .margin(top: 2)
@@ -798,17 +803,32 @@ public class SettingsPane {
     }
 
     @Builder
+    func langButton(code: String, label: String) {
+        Button(label)
+            .fontSize(fsz(11))
+            .fontWeight(FontWeight.Normal)
+            .height(34)
+            .layoutWeight(1)
+            .padding(left: 4, right: 4)
+            .backgroundColor(if (this.language == code) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurfaceTertiary })
+            .fontColor(if (this.language == code) { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
+            .border(width: 1, color: if (this.language == code) { UI_TOKENS.accentBorder } else { Color.Transparent })
+            .borderRadius(8)
+            .onClick({ _ => this.onSet(KEY_LANGUAGE, code) })
+    }
+
+    @Builder
     func generalSection() {
         Scroll(this.settingsScroller) {
             Column() {
                 Column() {
-                    Text("外观")
+                    Text(tr("settings.general.appearance"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                     this.optionRow("", "theme.mode", this.themeMode,
                         arrayToList(["system", "light", "dark"]),
-                        arrayToList(["跟随系统", "浅色", "深色"]))
-                    Text("选择后立即生效；「跟随系统」会在系统切换深浅色时自动跟随。")
+                        arrayToList([tr("settings.general.theme.system"), tr("settings.general.theme.light"), tr("settings.general.theme.dark")]))
+                    Text(tr("settings.general.theme.hint"))
                         .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.textTertiary)
                         .margin(top: 6)
@@ -821,19 +841,50 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
-                    Text("显示偏好 · 即时生效")
+                    Text(tr("settings.language.title"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
-                    this.optionRow("等宽字号", "display.monoFont", this.monoFont,
+                    Row() {
+                        this.langButton("system",
+                            tf("settings.language.following", [languageName(this.effectiveLanguage)]))
+                    }
+                    .width(100.percent)
+                    .margin(top: 8)
+                    Row(space: 6) {
+                        this.langButton("zh-Hans", tr("settings.language.zhHans"))
+                        this.langButton("zh-Hant", tr("settings.language.zhHant"))
+                        this.langButton("ja", tr("settings.language.ja"))
+                    }
+                    .width(100.percent)
+                    .margin(top: 6)
+                    Row(space: 6) {
+                        this.langButton("ko", tr("settings.language.ko"))
+                        this.langButton("en", tr("settings.language.en"))
+                    }
+                    .width(100.percent)
+                    .margin(top: 6)
+                }
+                .width(100.percent)
+                .padding(16)
+                .margin(top: 12)
+                .backgroundColor(UI_TOKENS.bgSurface)
+                .borderRadius(14)
+                .alignItems(HorizontalAlign.Start)
+
+                Column() {
+                    Text(tr("settings.general.display"))
+                        .fontSize(fsz(12))
+                        .fontColor(UI_TOKENS.textSecondary)
+                    this.optionRow(tr("settings.general.monoFont"), "display.monoFont", this.monoFont,
                         arrayToList(["small", "medium", "large"]),
-                        arrayToList(["小", "中", "大"]))
-                    this.optionRow("时间显示", "display.time", this.timeDisplay,
+                        arrayToList([tr("settings.general.size.small"), tr("settings.general.size.medium"), tr("settings.general.size.large")]))
+                    this.optionRow(tr("settings.general.timeDisplay"), "display.time", this.timeDisplay,
                         arrayToList(["relative", "local", "utc"]),
-                        arrayToList(["相对时间", "本地时间", "UTC"]))
-                    this.optionRow("二进制显示", "display.binary", this.binaryDisplay,
+                        arrayToList([tr("settings.general.time.relative"), tr("settings.general.time.local"), "UTC"]))
+                    this.optionRow(tr("settings.general.binaryDisplay"), "display.binary", this.binaryDisplay,
                         arrayToList(["hex", "printable"]),
-                        arrayToList(["十六进制", "可打印字符"]))
-                    Text("恢复外观默认（仅本分组）")
+                        arrayToList([tr("settings.general.binary.hex"), tr("settings.general.binary.printable")]))
+                    Text(tr("settings.general.resetAppearance"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
                         .width(100.percent)
@@ -849,13 +900,13 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
-                    Text("阈值与刷新 · 即时生效")
+                    Text(tr("settings.general.thresholds"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
-                    this.limitRow("探测上限", "limit.probeBytes", this.probeBytes)
-                    this.limitRow("展示上限", "limit.viewBytes", this.viewBytes)
-                    this.limitRow("硬上限", "limit.hardBytes", this.hardBytes)
-                    Text("自动刷新频率（即时生效 · 与值页下拉同源）")
+                    this.limitRow(tr("settings.general.limit.probe"), "limit.probeBytes", this.probeBytes)
+                    this.limitRow(tr("settings.general.limit.view"), "limit.viewBytes", this.viewBytes)
+                    this.limitRow(tr("settings.general.limit.hard"), "limit.hardBytes", this.hardBytes)
+                    Text(tr("settings.general.autoRefreshHint"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.textTertiary)
                         .margin(top: 10)
@@ -868,18 +919,18 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
-                    Text("安全")
+                    Text(tr("settings.general.security"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
-                    this.optionRow("危险操作确认", "danger.confirm", this.dangerConfirm,
+                    this.optionRow(tr("settings.general.dangerConfirm"), "danger.confirm", this.dangerConfirm,
                         arrayToList(["always", "high", "off"]),
-                        arrayToList(["总是", "高危", "关闭"]))
+                        arrayToList([tr("settings.general.danger.always"), tr("settings.general.danger.high"), tr("settings.refresh.off")]))
                     Row() {
-                        Text("连接只读")
+                        Text(tr("settings.general.readOnly"))
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textSecondary)
                             .layoutWeight(1)
-                        Button(if (this.readOnly) { "只读" } else { "可写" })
+                        Button(if (this.readOnly) { tr("settings.general.readOnlyOn") } else { tr("settings.general.readOnlyOff") })
                             .fontSize(fsz(11))
                             .height(30)
                             .backgroundColor(if (this.readOnly) { UI_TOKENS.accentWash } else { UI_TOKENS.bgSurfaceTertiary })
@@ -891,7 +942,7 @@ public class SettingsPane {
                     .margin(top: 12)
                     .alignItems(VerticalAlign.Center)
 
-                    Text("刷新间隔（秒，0 表示关闭）")
+                    Text(tr("settings.general.refreshInterval"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                         .margin(top: 18)
@@ -905,7 +956,7 @@ public class SettingsPane {
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                             .borderRadius(8)
                             .onChange({ value => this.onRefreshInterval(value) })
-                        Button("应用")
+                        Button(tr("settings.general.apply"))
                             .fontSize(fsz(11))
                             .height(34)
                             .width(64)
@@ -919,7 +970,7 @@ public class SettingsPane {
                     .margin(top: 6)
                     .alignItems(VerticalAlign.Center)
 
-                    Text("终端输出缓冲行数（100–10000，默认 1000）")
+                    Text(tr("settings.general.consoleBuffer"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                         .margin(top: 18)
@@ -933,7 +984,7 @@ public class SettingsPane {
                             .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                             .borderRadius(8)
                             .onChange({ value => this.onConsoleBuffer(value) })
-                        Button("应用")
+                        Button(tr("settings.general.apply"))
                             .fontSize(fsz(11))
                             .height(34)
                             .width(64)
@@ -957,17 +1008,17 @@ public class SettingsPane {
 
                 // Config & credentials: export/import never carry passwords; imported rows stay pending.
                 Column() {
-                    Text("配置与凭据")
+                    Text(tr("settings.general.config"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
-                    Text("导出只包含地址、库号与文件夹结构，不含任何密码或 Token；导入的连接会标记为「待补全凭据」，补全前不发起握手。")
+                    Text(tr("settings.general.configHint"))
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.textTertiary)
                         .lineHeight(15)
                         .width(100.percent)
                         .margin(top: 6)
                     Row(space: 8) {
-                        Button("导出配置")
+                        Button(tr("settings.general.exportConfig"))
                             .height(32)
                             .fontSize(fsz(11))
                             .layoutWeight(1)
@@ -975,7 +1026,7 @@ public class SettingsPane {
                             .fontColor(UI_TOKENS.textPrimary)
                             .borderRadius(8)
                             .onClick({ _ => this.onExportConfig() })
-                        Button(if (this.importOpen) { "收起导入" } else { "粘贴导入" })
+                        Button(if (this.importOpen) { tr("settings.general.importCollapse") } else { tr("settings.general.importPaste") })
                             .height(32)
                             .fontSize(fsz(11))
                             .layoutWeight(1)
@@ -993,7 +1044,7 @@ public class SettingsPane {
                     .margin(top: 10)
 
                     if (this.importOpen) {
-                        TextArea(placeholder: "在这里粘贴导出的 JSON（长按输入框选择粘贴）", text: this.importText)
+                        TextArea(placeholder: tr("settings.general.importPlaceholder"), text: this.importText)
                             .width(100.percent)
                             .height(96)
                             .fontSize(fsz(10.5))
@@ -1004,7 +1055,7 @@ public class SettingsPane {
                             .margin(top: 8)
                             .onChange({ value => this.importText = value })
                         Row(space: 8) {
-                            Button("取消")
+                            Button(tr("common.cancel"))
                                 .height(32)
                                 .fontSize(fsz(11))
                                 .layoutWeight(1)
@@ -1015,7 +1066,7 @@ public class SettingsPane {
                                     this.importOpen = false
                                     this.importText = ""
                                 })
-                            Button("确认导入")
+                            Button(tr("settings.general.importConfirm"))
                                 .height(32)
                                 .fontSize(fsz(11))
                                 .layoutWeight(1)
@@ -1034,7 +1085,7 @@ public class SettingsPane {
                         .margin(top: 8)
                     }
 
-                    Text("清除全部凭据（连接保留，密码从密钥库删除）")
+                    Text(tr("settings.general.clearCredentials"))
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.danger)
                         .margin(top: 12)
@@ -1055,7 +1106,7 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
-                    Text("快捷键")
+                    Text(tr("settings.general.shortcuts"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
                     this.shortcutRow(ACT_TERMINAL)
@@ -1071,12 +1122,12 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column() {
-                    Text("当前窗口")
+                    Text(tr("settings.general.window"))
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textSecondary)
-                    this.windowInfoRow("宽度", Int64(this.widthVp + 0.5).toString() + " vp")
-                    this.windowInfoRow("布局", breakpointLabel(breakpointOf(this.widthVp)))
-                    this.windowInfoRow("设备", deviceKindText())
+                    this.windowInfoRow(tr("settings.general.width"), Int64(this.widthVp + 0.5).toString() + " vp")
+                    this.windowInfoRow(tr("settings.general.layout"), breakpointLabel(breakpointOf(this.widthVp)))
+                    this.windowInfoRow(tr("about.device"), deviceKindText())
                 }
                 .width(100.percent)
                 .padding(16)
@@ -1116,11 +1167,11 @@ public class SettingsPane {
     func diagSection() {
         Scroll() {
             Column() {
-                Text("诊断")
+                Text(tr("settings.section.diag"))
                     .fontSize(fsz(13))
                     .fontColor(UI_TOKENS.textPrimary)
                 Row() {
-                    Text("单机")
+                    Text(tr("diag.standalone"))
                         .fontSize(fsz(11))
                         .fontColor(if (this.diagMode == "standalone") { UI_TOKENS.accent } else { UI_TOKENS.textSecondary })
                         .padding(left: 10, right: 10, top: 4, bottom: 4)
@@ -1148,7 +1199,7 @@ public class SettingsPane {
                 .margin(top: 8)
 
                 Row() {
-                    TextInput(placeholder: "主机", text: this.diagHost)
+                    TextInput(placeholder: tr("diag.host"), text: this.diagHost)
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textPrimary)
                         .placeholderColor(UI_TOKENS.textTertiary)
@@ -1157,12 +1208,12 @@ public class SettingsPane {
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                         .borderRadius(8)
                         .onChange({ value => this.onDiagHost(value) })
-                    TextInput(placeholder: "端口", text: this.diagPort)
+                    TextInput(placeholder: tr("diag.port"), text: this.diagPort)
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textPrimary)
                         .placeholderColor(UI_TOKENS.textTertiary)
                         .height(34)
-                        .width(96)
+                        .width(64)
                         .margin(left: 8)
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                         .borderRadius(8)
@@ -1173,7 +1224,7 @@ public class SettingsPane {
 
                 Row() {
                     if (this.diagShowPassword) {
-                        TextInput(placeholder: "密码（无密码留空）", text: this.diagPassword)
+                        TextInput(placeholder: tr("diag.password"), text: this.diagPassword)
                             .fontSize(fsz(12))
                             .height(34)
                             .layoutWeight(1)
@@ -1182,7 +1233,7 @@ public class SettingsPane {
                             .onChange({ value => this.onDiagPassword(value) })
                     } else {
                         Text(if (this.diagPassword.size > 0) { maskSecret(this.diagPassword) } else {
-                            "密码（无密码留空）" })
+                            tr("diag.password") })
                             .fontSize(fsz(12))
                             .height(34)
                             .layoutWeight(1)
@@ -1205,12 +1256,12 @@ public class SettingsPane {
                     .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                     .borderRadius(8)
                     .onClick({ _ => this.diagShowPassword = !this.diagShowPassword })
-                    TextInput(placeholder: "库", text: this.diagDb)
+                    TextInput(placeholder: tr("diag.db"), text: this.diagDb)
                         .fontSize(fsz(12))
                         .fontColor(UI_TOKENS.textPrimary)
                         .placeholderColor(UI_TOKENS.textTertiary)
                         .height(34)
-                        .width(72)
+                        .width(44)
                         .margin(left: 8)
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                         .borderRadius(8)
@@ -1220,7 +1271,7 @@ public class SettingsPane {
                 .margin(top: 8)
 
                 Row(space: 8) {
-                    Button("连接")
+                    Button(tr("diag.connect"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1228,7 +1279,7 @@ public class SettingsPane {
                         .fontColor(0xFFFFFFFF)
                         .borderRadius(8)
                         .onClick({ _ => this.onDiagConnect() })
-                    Button("自检命令")
+                    Button(tr("diag.probe"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1241,7 +1292,7 @@ public class SettingsPane {
                 .margin(top: 10)
 
                 Row(space: 8) {
-                    Button("重连")
+                    Button(tr("diag.reconnect"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1249,7 +1300,7 @@ public class SettingsPane {
                         .fontColor(UI_TOKENS.textPrimary)
                         .borderRadius(8)
                         .onClick({ _ => this.onDiagReconnect() })
-                    Button("断开")
+                    Button(tr("diag.disconnect"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1262,7 +1313,7 @@ public class SettingsPane {
                 .margin(top: 8)
 
                 Row(space: 8) {
-                    Button("订阅测试")
+                    Button(tr("diag.subscribeTest"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1270,7 +1321,7 @@ public class SettingsPane {
                         .fontColor(UI_TOKENS.textPrimary)
                         .borderRadius(8)
                         .onClick({ _ => this.onDiagSubscribe() })
-                    Button("数据层自检")
+                    Button(tr("diag.dataCheck"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1283,7 +1334,7 @@ public class SettingsPane {
                 .margin(top: 8)
 
                 Row(space: 8) {
-                    Button("格式化自检")
+                    Button(tr("diag.formatCheck"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1291,7 +1342,7 @@ public class SettingsPane {
                         .fontColor(UI_TOKENS.textPrimary)
                         .borderRadius(8)
                         .onClick({ _ => this.onDiagFormatCheck() })
-                    Button("10 万行压测")
+                    Button(tr("diag.stress"))
                         .fontSize(fsz(12))
                         .height(34)
                         .layoutWeight(1)
@@ -1349,10 +1400,10 @@ public class SettingsPane {
             Column(space: 8) {
                 Row(space: 10) {
                     Column(space: 2) {
-                        Text("持久化日志")
+                        Text(tr("logs.title"))
                             .fontSize(fsz(13))
                             .fontColor(UI_TOKENS.textPrimary)
-                        Text("开启后日志写入应用沙箱，重启后仍可查看")
+                        Text(tr("logs.hint"))
                             .fontSize(fsz(10.5))
                             .fontColor(UI_TOKENS.textTertiary)
                     }
@@ -1375,18 +1426,18 @@ public class SettingsPane {
                 }
                 .width(100.percent)
                 Row(space: 8) {
-                    Text("缓冲 ${this.logCount} 条 · 落盘 ${this.logFileKb} KB")
+                    Text(tf("logs.buffer", [this.logCount.toString(), this.logFileKb.toString()]))
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.textTertiary)
                         .layoutWeight(1)
-                    Text("刷新")
+                    Text(tr("key.refresh"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.accent)
                         .padding(left: 8, right: 8, top: 4, bottom: 4)
                         .borderRadius(8)
                         .backgroundColor(UI_TOKENS.bgSurfaceTertiary)
                         .onClick({ _ => this.onRefreshLog() })
-                    Text("清空")
+                    Text(tr("logs.clear"))
                         .fontSize(fsz(11))
                         .fontColor(UI_TOKENS.danger)
                         .padding(left: 8, right: 8, top: 4, bottom: 4)
@@ -1405,11 +1456,11 @@ public class SettingsPane {
             .alignItems(HorizontalAlign.Start)
 
             Row(space: 6) {
-                this.logFilterChip("all", "全部")
-                this.logFilterChip("app", "应用")
-                this.logFilterChip("conn", "连接")
-                this.logFilterChip("data", "存储")
-                this.logFilterChip("ui", "界面")
+                this.logFilterChip("all", tr("logs.filter.all"))
+                this.logFilterChip("app", tr("log.category.app"))
+                this.logFilterChip("conn", tr("log.category.conn"))
+                this.logFilterChip("data", tr("log.category.data"))
+                this.logFilterChip("ui", tr("log.category.ui"))
             }
             .width(100.percent)
             .margin(top: 10)
@@ -1420,10 +1471,10 @@ public class SettingsPane {
                         Text("⌗")
                             .fontSize(fsz(26))
                             .fontColor(UI_TOKENS.textTertiary)
-                        Text("暂无日志")
+                        Text(tr("logs.empty.title"))
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textSecondary)
-                        Text("连接实例、切换页面后这里会出现应用自身的运行日志")
+                        Text(tr("logs.empty.hint"))
                             .fontSize(fsz(10.5))
                             .fontColor(UI_TOKENS.textTertiary)
                     }
@@ -1496,29 +1547,29 @@ public class SettingsPane {
             Column(space: 14) {
                 Column(space: 8) {
                     Row(space: 8) {
-                        Text("最近问题")
+                        Text(tr("feedback.recent"))
                             .fontSize(fsz(12))
                             .fontColor(UI_TOKENS.textPrimary)
                             .layoutWeight(1)
                         if (this.feedbackSource == "cache") {
-                            Text("缓存")
+                            Text(tr("feedback.cache"))
                                 .fontSize(fsz(10.5))
                                 .fontColor(UI_TOKENS.textTertiary)
                         }
-                        Text("刷新")
+                        Text(tr("key.refresh"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.accent)
                             .onClick({ _ => this.onLoadFeedback(true) })
                     }
                     .width(100.percent)
                     if (this.feedbackLoading && this.feedbackRows.size == 0) {
-                        Text("正在获取 Issue 列表…")
+                        Text(tr("feedback.loading"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.textSecondary)
                             .width(100.percent)
                             .padding(8)
                     } else if (this.feedbackError.size > 0) {
-                        Text(this.feedbackError + "；可点下方链接直接访问 GitHub Issues。")
+                        Text(this.feedbackError + tr("feedback.errorHint"))
                             .fontSize(fsz(11))
                             .fontColor(UI_TOKENS.textSecondary)
                             .lineHeight(17)
@@ -1540,8 +1591,8 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 8) {
-                    this.sectionTitle("问题反馈")
-                    Text("遇到 Bug、缺功能或有使用建议，欢迎到 GitHub Issues 提交：描述清楚复现步骤、期望行为与实际行为，附上连接的 Redis 版本会更快定位（密码不要贴）。")
+                    this.sectionTitle(tr("feedback.title"))
+                    Text(tr("feedback.intro"))
                         .fontSize(fsz(11.5))
                         .fontColor(UI_TOKENS.textSecondary)
                         .lineHeight(18)
@@ -1569,13 +1620,13 @@ public class SettingsPane {
         Scroll() {
             Column(space: 14) {
                 Column(space: 6) {
-                    this.sectionTitle("应用")
-                    this.infoRow("名称", "Reddy")
-                    this.infoRow("版本", settingsInfoText(this.appVersion))
-                    this.infoRow("构建时间", settingsInfoText(this.buildTime))
-                    this.infoRow("构建标识", settingsInfoText(this.buildId))
-                    this.infoRow("目标 API", settingsInfoText(this.targetApi))
-                    this.infoRow("授权", SETTINGS_LICENSE_LINE)
+                    this.sectionTitle(tr("about.app"))
+                    this.infoRow(tr("about.name"), "Reddy")
+                    this.infoRow(tr("overview.version"), settingsInfoText(this.appVersion))
+                    this.infoRow(tr("about.buildTime"), settingsInfoText(this.buildTime))
+                    this.infoRow(tr("about.buildId"), settingsInfoText(this.buildId))
+                    this.infoRow(tr("about.targetApi"), settingsInfoText(this.targetApi))
+                    this.infoRow(tr("about.license"), SETTINGS_LICENSE_LINE)
                 }
                 .width(100.percent)
                 .padding(12)
@@ -1585,8 +1636,8 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 6) {
-                    this.sectionTitle("授权说明")
-                    Text("本项目以 MIT License 授权发布：可自由使用、修改与分发，完整许可证文本见仓库根目录的 LICENSE 文件。")
+                    this.sectionTitle(tr("about.licenseTitle"))
+                    Text(tr("about.licenseBody"))
                         .fontSize(fsz(11.5))
                         .fontColor(UI_TOKENS.textSecondary)
                         .lineHeight(18)
@@ -1600,11 +1651,11 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 6) {
-                    this.sectionTitle("第三方依赖")
-                    this.infoRow("运行时", "redis-sdk 3.0.0 · hyperion 3.0.0 · cangjie-stdx 1.2.0.1")
-                    this.infoRow("测试框架", "hypium 1.0.25 · hamock 1.0.0")
-                    this.infoRow("平台能力", "HarmonyOS SDK（@kit.*）")
-                    Text("界面与展示逻辑由仓颉实现，不存在 ArkTS 回退；数据通道基于仓颉 redis-sdk（RESP2/RESP3、命令、订阅、哨兵与集群），其 TCP 通信由 hyperion 提供，TLS 与密码学由 cangjie-stdx（stdx.net.tls / stdx.crypto，底层 OpenSSL）提供。hypium 与 hamock 仅用于开发期测试，不进入发布包；@kit.* 与仓颉 SDK/运行时属于平台能力，不计入第三方依赖。")
+                    this.sectionTitle(tr("about.depsTitle"))
+                    this.infoRow(tr("about.runtime"), "redis-sdk 3.0.0 · hyperion 3.0.0 · cangjie-stdx 1.2.0.1")
+                    this.infoRow(tr("about.testFramework"), "hypium 1.0.25 · hamock 1.0.0")
+                    this.infoRow(tr("about.platform"), "HarmonyOS SDK（@kit.*）")
+                    Text(tr("about.depsBody"))
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.textTertiary)
                         .lineHeight(16)
@@ -1618,11 +1669,11 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 6) {
-                    this.sectionTitle("环境")
-                    this.infoRow("设备", deviceModelText())
-                    this.infoRow("系统版本", deviceOsText())
+                    this.sectionTitle(tr("about.env"))
+                    this.infoRow(tr("about.device"), deviceModelText())
+                    this.infoRow(tr("about.systemVersion"), deviceOsText())
                     this.infoRow("SDK API", deviceSdkText())
-                    Button("复制诊断信息")
+                    Button(tr("about.copyDiagnostics"))
                         .height(32)
                         .fontSize(fsz(11))
                         .width(100.percent)
@@ -1631,7 +1682,7 @@ public class SettingsPane {
                         .fontColor(UI_TOKENS.accent)
                         .borderRadius(16)
                         .onClick({ _ => this.copyDiagnostics() })
-                    Text("内容含版本、设备、拓扑与最近日志；主机按网段打码，密码与 Token 整体替换。")
+                    Text(tr("about.diagHint"))
                         .fontSize(fsz(10))
                         .fontColor(UI_TOKENS.textTertiary)
                         .lineHeight(14)
@@ -1645,8 +1696,8 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 6) {
-                    this.sectionTitle("隐私说明（离线可读）")
-                    Text("本应用不收集、不上传任何数据，没有遥测与后台网络请求；连接由本机直连目标 Redis，凭据只写入系统密钥库，不进入配置文件或日志。隐私说明与许可清单均为应用内页面，断网时同样可完整阅读。")
+                    this.sectionTitle(tr("about.privacyTitle"))
+                    Text(tr("about.privacyBody"))
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.textSecondary)
                         .lineHeight(16)
@@ -1660,12 +1711,12 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 6) {
-                    this.sectionTitle("支持范围与能力边界")
-                    this.infoRow("SSH 隧道", "不支持；请在网络层完成打通后直连")
-                    this.infoRow("在线地图底图", "不支持；geo 仅显示经纬度列表")
-                    this.infoRow("集群拓扑可视化编辑", "不支持；节点信息可在概览页查看")
-                    this.infoRow("事务模式", "不支持；控制台按单命令执行")
-                    Text("大值阈值（探测 4 KB / 展示 64 KB / 硬上限 64 MB）可在「设置 → 常规」调整，并满足 探测上限 ≤ 展示上限 ≤ 硬上限；连接级覆盖可单独调整。")
+                    this.sectionTitle(tr("about.scopeTitle"))
+                    this.infoRow(tr("about.scope.ssh"), tr("about.scope.sshDetail"))
+                    this.infoRow(tr("about.scope.map"), tr("about.scope.mapDetail"))
+                    this.infoRow(tr("about.scope.clusterEdit"), tr("about.scope.clusterEditDetail"))
+                    this.infoRow(tr("about.scope.tx"), tr("about.scope.txDetail"))
+                    Text(tr("about.thresholdHint"))
                         .fontSize(fsz(10.5))
                         .fontColor(UI_TOKENS.textTertiary)
                         .lineHeight(16)
@@ -1679,8 +1730,8 @@ public class SettingsPane {
                 .alignItems(HorizontalAlign.Start)
 
                 Column(space: 8) {
-                    this.sectionTitle("项目主页")
-                    this.linkRow("GitHub 仓库", SETTINGS_REPO_URL, SETTINGS_REPO_HINT)
+                    this.sectionTitle(tr("about.home"))
+                    this.linkRow(tr("about.repo"), SETTINGS_REPO_URL, SETTINGS_REPO_HINT)
                 }
                 .width(100.percent)
                 .padding(12)

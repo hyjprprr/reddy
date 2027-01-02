@@ -2,6 +2,7 @@ package reddy_engine.test
 
 import reddy_engine.*
 import reddy_engine.core.*
+import reddy_engine.i18n.{tr, tf}
 import std.collection.ArrayList
 import std.unittest.*
 import std.unittest.testmacro.*
@@ -65,8 +66,8 @@ func testPubMessageFramesAndFiltering(): Unit {
 
 @Test
 func testPublishValidationAndReceipts(): Unit {
-    @Expect(validatePublish("", "hi"), "请填写目标频道")
-    @Expect(validatePublish("c", ""), "请填写消息内容")
+    @Expect(validatePublish("", "hi"), tr("pubsub.err.channelRequired"))
+    @Expect(validatePublish("c", ""), tr("pubsub.err.payloadRequired"))
     @Expect(validatePublish("c", "hi"), "")
     let first = PublishReceipt("c", "one", 3, "t1")
     let second = PublishReceipt("c", "two", 1, "t2")
@@ -84,8 +85,8 @@ func testUnreadAndDrawerHelpers(): Unit {
     @Expect(shouldCountUnread(2, "subs", WORKBENCH_MODE_CHANNEL), true)
     @Expect(shouldCountUnread(2, CHANNEL_PANE_MESSAGES, WORKBENCH_MODE_CHANNEL), false)
     @Expect(shouldCountUnread(2, "subs", "stream"), true)
-    @Expect(unreadTabLabel(0), "消息")
-    @Expect(unreadTabLabel(3), "消息 (3)")
+    @Expect(unreadTabLabel(0), tr("pubsub.unread.tab"))
+    @Expect(unreadTabLabel(3), tf("pubsub.unread.tabCount", ["3"]))
     @Expect(capDrawerHeight(800, 60), 800 - 60 - DRAWER_TOP_INSET)
     @Expect(capDrawerHeight(800, 0), 800 - DRAWER_TOP_INSET)
     @Expect(capDrawerHeight(40, 60), 0)
@@ -123,10 +124,10 @@ func testStreamEntryCountAndXadd(): Unit {
     let command = xaddCommand("stream:orders", [["event", "created"], ["id", "S1"]])
     @Expect(command.size, 7)
     @Expect(command[2], "*")
-    @Expect(validateXadd("", [["a", "b"]]), "请填写 stream key")
-    @Expect(validateXadd("k", Array<Array<String>>()), "请填写至少一个字段")
-    @Expect(validateXadd("k", [["", "b"]]), "字段名不能为空")
-    @Expect(validateXadd("k", [["a", ""]]), "字段值不能为空")
+    @Expect(validateXadd("", [["a", "b"]]), tr("stream.err.keyRequired"))
+    @Expect(validateXadd("k", Array<Array<String>>()), tr("stream.err.fieldRequired"))
+    @Expect(validateXadd("k", [["", "b"]]), tr("stream.err.fieldNameEmpty"))
+    @Expect(validateXadd("k", [["a", ""]]), tr("stream.err.fieldValueEmpty"))
     @Expect(validateXadd("k", [["a", "b"]]), "")
 
     let pairs: Array<FieldPair> = [FieldPair("a", "b"), FieldPair("", "")]
@@ -146,7 +147,7 @@ func testStreamGroupsPendingAndCommands(): Unit {
     @Expect(group.pending, 3)
     @Expect(group.lagText(), "5")
     let noLag = groupFromPairs([["name", "notify"], ["consumers", "1"], ["pending", "0"]])
-    @Expect(noLag.lagText(), "未知")
+    @Expect(noLag.lagText(), tr("stream.unknown"))
 
     let pending = ArrayList<PendingEntry>()
     pending.add(PendingEntry("1712345600000-0", "c1", 4200, 3))
@@ -164,7 +165,7 @@ func testStreamGroupsPendingAndCommands(): Unit {
     @Expect(xreadGroupCommand("k", "g", "c1", 5, true)[8], ">")
     @Expect(xreadGroupCommand("k", "g", "c1", 0, false)[5], STREAM_CONSUME_COUNT.toString())
     @Expect(xclaimCommand("k", "g", "c2", 10000, ["1-0", "2-0"]).size, 7)
-    @Expect(validateConsumerName("  "), "请填写消费者名称")
+    @Expect(validateConsumerName("  "), tr("stream.err.consumerRequired"))
     @Expect(validateConsumerName("worker-1"), "")
     @Expect(xackCommand("k", "g", "1-0").size, 4)
 }
@@ -199,7 +200,7 @@ func testStreamGroupReplyParsing(): Unit {
     @Expect(groups[0].pending, 3)
     @Expect(groups[0].lagText(), "5")
     @Expect(groups[1].name, "notify")
-    @Expect(groups[1].lagText(), "未知")
+    @Expect(groups[1].lagText(), tr("stream.unknown"))
     @Expect(parseConsumerGroups(RespError("ERR no such key")).size, 0)
 
     let pendingReply = RespArray([

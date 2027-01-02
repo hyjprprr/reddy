@@ -1,6 +1,8 @@
 package reddy_engine.format
 
 import std.collection.ArrayList
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import reddy_engine.text.utf8Decode
 
 /**
@@ -66,11 +68,11 @@ func oneLineText(text: String): String {
 func jwtRows(payloadText: String): Array<FormatRow> {
     let parsed = parseJson(payloadText)
     if (!parsed.ok) {
-        return [FormatRow("payload", 0, "载荷", oneLineText(payloadText), "string")]
+        return [FormatRow("payload", 0, tr("fmt.row.payload"), oneLineText(payloadText), "string")]
     }
     let node = parsed.node
     if (node.kind != J_OBJECT && node.kind != J_ARRAY) {
-        return [FormatRow("payload", 0, "载荷", payloadText, node.kind)]
+        return [FormatRow("payload", 0, tr("fmt.row.payload"), payloadText, node.kind)]
     }
     return flattenJson(node, 500)
 }
@@ -121,7 +123,7 @@ public class FormatController {
             let failed = FormatState()
             failed.key = key
             failed.note = head.error
-            failed.steps = [ChainStep("raw", "文本", Array<UInt8>())]
+            failed.steps = [ChainStep("raw", tr("value.format.text"), Array<UInt8>())]
             this.state = failed
             this.baseNote = head.error
             return failed
@@ -183,13 +185,13 @@ public class FormatController {
             notes.add(policy.hint)
         }
         if (needsFullForDecode) {
-            notes.add("压缩数据共 " + formatBytes(head.total) + "，超过单次解码上限，未展开")
+            notes.add(tf("fmt.note.compressedLimit", [formatBytes(head.total)]))
         }
         if (head.truncated && head.total > head.bytes.size && head.bytes.size > 0) {
-            notes.add("探测仅取前 " + formatBytes(head.bytes.size) + "，结构化判定可能不完整")
+            notes.add(tf("fmt.note.probeLimit", [formatBytes(head.bytes.size)]))
         }
         for (failure in chain.failures) {
-            notes.add(failure.label + " 不可用：" + failure.reason)
+            notes.add(tf("fmt.cell.unavailable", [failure.label, failure.reason]))
         }
         if (chain.depthCapped) {
             notes.add(depthHint(this.limits.maxDecodeDepth))
@@ -282,13 +284,13 @@ public class FormatController {
         if (scope == "prefix") {
             let prefix = prefixOfKey(this.key)
             if (runeCount(prefix) == 0) {
-                return "该键没有前缀分隔符，无法按前缀记忆"
+                return tr("fmt.pref.noSeparator")
             }
             this.prefs.rememberPrefix(prefix, format)
-            return "已记住前缀 " + prefix + " 的视图：" + format
+            return tf("fmt.pref.rememberedPrefix", [prefix, format])
         }
         this.prefs.rememberKey(this.key, format)
-        return "已记住该键的视图：" + format
+        return tf("fmt.pref.rememberedKey", [format])
     }
 
     /**
@@ -318,9 +320,9 @@ public class FormatController {
         if (runeCount(state.verdict) > 0) {
             notes.add(state.verdict)
         }
-        notes.add("已加载全部 " + formatBytes(chunk.bytes.size))
+        notes.add(tf("fmt.note.loadedAll", [formatBytes(chunk.bytes.size)]))
         for (failure in chain.failures) {
-            notes.add(failure.label + " 不可用：" + failure.reason)
+            notes.add(tf("fmt.cell.unavailable", [failure.label, failure.reason]))
         }
         if (chain.depthCapped) {
             notes.add(depthHint(this.limits.maxDecodeDepth))
@@ -356,7 +358,7 @@ public class FormatController {
         var i: Int64 = 0
         while (i < steps.size) {
             parts.add(if (i == 0) {
-                "文本"
+                tr("value.format.text")
             } else {
                 stepShortName(steps[i].id)
             })
@@ -399,7 +401,7 @@ public class FormatController {
         let state = this.state
         if (state.steps.size == 0) {
             // 读取失败的键没有链路；补一层空字节，视图仍然可用而不是直接崩在这里
-            state.steps = [ChainStep("raw", "文本", Array<UInt8>())]
+            state.steps = [ChainStep("raw", tr("value.format.text"), Array<UInt8>())]
         }
         let safeLayer = if (layer < 0) {
             0
@@ -428,7 +430,7 @@ public class FormatController {
             state.format == F_GZIP || state.format == F_ZLIB) {
             state.text = hexDump(limited, viewLimit)
             if (state.format == F_PNG || state.format == F_JPEG || state.format == F_PDF) {
-                state.note = appendNote(state.note, "图片/文档不在客户端解码，按字节展示")
+                state.note = appendNote(state.note, tr("fmt.note.imageNotDecoded"))
             }
             return state
         }
@@ -465,11 +467,11 @@ public class FormatController {
                     state.rows = flattenJson(j5.node, 2000)
                     state.lines = json5RichLines(text, 2000)
                     state.note = appendNote(state.note,
-                        (if (json5HasComments(text)) { "JSON5（含注释）" } else { "JSON5" }) + "，" +
+                        (if (json5HasComments(text)) { tr("fmt.json5.withComments") } else { tr("fmt.json5.plain") }) + tr("fmt.json.comma") +
                         (if (j5.top == J_OBJECT) {
-                            "对象 " + j5.node.size().toString() + " 个字段"
+                            tf("fmt.json.objectFields", [j5.node.size().toString()])
                         } else {
-                            "数组 " + j5.node.size().toString() + " 项"
+                            tf("fmt.json.arrayItems", [j5.node.size().toString()])
                         }))
                     return state
                 }
@@ -487,8 +489,7 @@ public class FormatController {
                             state.rows = flattenJson(fromYaml.node, 2000)
                             state.lines = json5RichLines(withComments, 2000)
                             state.note = appendNote(state.note,
-                                "YAML 已转换为 JSON（保留注释），JSON 树共 " +
-                                fromYaml.node.size().toString() + " 个顶层成员")
+                                tf("fmt.yaml.toJsonComments", [fromYaml.node.size().toString()]))
                             return state
                         }
                     }
@@ -501,21 +502,21 @@ public class FormatController {
                 let yamlConverted = !textIsJson
                 state.note = appendNote(state.note,
                     (if (unwrapped.isSome()) {
-                        "JSON 字符串解包，"
+                        tr("fmt.json.stringUnwrap")
                     } else {
                         ""
                     }) + (if (yamlConverted) {
-                        "YAML 已转换为 JSON，"
+                        tr("fmt.yaml.toJsonComma")
                     } else {
                         ""
-                    }) + "JSON 树共 " + parsed.node.size().toString() + " 个顶层成员")
+                    }) + tf("fmt.json.treeTop", [parsed.node.size().toString()]))
             } else {
                 state.text = text
-                state.note = appendNote(state.note, "无法按 JSON 展示：" + (if (parsed.ok) {
-                    "顶层不是对象或数组"
+                state.note = appendNote(state.note, tf("fmt.json.notDisplayable", [if (parsed.ok) {
+                    tr("fmt.json.topNotObjArr")
                 } else {
                     parsed.error
-                }))
+                }]))
             }
             return state
         }
@@ -528,11 +529,11 @@ public class FormatController {
                 if (runeCount(yaml) > 0) {
                     state.text = yaml
                     state.lines = yamlRichLines(yaml, 2000)
-                    state.note = appendNote(state.note, "JSON 已转换为 YAML")
+                    state.note = appendNote(state.note, tr("fmt.json.toYaml"))
                 } else {
                     state.text = text
                     state.lines = yamlRichLines(text, 2000)
-                    state.note = appendNote(state.note, "JSON 转 YAML 失败，已按原文着色")
+                    state.note = appendNote(state.note, tr("fmt.json.toYamlFail"))
                 }
                 return state
             }
@@ -549,16 +550,16 @@ public class FormatController {
                     state.text = withComments
                     state.lines = yamlRichLines(withComments, 2000)
                     state.note = appendNote(state.note, if (json5HasComments(text)) {
-                        "JSON5 已转换为 YAML（保留注释）"
+                        tr("fmt.json5.toYamlComments")
                     } else {
-                        "JSON5 已转换为 YAML"
+                        tr("fmt.json5.toYaml")
                     })
                     return state
                 }
             }
             state.text = text
             state.lines = yamlRichLines(text, 2000)
-            state.note = appendNote(state.note, "YAML 原文着色")
+            state.note = appendNote(state.note, tr("fmt.yaml.raw"))
             return state
         }
 
@@ -567,11 +568,11 @@ public class FormatController {
             if (jwt.valid) {
                 state.rows = jwtRows(jwt.payload)
                 state.lines = jwtRichLines(utf8Decode(limited), jwt, 2000)
-                state.note = appendNote(state.note, "头段：" + oneLineText(jwt.header))
+                state.note = appendNote(state.note, tf("fmt.jwt.header", [oneLineText(jwt.header)]))
             } else {
                 state.text = utf8Decode(limited)
                 state.lines = textRichLines(state.text, 2000)
-                state.note = appendNote(state.note, "无法按 JWT 展示：不是三段式令牌")
+                state.note = appendNote(state.note, tr("fmt.jwt.notThreeParts"))
             }
             return state
         }
@@ -587,13 +588,13 @@ public class FormatController {
         }
         let best = bestCandidate(state.candidates)
         if (state.format == F_URL) {
-            state.note = appendNote(state.note, "单行链接，点击可复制")
+            state.note = appendNote(state.note, tr("fmt.singleLink"))
         } else if (state.format == F_TIMESTAMP) {
             let stamp = describeEpoch(utf8Decode(limited), this.display.timeMode, this.display.localOffsetMinutes,
                 this.display.nowMs)
             if (runeCount(stamp) > 0) {
                 state.note = appendNote(state.note,
-                    "时间：" + stamp + (if (this.display.timeMode == TIME_RELATIVE) {
+                    tf("fmt.timePrefix", [stamp]) + (if (this.display.timeMode == TIME_RELATIVE) {
                         ""
                     } else {
                         "（" + this.display.timeMode + "）"

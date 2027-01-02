@@ -1,6 +1,8 @@
 package reddy_engine.test
 
 import reddy_engine.*
+import reddy_engine.i18n.tr
+import reddy_engine.i18n.tf
 import std.collection.ArrayList
 import std.collection.HashMap
 import std.unittest.*
@@ -24,7 +26,7 @@ func testProfileBasicsAndNormalization(): Unit {
     @Expect(connectionDisplayName(profile.name, profile.host, profile.port), "生产缓存")
     profile.topology = "unknown"
     @Expect(profile.isValid(), true)
-    let folders = normalizeFolders([" 华东 ", "未分组", "华东", ""])
+    let folders = normalizeFolders([" 华东 ", tr("profile.ungrouped"), "华东", ""])
     @Expect(folders.size, 1)
     @Expect(folders[0], "华东")
     @Expect(connectionGroupName("  "), "")

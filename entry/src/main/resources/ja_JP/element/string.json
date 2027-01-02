@@ -1,0 +1,20 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "Reddy · HarmonyOS Redis クライアント"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "Reddy メイン Ability"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "Reddy"
+    },
+    {
+      "name": "gesture_reason",
+      "value": "スマートグリップは握持手を検出し、設定画面のレイアウトを左右に切り替えるために使用します"
+    }
+  ]
+}

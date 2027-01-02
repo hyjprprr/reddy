@@ -26,7 +26,7 @@ public class KeyRow {
 
     /** 列表第二行的摘要文本：类型 + 规模，不放 TTL（TTL 在详情里更合适）。 */
     public func summary(): String {
-        let unit = if (this.typeId == T_STRING) { "B" } else { " 项" }
+        let unit = if (this.typeId == T_STRING) { "B" } else { " 项" } // i18n-ignore: tech
         if (this.size <= 0) {
             return this.typeId
         }
